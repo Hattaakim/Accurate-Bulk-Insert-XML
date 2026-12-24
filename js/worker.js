@@ -375,6 +375,7 @@ async function handleParseFile(msg) {
   var summary = Core.finalizeDataset(dataset);
   summary.source = sourceMeta;
   summary.date1904 = dataset.date1904;
+  summary.previewTotal = dataset.allRows.length;
 
   var validationTone = summary.errorCount === 0 ? 'ok' : (summary.validJvs > 0 ? 'warn' : 'error');
   var validationMessage = Core.formatInteger(summary.totalRows) + ' baris · ' + Core.formatInteger(summary.totalJvs) + ' JV · ' +
@@ -405,6 +406,7 @@ async function handleLoadDemo() {
   var summary = Core.finalizeDataset(ds);
   summary.source = meta;
   summary.date1904 = ds.date1904;
+  summary.previewTotal = ds.allRows.length;
   progress('validate', 100, 'Validasi selesai.', log('VALIDASI', Core.formatInteger(summary.totalRows) + ' baris · ' + Core.formatInteger(summary.totalJvs) + ' JV · semua seimbang dan valid.', 'ok'));
   post({
     type: 'parsed',
@@ -420,6 +422,12 @@ function handlePreview(msg) {
     try { xml = Core.buildPreviewXml(dataset, msg.config, 2); } catch (error) { xml = ''; }
   }
   post({ type: 'preview', reqId: msg.reqId, xml: xml });
+}
+
+function handlePreviewRows(msg) {
+  var total = dataset && dataset.allRows ? dataset.allRows.length : 0;
+  var rows = dataset ? Core.previewRowsSlice(dataset, msg.offset, msg.limit) : [];
+  post({ type: 'previewRows', reqId: msg.reqId, offset: Number(msg.offset) || 0, rows: rows, total: total });
 }
 
 /* ------------------------------------------------------------------ */
@@ -678,6 +686,8 @@ self.onmessage = function (event) {
     });
   } else if (msg.type === 'preview') {
     handlePreview(msg);
+  } else if (msg.type === 'previewRows') {
+    handlePreviewRows(msg);
   } else if (msg.type === 'generate') {
     handleGenerate(msg).catch(function (error) {
       if (error && error.code === 'CANCELLED') {
