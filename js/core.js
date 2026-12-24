@@ -327,6 +327,7 @@
       totalCredit: 0,
       date1904: !!options.date1904,
       sampleRows: [],
+      allRows: [],
       sampleLimit: options.sampleLimit || 8
     };
   }
@@ -417,21 +418,31 @@
     if (amount > 0) ds.totalDebit += amount;
     else if (amount < 0) ds.totalCredit += -amount;
 
-    if (ds.sampleRows.length < ds.sampleLimit) {
-      ds.sampleRows.push({
-        row: rowNumber,
-        jv: jv,
-        date: dateRes.iso || toText(dateRaw),
-        description: desc,
-        account: account,
-        debit: (side === 1 ? amount : 0),
-        credit: (side === -1 ? -amount : 0),
-        vendor: vendor,
-        lineDescription: lineDesc,
-        currency: currency,
-        rate: rateRes.text
-      });
-    }
+    var previewRow = {
+      row: rowNumber,
+      jv: jv,
+      date: dateRes.iso || toText(dateRaw),
+      description: desc,
+      account: account,
+      debit: (side === 1 ? amount : 0),
+      credit: (side === -1 ? -amount : 0),
+      vendor: vendor,
+      lineDescription: lineDesc,
+      currency: currency,
+      rate: rateRes.text
+    };
+    if (ds.sampleRows.length < ds.sampleLimit) ds.sampleRows.push(previewRow);
+    // Compact tuple kept for on-demand lazy preview pagination (see worker previewRows).
+    ds.allRows.push([
+      previewRow.jv,
+      previewRow.date,
+      previewRow.account,
+      previewRow.debit,
+      previewRow.credit,
+      previewRow.vendor,
+      previewRow.currency,
+      previewRow.rate
+    ]);
 
     // Find or create the JV group.
     var group = jv ? ds.groupMap.get(jv) : null;
@@ -547,6 +558,30 @@
   function getValidGroups(ds, skipInvalid) {
     if (!skipInvalid) return ds.groups.filter(function (g) { return !g.err; });
     return ds.groups.filter(function (g) { return !g.err; });
+  }
+
+  /** Convert compact preview tuples into row objects for the UI table. */
+  function previewRowsSlice(ds, offset, limit) {
+    if (!ds || !ds.allRows) return [];
+    var total = ds.allRows.length;
+    var start = Math.max(0, Math.min(total, Number(offset) || 0));
+    var end = Math.min(total, start + Math.max(0, Number(limit) || 0));
+    var out = [];
+    for (var i = start; i < end; i++) {
+      var r = ds.allRows[i];
+      out.push({
+        row: i + 1,
+        jv: r[0],
+        date: r[1],
+        account: r[2],
+        debit: r[3],
+        credit: r[4],
+        vendor: r[5],
+        currency: r[6],
+        rate: r[7]
+      });
+    }
+    return out;
   }
 
   /* ------------------------------------------------------------------ */
@@ -756,6 +791,7 @@
     addRow: addRow,
     finalizeDataset: finalizeDataset,
     getValidGroups: getValidGroups,
+    previewRowsSlice: previewRowsSlice,
     sanitizeConfig: sanitizeConfig,
     buildXmlHeader: buildXmlHeader,
     buildJvXml: buildJvXml,
