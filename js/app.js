@@ -8,16 +8,22 @@
   'use strict';
 
   var Core = window.AccurateCore;
+  var Storage = window.AccurateStorage || null;
 
   function $(id) { return document.getElementById(id); }
 
   var dom = {
+    appLoader: $('appLoader'), appLoaderFill: $('appLoaderFill'), appLoaderText: $('appLoaderText'),
     guideBtn: $('guideBtn'), guideDialog: $('guideDialog'), errorDialog: $('errorDialog'),
     toast: $('toast'), srAnnounce: $('srAnnounce'),
 
     branchCode: $('branchCode'), eximId: $('eximId'), startingId: $('startingId'), maxJv: $('maxJv'),
     resetConfigBtn: $('resetConfigBtn'), branchCodeError: $('branchCodeError'), eximIdError: $('eximIdError'),
     startingIdError: $('startingIdError'), rootPreview: $('rootPreview'),
+
+    stepper: $('stepper'), pageViews: document.querySelectorAll('.page-view'),
+    configNextBtn: $('configNextBtn'), uploadPrevBtn: $('uploadPrevBtn'), uploadNextBtn: $('uploadNextBtn'),
+    previewPrevBtn: $('previewPrevBtn'), previewNextBtn: $('previewNextBtn'), exportPrevBtn: $('exportPrevBtn'),
 
     uploadCard: $('uploadCard'), dropzone: $('dropzone'), fileInput: $('fileInput'),
     downloadTemplateBtn: $('downloadTemplateBtn'), fileCard: $('fileCard'), fileTypeIcon: $('fileTypeIcon'),
@@ -34,19 +40,39 @@
 
     tabData: $('tabData'), tabXml: $('tabXml'), previewData: $('previewData'), previewXml: $('previewXml'),
     previewDataEmpty: $('previewDataEmpty'), previewDataWrap: $('previewDataWrap'), previewDataBody: $('previewDataBody'),
+    previewPager: $('previewPager'), previewLoadedCount: $('previewLoadedCount'), previewTotalCount: $('previewTotalCount'),
+    previewPagerActions: $('previewPagerActions'), loadMoreBtn: $('loadMoreBtn'), loadAllBtn: $('loadAllBtn'),
+    previewAllDone: $('previewAllDone'),
     xmlPreview: $('xmlPreview'), xmlPreviewMeta: $('xmlPreviewMeta'), previewNote: $('previewNote'),
 
     outputPlanPill: $('outputPlanPill'), exportPlanTitle: $('exportPlanTitle'), exportPlanDesc: $('exportPlanDesc'),
     exportPlanId: $('exportPlanId'), generateBtn: $('generateBtn'), generateBtnLabel: $('generateBtnLabel'),
+    generateBtnFill: $('generateBtnFill'),
     cancelBtn: $('cancelBtn'), exportHint: $('exportHint'), progressWrap: $('progressWrap'),
     progressLabel: $('progressLabel'), progressPercent: $('progressPercent'), progressTrack: $('progressTrack'),
-    progressFill: $('progressFill'), clearLogBtn: $('clearLogBtn'), logBody: $('logBody'),
+    progressFill: $('progressFill'),
     resultBox: $('resultBox'), resultMeta: $('resultMeta'), downloadResultBtn: $('downloadResultBtn'),
+
+    logWidget: $('logWidget'), logBtn: $('logBtn'), logBadge: $('logBadge'), logPanel: $('logPanel'),
+    logCount: $('logCount'), clearLogBtn: $('clearLogBtn'), logBody: $('logBody'),
+
+    settingsBtn: $('settingsBtn'), settingsDialog: $('settingsDialog'),
+    settingBranchCode: $('settingBranchCode'), settingBranchName: $('settingBranchName'),
+    settingBranchCodeError: $('settingBranchCodeError'), settingBranchPreview: $('settingBranchPreview'),
+    accentSwatches: $('accentSwatches'), accentCurrentDot: $('accentCurrentDot'), accentCurrentHex: $('accentCurrentHex'),
+    settingAccentColor: $('settingAccentColor'), settingSkyAccent: $('settingSkyAccent'), skyDescription: $('skyDescription'),
+    themeRadios: document.querySelectorAll('input[name="themeMode"]'),
+    refreshIdbBtn: $('refreshIdbBtn'), idbMeta: $('idbMeta'), idbTree: $('idbTree'),
+    resetAppearanceBtn: $('resetAppearanceBtn'), saveSettingsBtn: $('saveSettingsBtn'),
 
     errorDialogPill: $('errorDialogPill'), errorDialogNote: $('errorDialogNote'), errorTableBody: $('errorTableBody'),
     errorPageInfo: $('errorPageInfo'), errorPrevBtn: $('errorPrevBtn'), errorNextBtn: $('errorNextBtn'),
     downloadErrorsDialogBtn: $('downloadErrorsDialogBtn')
   };
+
+  // Applied before init finishes; keeps the UI predictable until IndexedDB answers.
+  var earlyMedia = (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+  if (document.documentElement) document.documentElement.dataset.theme = earlyMedia;
 
   var state = {
     worker: null,
@@ -65,11 +91,41 @@
     zip: null,
     lastPercent: 0,
     errorPage: 0,
-    toastTimer: null
+    toastTimer: null,
+
+    currentPage: 1,
+    previewTotal: 0,
+    previewLoaded: 0,
+    previewLoading: false,
+    previewRowsReqId: 0,
+
+    previewPagerVisible: false,
+
+    unreadLogs: 0,
+    logRingingTimer: null,
+    logCount: 0,
+    logPanelOpen: false,
+    logWriteChain: Promise.resolve(),
+    logsRestored: false,
+    idbRefreshTimer: null,
+
+    loaderStartedAt: Date.now(),
+    loaderDone: false,
+
+    settings: { themeMode: 'auto', accent: '#0F766E', skyAccent: false, branchCode: Core ? Core.DEFAULTS.branchCode : '257511105', branchName: '' },
+    savedSettings: null,
+    draftSettings: null,
+    settingsSaving: false,
+    settingsLiveTheme: false,
+    skyTimer: null,
+    storageReady: false,
+    storageError: ''
   };
 
   var MAX_LOG_LINES = 250;
   var ERROR_PAGE_SIZE = 50;
+  var PREVIEW_PAGE_SIZE = 8;
+  var DEFAULT_SETTINGS = { themeMode: 'auto', accent: '#0F766E', skyAccent: false, branchCode: Core ? Core.DEFAULTS.branchCode : '257511105', branchName: '' };
 
   /* ------------------------------------------------------------------ */
   /* Small utilities                                                     */
@@ -118,42 +174,123 @@
   }
 
   /* ------------------------------------------------------------------ */
-  /* Console log                                                         */
+  /* Log widget (bell + dynamic panel)                                   */
   /* ------------------------------------------------------------------ */
-  function timeLabel() {
-    var d = new Date();
+  function timeLabel(timestamp) {
+    var d = new Date(timestamp || Date.now());
     return pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
   }
 
-  function addLog(tag, message, tone) {
+  function updateLogCount() {
+    var count = dom.logBody.querySelectorAll('.log-line').length;
+    state.logCount = count;
+    if (dom.logCount) dom.logCount.textContent = Core ? Core.formatInteger(count) : String(count);
+  }
+
+  function updateLogBadge() {
+    if (!dom.logBadge) return;
+    if (state.unreadLogs > 0) {
+      dom.logBadge.hidden = false;
+      dom.logBadge.textContent = state.unreadLogs > 99 ? '99+' : String(state.unreadLogs);
+    } else {
+      dom.logBadge.hidden = true;
+      dom.logBadge.textContent = '0';
+    }
+  }
+
+  function ringBell() {
+    if (!dom.logBtn) return;
+    dom.logBtn.classList.remove('is-ringing');
+    // Force a reflow so repeated notifications restart the short shake animation.
+    void dom.logBtn.offsetWidth;
+    dom.logBtn.classList.add('is-ringing');
+    clearTimeout(state.logRingingTimer);
+    state.logRingingTimer = setTimeout(function () {
+      dom.logBtn.classList.remove('is-ringing');
+    }, 760);
+  }
+
+  function appendLogLine(entry, scroll) {
     var empty = dom.logBody.querySelector('.log-empty');
     if (empty) empty.remove();
     var line = document.createElement('div');
     line.className = 'log-line';
-    line.dataset.tone = tone || 'info';
+    line.dataset.tone = entry.tone || 'info';
     var time = document.createElement('span');
     time.className = 'log-time';
-    time.textContent = timeLabel();
+    time.textContent = timeLabel(entry.ts);
     var tagEl = document.createElement('span');
     tagEl.className = 'log-tag';
-    tagEl.dataset.tone = tone || 'info';
-    tagEl.textContent = tag;
+    tagEl.dataset.tone = entry.tone || 'info';
+    tagEl.textContent = entry.tag || 'INFO';
     var msgEl = document.createElement('span');
     msgEl.className = 'log-msg';
-    msgEl.textContent = message;
+    msgEl.textContent = entry.message || '';
     line.appendChild(time);
     line.appendChild(tagEl);
     line.appendChild(msgEl);
     dom.logBody.appendChild(line);
     while (dom.logBody.children.length > MAX_LOG_LINES) dom.logBody.removeChild(dom.logBody.firstElementChild);
-    dom.logBody.scrollTop = dom.logBody.scrollHeight;
+    updateLogCount();
+    if (scroll !== false) dom.logBody.scrollTop = dom.logBody.scrollHeight;
+  }
+
+  function persistLog(entry) {
+    if (!Storage || !Storage.supported()) return;
+    state.logWriteChain = state.logWriteChain.then(function () {
+      return Storage.addLog(entry);
+    }).then(function () {
+      if (isSettingsOpen()) scheduleIdbRefresh();
+    }).catch(function () { /* storage unavailable or quota exceeded: UI log still works */ });
+  }
+
+  function addLog(tag, message, tone, opts) {
+    opts = opts || {};
+    var entry = { ts: opts.ts || Date.now(), tag: tag || 'INFO', message: message || '', tone: tone || 'info' };
+    appendLogLine(entry);
+    if (!opts.quiet) {
+      if (!state.logPanelOpen) {
+        state.unreadLogs++;
+        updateLogBadge();
+        ringBell();
+      }
+    }
+    if (opts.persist !== false) persistLog(entry);
+    return entry;
   }
 
   function resetLogs(withWelcome) {
     dom.logBody.innerHTML = '';
+    updateLogCount();
     if (withWelcome) {
-      addLog('SISTEM', 'Aplikasi siap. Semua pemrosesan berjalan lokal di browser.', 'info');
-      addLog('SISTEM', 'Unggah file XLSX/CSV atau muat data contoh untuk memulai.', 'info');
+      addLog('SISTEM', 'Aplikasi siap. Semua pemrosesan berjalan lokal di browser.', 'info', { quiet: true });
+      addLog('SISTEM', 'Unggah file XLSX/CSV atau muat data contoh untuk memulai.', 'info', { quiet: true });
+    }
+  }
+
+  function restoreLogs(records) {
+    dom.logBody.innerHTML = '';
+    var list = (records || []).slice(-MAX_LOG_LINES);
+    list.forEach(function (rec) { appendLogLine(rec, false); });
+    if (!list.length) {
+      resetLogs(true);
+    } else {
+      updateLogCount();
+      dom.logBody.scrollTop = dom.logBody.scrollHeight;
+    }
+    state.logsRestored = true;
+  }
+
+  function setLogPanelOpen(open) {
+    state.logPanelOpen = !!open;
+    dom.logPanel.hidden = !state.logPanelOpen;
+    dom.logBtn.setAttribute('aria-expanded', state.logPanelOpen ? 'true' : 'false');
+    dom.logWidget.classList.toggle('is-open', state.logPanelOpen);
+    if (state.logPanelOpen) {
+      state.unreadLogs = 0;
+      updateLogBadge();
+      dom.logBtn.classList.remove('is-ringing');
+      requestAnimationFrame(function () { dom.logBody.scrollTop = dom.logBody.scrollHeight; });
     }
   }
 
@@ -163,11 +300,40 @@
     empty.className = 'log-empty';
     empty.textContent = 'Log dibersihkan. Proses berikutnya akan tercatat di sini.';
     dom.logBody.appendChild(empty);
+    updateLogCount();
+    state.unreadLogs = 0;
+    updateLogBadge();
+    if (Storage && Storage.supported()) {
+      state.logWriteChain = state.logWriteChain.then(function () {
+        return Storage.clearLogs();
+      }).then(function () {
+        if (isSettingsOpen()) scheduleIdbRefresh();
+      }).catch(function () { /* ignore */ });
+    }
+    showToast('Log proses dibersihkan.');
   }
 
   /* ------------------------------------------------------------------ */
-  /* Progress                                                            */
+  /* Progress + progress-fill export button                              */
   /* ------------------------------------------------------------------ */
+  function syncGenerateProgress() {
+    if (!dom.generateBtn) return;
+    var generating = state.phase === 'generating';
+    var done = state.phase === 'done';
+    var pct = generating ? Math.max(0, Math.min(100, state.lastPercent)) : (done ? 100 : 0);
+    if (dom.generateBtnFill) dom.generateBtnFill.style.width = pct + '%';
+    dom.generateBtn.style.setProperty('--generate-progress', pct + '%');
+    dom.generateBtn.dataset.state = generating ? 'loading' : (done ? 'done' : 'idle');
+    dom.generateBtn.setAttribute('aria-busy', generating ? 'true' : 'false');
+    if (generating) {
+      dom.generateBtnLabel.textContent = 'Memproses ' + Math.round(pct) + '%…';
+    } else if (done) {
+      dom.generateBtnLabel.textContent = 'Proses Ulang & Unduh ZIP XML';
+    } else {
+      dom.generateBtnLabel.textContent = 'Proses & Unduh ZIP XML';
+    }
+  }
+
   function setProgress(percent, label, mode) {
     var clamped = Math.max(0, Math.min(100, Number(percent) || 0));
     var rounded = Math.round(clamped);
@@ -177,6 +343,7 @@
     dom.progressTrack.setAttribute('aria-valuenow', String(rounded));
     dom.progressLabel.textContent = label || 'Siap';
     dom.progressWrap.dataset.state = mode || 'busy';
+    syncGenerateProgress();
   }
 
   function resetProgress(label, mode) {
@@ -240,6 +407,8 @@
         state.previewXml = msg.xml || '';
         renderXmlPreview();
       }
+    } else if (msg.type === 'previewRows') {
+      handlePreviewRows(msg);
     } else if (msg.type === 'generated') {
       handleGenerated(msg);
     } else if (msg.type === 'cancelled') {
@@ -332,17 +501,20 @@
     updateSummaryStatus();
     updatePlan();
     updateGenerateState();
+    updatePageNav();
     updateStepper();
     schedulePreview();
   }
 
   function resetConfig() {
-    dom.branchCode.value = Core.DEFAULTS.branchCode;
+    var saved = state.settings || DEFAULT_SETTINGS;
+    dom.branchCode.value = saved.branchCode || Core.DEFAULTS.branchCode;
     dom.eximId.value = Core.DEFAULTS.eximId;
     dom.startingId.value = String(Core.DEFAULTS.startingId);
     dom.maxJv.value = String(Core.DEFAULTS.maxJv);
     onConfigChanged();
-    showToast('Konfigurasi dikembalikan ke nilai default.');
+    showToast('Konfigurasi dikembalikan ke nilai default' + (saved.branchCode ? ' (BranchCode: ' + saved.branchCode + ')' : '') + '.');
+    addLog('KONFIG', 'Konfigurasi dikembalikan ke default' + (saved.branchCode ? ' dengan BranchCode ' + saved.branchCode : '') + '.', 'info', { quiet: true });
   }
 
   /* ------------------------------------------------------------------ */
@@ -571,9 +743,10 @@
     }
 
     dom.generateBtn.disabled = state.busy || !can;
-    dom.generateBtnLabel.textContent = state.phase === 'done' ? 'Proses Ulang & Unduh ZIP XML' : 'Proses & Unduh ZIP XML';
+    syncGenerateProgress();
     dom.exportHint.textContent = hint;
     dom.exportHint.className = 'export-hint' + (tone ? ' is-' + tone : '');
+    updatePageNav();
   }
 
   /* ------------------------------------------------------------------ */
@@ -653,6 +826,7 @@
     dom.cancelBtn.textContent = 'Batalkan';
     if (busy) {
       dom.generateBtn.disabled = true;
+      updatePageNav();
     } else {
       updateGenerateState();
     }
@@ -664,11 +838,44 @@
   function resetPreviewIdle() {
     state.previewRows = [];
     state.previewXml = '';
+    state.previewTotal = 0;
+    state.previewLoaded = 0;
+    state.previewLoading = false;
+    state.previewRowsReqId++;
     dom.previewDataBody.innerHTML = '';
     dom.previewDataWrap.hidden = true;
     dom.previewDataEmpty.hidden = false;
+    if (dom.previewPager) dom.previewPager.hidden = true;
     renderXmlPreview();
     updatePreviewNote();
+  }
+
+  function createPreviewRow(row) {
+    var tr = document.createElement('tr');
+    function cell(text, className) {
+      var td = document.createElement('td');
+      td.textContent = text;
+      if (className) td.className = className;
+      tr.appendChild(td);
+    }
+    cell(row.jv || '—', 'mono cell-strong');
+    cell(row.date || '—', 'mono');
+    cell(row.account || '—', 'mono');
+    cell(row.debit ? Core.formatMoneyIdr(row.debit) : '0', 'num mono' + (row.debit ? '' : ' cell-zero'));
+    cell(row.credit ? Core.formatMoneyIdr(row.credit) : '0', 'num mono' + (row.credit ? '' : ' cell-zero'));
+    cell(row.vendor || '—', 'mono' + (row.vendor ? '' : ' cell-zero'));
+    cell(row.currency || '—', 'mono');
+    cell(row.rate == null || row.rate === '' ? '—' : row.rate, 'num mono');
+    return tr;
+  }
+
+  function appendPreviewRows(rows) {
+    if (!rows || !rows.length) return;
+    dom.previewDataEmpty.hidden = true;
+    dom.previewDataWrap.hidden = false;
+    var frag = document.createDocumentFragment();
+    for (var i = 0; i < rows.length; i++) frag.appendChild(createPreviewRow(rows[i]));
+    dom.previewDataBody.appendChild(frag);
   }
 
   function renderPreviewData() {
@@ -677,31 +884,82 @@
     if (!rows.length) {
       dom.previewDataEmpty.hidden = false;
       dom.previewDataWrap.hidden = true;
+      updatePreviewPager();
       return;
     }
-    dom.previewDataEmpty.hidden = true;
-    dom.previewDataWrap.hidden = false;
+    appendPreviewRows(rows);
+    updatePreviewPager();
+  }
 
-    var frag = document.createDocumentFragment();
-    rows.forEach(function (row) {
-      var tr = document.createElement('tr');
-      function cell(text, className) {
-        var td = document.createElement('td');
-        td.textContent = text;
-        if (className) td.className = className;
-        tr.appendChild(td);
-      }
-      cell(row.jv, 'mono cell-strong');
-      cell(row.date, 'mono');
-      cell(row.account, 'mono');
-      cell(row.debit ? Core.formatMoneyIdr(row.debit) : '0', 'num mono' + (row.debit ? '' : ' cell-zero'));
-      cell(row.credit ? Core.formatMoneyIdr(row.credit) : '0', 'num mono' + (row.credit ? '' : ' cell-zero'));
-      cell(row.vendor || '—', 'mono' + (row.vendor ? '' : ' cell-zero'));
-      cell(row.currency, 'mono');
-      cell(row.rate, 'num mono');
-      frag.appendChild(tr);
-    });
-    dom.previewDataBody.appendChild(frag);
+  function updatePreviewPager() {
+    if (!dom.previewPager) return;
+    var has = !!state.summary && state.previewTotal > 0;
+    if (!has) {
+      dom.previewPager.hidden = true;
+      return;
+    }
+    var loaded = Math.min(state.previewLoaded, state.previewTotal);
+    var remaining = Math.max(0, state.previewTotal - loaded);
+    var loading = !!state.previewLoading;
+    var loadingMode = state.previewLoading;
+    dom.previewPager.hidden = false;
+    dom.previewLoadedCount.textContent = Core.formatInteger(loaded);
+    dom.previewTotalCount.textContent = Core.formatInteger(state.previewTotal);
+    dom.loadMoreBtn.hidden = remaining <= 0;
+    dom.loadAllBtn.hidden = remaining <= 0;
+    dom.loadMoreBtn.disabled = loading;
+    dom.loadAllBtn.disabled = loading;
+    dom.loadMoreBtn.textContent = loadingMode === 'more'
+      ? 'Memuat…'
+      : 'Muat ' + Core.formatInteger(Math.min(PREVIEW_PAGE_SIZE, remaining)) + ' baris lagi';
+    dom.loadAllBtn.textContent = loadingMode === 'all'
+      ? 'Memuat semua…'
+      : 'Muat semua baris';
+    dom.previewPagerActions.hidden = remaining <= 0;
+    dom.previewAllDone.hidden = !(remaining === 0 && loaded > 0);
+  }
+
+  function requestPreviewRows(loadAll) {
+    if (state.previewLoading || !state.summary || !state.worker) return;
+    if (state.phase === 'parsing' || state.phase === 'generating') return;
+    var remaining = state.previewTotal - state.previewLoaded;
+    if (remaining <= 0) return;
+    var limit = loadAll ? remaining : Math.min(PREVIEW_PAGE_SIZE, remaining);
+    state.previewLoading = loadAll ? 'all' : 'more';
+    var reqId = ++state.previewRowsReqId;
+    updatePreviewPager();
+    updatePreviewNote();
+    var sent = postToWorker({ type: 'previewRows', reqId: reqId, offset: state.previewLoaded, limit: limit });
+    if (!sent) {
+      state.previewLoading = false;
+      updatePreviewPager();
+      updatePreviewNote();
+    }
+  }
+
+  function handlePreviewRows(msg) {
+    if (msg.reqId !== state.previewRowsReqId || !state.previewLoading) return;
+    var rows = msg.rows || [];
+    state.previewLoading = false;
+    if (state.summary && typeof msg.total === 'number' && msg.total >= 0) {
+      state.previewTotal = msg.total;
+    }
+    var offset = Number(msg.offset) || 0;
+    // Guard against stale offsets if the file changed while a batch was in flight.
+    if (offset === state.previewLoaded && rows.length) {
+      state.previewRows = state.previewRows.concat(rows);
+      state.previewLoaded = Math.min(state.previewTotal, offset + rows.length);
+      appendPreviewRows(rows);
+    } else if (offset === state.previewLoaded) {
+      state.previewLoaded = Math.min(state.previewTotal, state.previewTotal);
+    }
+    updatePreviewPager();
+    updatePreviewNote();
+    if (rows.length && offset + rows.length < state.previewTotal) {
+      announce('Menampilkan ' + state.previewLoaded + ' dari ' + state.previewTotal + ' baris pratinjau.');
+    } else if (rows.length) {
+      announce('Semua ' + state.previewTotal + ' baris pratinjau ditampilkan.');
+    }
   }
 
   function highlightTag(tag) {
@@ -761,10 +1019,20 @@
     var span = dom.previewNote.querySelector('span');
     if (!span) return;
     if (!state.summary) {
-      span.textContent = 'Hanya sampel terbatas yang dirender ke halaman. Data lengkap tetap diproses di memori worker.';
+      span.textContent = 'Awalnya hanya 8 baris pertama yang dirender. Data lengkap tetap diproses di memori worker dan dapat dimuat bertahap.';
     } else if (state.previewTab === 'data') {
-      span.textContent = 'Menampilkan ' + state.previewRows.length + ' dari ' + Core.formatInteger(state.summary.totalRows) +
-        ' baris pertama. Data lengkap tidak pernah dirender ke DOM.';
+      var total = state.previewTotal;
+      var loaded = Math.min(state.previewLoaded, total);
+      if (state.previewLoading) {
+        span.textContent = state.previewLoading === 'all'
+          ? 'Memuat seluruh ' + Core.formatInteger(total) + ' baris ke halaman…'
+          : 'Memuat ' + Math.min(PREVIEW_PAGE_SIZE, total - loaded) + ' baris berikutnya…';
+      } else if (loaded >= total && total > 0) {
+        span.textContent = 'Semua ' + Core.formatInteger(total) + ' baris ditampilkan. Data lengkap tetap diproses di memori worker.';
+      } else {
+        span.textContent = 'Menampilkan ' + Core.formatInteger(loaded) + ' dari ' + Core.formatInteger(total) +
+          ' baris. Gunakan “Muat ' + PREVIEW_PAGE_SIZE + ' baris lagi” untuk memuat bertahap atau “Muat semua baris” untuk merender semuanya sekaligus.';
+      }
     } else {
       span.textContent = 'Contoh ' + ((state.previewXml.match(/<JV operation="Add"/g) || []).length || 0) +
         ' JV valid pertama. File batch final ditulis minified dengan urutan tag yang sama.';
@@ -787,20 +1055,80 @@
   }
 
   /* ------------------------------------------------------------------ */
-  /* Stepper                                                             */
+  /* Paged navigation + stepper                                          */
   /* ------------------------------------------------------------------ */
-  function updateStepper() {
-    var done = {};
-    var active = 1;
-    if (state.phase === 'parsing') {
-      done = { 1: true }; active = 2;
-    } else if (state.phase === 'ready' || state.phase === 'generating') {
-      done = { 1: true, 2: true, 3: true }; active = 4;
-    } else if (state.phase === 'done') {
-      done = { 1: true, 2: true, 3: true, 4: true }; active = 0;
-    } else if (!dom.fatalAlert.hidden) {
-      done = { 1: true }; active = 2;
+  function canOpenPage(page) {
+    if (page < 1 || page > 4) return false;
+    if (page >= 3 && !state.summary) return false;
+    return true;
+  }
+
+  function goToPage(page, opts) {
+    opts = opts || {};
+    page = Math.max(1, Math.min(4, Number(page) || 1));
+    if (!opts.force) {
+      if (state.phase === 'generating' && page !== 4) {
+        showToast('Proses ekspor sedang berjalan. Tunggu selesai atau batalkan terlebih dahulu.');
+        return false;
+      }
+      if (state.phase === 'parsing' && page !== 2) {
+        showToast('File sedang dibaca dan divalidasi. Tunggu proses selesai.');
+        return false;
+      }
+      if (page === 2 && !validateConfig()) {
+        showToast('Perbaiki konfigurasi yang ditandai sebelum melanjutkan.');
+        var firstInvalid = dom.branchCode.getAttribute('aria-invalid') === 'true' ? dom.branchCode : dom.eximId;
+        if (firstInvalid) firstInvalid.focus();
+        return false;
+      }
+      if (!canOpenPage(page)) {
+        showToast('Unggah dan validasi file terlebih dahulu untuk membuka halaman ini.');
+        return false;
+      }
     }
+    state.currentPage = page;
+    dom.pageViews.forEach(function (section) {
+      var isCurrent = Number(section.getAttribute('data-page')) === page;
+      section.hidden = !isCurrent;
+      section.classList.toggle('is-active', isCurrent);
+    });
+    updateStepper();
+    updatePageNav();
+    if (page === 3) {
+      updatePreviewPager();
+      updatePreviewNote();
+      if (state.summary) schedulePreview();
+    }
+    if (!opts.noScroll) {
+      var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      var top = dom.stepper ? dom.stepper.getBoundingClientRect().top + window.scrollY - 76 : 0;
+      window.scrollTo({ top: Math.max(0, top), behavior: reduce ? 'auto' : 'smooth' });
+    }
+    announce('Halaman ' + page + ' dari 4: ' + ['Konfigurasi', 'Unggah dan Validasi', 'Pratinjau', 'Ekspor'][page - 1] + '.');
+    return true;
+  }
+
+  function updatePageNav() {
+    var busyLock = state.busy || state.phase === 'generating' || state.phase === 'parsing';
+    if (dom.configNextBtn) dom.configNextBtn.disabled = state.busy || state.phase === 'generating';
+    if (dom.uploadPrevBtn) dom.uploadPrevBtn.disabled = busyLock && state.phase === 'parsing' ? true : state.phase === 'generating';
+    if (dom.uploadNextBtn) {
+      dom.uploadNextBtn.disabled = !state.summary || state.busy || state.phase === 'generating';
+      dom.uploadNextBtn.title = !state.summary ? 'Unggah file terlebih dahulu' : '';
+    }
+    if (dom.previewPrevBtn) dom.previewPrevBtn.disabled = state.phase === 'generating';
+    if (dom.previewNextBtn) dom.previewNextBtn.disabled = !state.summary || state.phase === 'generating';
+    if (dom.exportPrevBtn) dom.exportPrevBtn.disabled = state.phase === 'generating';
+  }
+
+  function updateStepper() {
+    var active = state.currentPage;
+    var done = {};
+    if (active > 1) done[1] = true;
+    if (state.summary && active > 2) done[2] = true;
+    if (state.summary && active > 3) done[3] = true;
+    if (state.phase === 'done' && active === 4) done[4] = true;
+
     var items = document.querySelectorAll('#stepper .step');
     for (var i = 0; i < items.length; i++) {
       var step = Number(items[i].getAttribute('data-step'));
@@ -836,8 +1164,12 @@
     state.errors = [];
     state.previewRows = [];
     state.previewXml = '';
+    state.previewTotal = 0;
+    state.previewLoaded = 0;
+    state.previewLoading = false;
     state.skipInvalid = false;
     state.previewReqId++;
+    state.previewRowsReqId++;
     resetSummaryUI();
     renderPreviewData();
     renderXmlPreview();
@@ -860,8 +1192,8 @@
     setBusy(false);
     updatePlan();
     updateGenerateState();
+    updatePageNav();
     updateStepper();
-    if (!opts.keepLogs) resetLogs(true);
     if (opts.message) addLog('SESI', opts.message, 'info');
   }
 
@@ -882,6 +1214,10 @@
     state.errors = [];
     state.previewRows = [];
     state.previewXml = '';
+    state.previewTotal = 0;
+    state.previewLoaded = 0;
+    state.previewLoading = false;
+    state.previewRowsReqId++;
     state.skipInvalid = false;
     dom.skipInvalid.checked = false;
     resetSummaryUI();
@@ -892,7 +1228,7 @@
     state.phase = 'parsing';
     showFilePending(file.name, file.size, fileKind(file.name));
     setBusy(true);
-    resetLogs(false);
+    addLog('SESI', 'Mulai membaca dan memvalidasi "' + file.name + '".', 'info');
     resetProgress(0, 'Membaca file…', 'busy');
     updatePlan();
     updateGenerateState();
@@ -913,6 +1249,10 @@
     state.errors = [];
     state.previewRows = [];
     state.previewXml = '';
+    state.previewTotal = 0;
+    state.previewLoaded = 0;
+    state.previewLoading = false;
+    state.previewRowsReqId++;
     state.skipInvalid = false;
     dom.skipInvalid.checked = false;
     resetSummaryUI();
@@ -923,7 +1263,7 @@
     state.phase = 'parsing';
     showFilePending('contoh_jurnal_2026.csv', 0, 'DEMO');
     setBusy(true);
-    resetLogs(false);
+    addLog('SESI', 'Memuat data contoh jurnal (7 JV / 15 baris akun).', 'info');
     resetProgress(0, 'Menyiapkan data contoh…', 'busy');
     updatePlan();
     updateGenerateState();
@@ -939,6 +1279,10 @@
     state.meta = msg.summary.source || null;
     state.errors = msg.errors || [];
     state.previewRows = msg.previewRows || [];
+    state.previewTotal = msg.summary.previewTotal || msg.summary.totalRows || state.previewRows.length;
+    state.previewLoaded = state.previewRows.length;
+    state.previewLoading = false;
+    state.previewRowsReqId++;
     state.skipInvalid = false;
     dom.skipInvalid.checked = false;
     state.phase = 'ready';
@@ -953,8 +1297,29 @@
     updateGenerateState();
     updateStepper();
     requestPreview();
+    saveSessionMeta();
     if (state.meta && state.meta.type === 'demo') showToast('Data contoh dimuat: 7 JV valid siap diekspor.');
     announce('Validasi selesai. ' + state.summary.validJvs + ' JV valid, ' + state.summary.errorCount + ' error.');
+  }
+
+  function saveSessionMeta() {
+    if (!Storage || !Storage.supported() || !state.summary) return;
+    var s = state.summary;
+    var record = {
+      fileName: (state.meta && state.meta.name) || '',
+      sourceType: (state.meta && state.meta.type) || '',
+      totalRows: s.totalRows,
+      totalJvs: s.totalJvs,
+      validJvs: s.validJvs,
+      errorCount: s.errorCount,
+      previewTotal: state.previewTotal,
+      phase: 'validated'
+    };
+    state.logWriteChain = state.logWriteChain.then(function () {
+      return Storage.saveSession(record);
+    }).then(function () {
+      if (isSettingsOpen()) scheduleIdbRefresh();
+    }).catch(function () { /* ignore */ });
   }
 
   function applyParseFailure(message) {
@@ -1022,11 +1387,37 @@
     updatePlan();
     updateGenerateState();
     updateStepper();
+    saveResultMeta(msg);
 
     // Auto-download. If the browser blocks it, the result box keeps a manual button available.
     triggerDownload(state.zip.url, state.zip.filename);
     showToast('ZIP berhasil dibuat: ' + Core.formatInteger(msg.batchCount) + ' file XML, ' + formatBytes(msg.zipBytes) + '.');
     announce('Arsip ZIP siap diunduh.');
+  }
+
+  function saveResultMeta(msg) {
+    if (!Storage || !Storage.supported() || !state.summary) return;
+    var s = state.summary;
+    var record = {
+      fileName: (state.meta && state.meta.name) || '',
+      sourceType: (state.meta && state.meta.type) || '',
+      totalRows: s.totalRows,
+      totalJvs: s.totalJvs,
+      validJvs: s.validJvs,
+      errorCount: s.errorCount,
+      previewTotal: state.previewTotal,
+      phase: 'exported',
+      zipName: msg.filename,
+      zipBytes: msg.zipBytes,
+      batchCount: msg.batchCount,
+      exportedJvs: msg.jvCount,
+      skippedJvs: msg.skippedJvs || 0
+    };
+    state.logWriteChain = state.logWriteChain.then(function () {
+      return Storage.saveSession(record);
+    }).then(function () {
+      if (isSettingsOpen()) scheduleIdbRefresh();
+    }).catch(function () { /* ignore */ });
   }
 
   function handleCancelled() {
@@ -1208,6 +1599,554 @@
   }
 
   /* ------------------------------------------------------------------ */
+  /* Theme engine (accent, sky clock, dark/light/auto)                   */
+  /* ------------------------------------------------------------------ */
+  function clampByte(n) {
+    n = Math.round(Number(n) || 0);
+    return Math.max(0, Math.min(255, n));
+  }
+
+  function normalizeHex(value, fallback) {
+    var raw = String(value || '').trim();
+    if (/^#[0-9a-fA-F]{3}$/.test(raw)) {
+      raw = '#' + raw.charAt(1) + raw.charAt(1) + raw.charAt(2) + raw.charAt(2) + raw.charAt(3) + raw.charAt(3);
+    }
+    if (/^#[0-9a-fA-F]{6}$/.test(raw)) return raw.toUpperCase();
+    return (fallback || '#0F766E').toUpperCase();
+  }
+
+  function hexToRgb(hex) {
+    var h = normalizeHex(hex);
+    return {
+      r: parseInt(h.slice(1, 3), 16),
+      g: parseInt(h.slice(3, 5), 16),
+      b: parseInt(h.slice(5, 7), 16)
+    };
+  }
+
+  function rgbToHex(r, g, b) {
+    function part(n) {
+      var s = clampByte(n).toString(16).toUpperCase();
+      return s.length < 2 ? '0' + s : s;
+    }
+    return '#' + part(r) + part(g) + part(b);
+  }
+
+  // shareA = how much of color A to keep (0..1); remaining is color B.
+  function mixHex(a, b, shareA) {
+    var ca = hexToRgb(a);
+    var cb = hexToRgb(b);
+    var t = Math.max(0, Math.min(1, shareA));
+    return rgbToHex(
+      ca.r * t + cb.r * (1 - t),
+      ca.g * t + cb.g * (1 - t),
+      ca.b * t + cb.b * (1 - t)
+    );
+  }
+
+  function contrastText(hex) {
+    var c = hexToRgb(hex);
+    function channel(v) {
+      var s = v / 255;
+      return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+    }
+    var lum = 0.2126 * channel(c.r) + 0.7152 * channel(c.g) + 0.0722 * channel(c.b);
+    return lum > 0.19 ? '#0B1220' : '#FFFFFF';
+  }
+
+  function computeSkyAccent(date) {
+    var d = date || new Date();
+    var minutes = d.getHours() * 60 + d.getMinutes();
+    var bands = [
+      { from: 0, to: 270, color: '#312E81', name: 'Langit malam', desc: 'Indigo gelap dini hari' },
+      { from: 270, to: 390, color: '#7C3AED', name: 'Fajar', desc: 'Ungu lembut menjelang matahari terbit' },
+      { from: 390, to: 480, color: '#C2410C', name: 'Matahari terbit', desc: 'Jingga hangat pagi hari' },
+      { from: 480, to: 660, color: '#0369A1', name: 'Pagi', desc: 'Biru langit pagi yang tenang' },
+      { from: 660, to: 900, color: '#0284C7', name: 'Siang', desc: 'Biru langit cerah' },
+      { from: 900, to: 1020, color: '#B45309', name: 'Sore', desc: 'Keemasan cahaya sore' },
+      { from: 1020, to: 1200, color: '#BE185D', name: 'Senja', desc: 'Merah jambu senja' },
+      { from: 1200, to: 1260, color: '#4338CA', name: 'Malam', desc: 'Biru indigo awal malam' },
+      { from: 1260, to: 1440, color: '#312E81', name: 'Malam', desc: 'Indigo gelap malam' }
+    ];
+    var band = bands[0];
+    for (var i = 0; i < bands.length; i++) {
+      if (minutes >= bands[i].from && minutes < bands[i].to) { band = bands[i]; break; }
+    }
+    return {
+      color: band.color,
+      name: band.name,
+      desc: band.desc,
+      period: band.name,
+      time: pad2(d.getHours()) + ':' + pad2(d.getMinutes())
+    };
+  }
+
+  function normalizeSettings(raw) {
+    raw = raw || {};
+    var mode = raw.themeMode === 'dark' || raw.themeMode === 'light' || raw.themeMode === 'auto' ? raw.themeMode : 'auto';
+    return {
+      themeMode: mode,
+      accent: normalizeHex(raw.accent, DEFAULT_SETTINGS.accent),
+      skyAccent: !!raw.skyAccent,
+      branchCode: String(raw.branchCode || DEFAULT_SETTINGS.branchCode).trim(),
+      branchName: String(raw.branchName || '').trim()
+    };
+  }
+
+  function cloneSettings(settings) {
+    return normalizeSettings(settings);
+  }
+
+  function effectiveTheme(mode) {
+    if (mode === 'dark') return 'dark';
+    if (mode === 'light') return 'light';
+    return (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+  }
+
+  function applyAccent(accent, theme) {
+    var root = document.documentElement;
+    var dark = theme === 'dark';
+    var surface = dark ? '#111A2B' : '#FFFFFF';
+    var hover = dark ? mixHex(accent, '#FFFFFF', 0.86) : mixHex(accent, '#000000', 0.84);
+    var darkTone = dark ? mixHex(accent, '#FFFFFF', 0.68) : mixHex(accent, '#000000', 0.80);
+    var soft = mixHex(accent, surface, dark ? 0.20 : 0.08);
+    var border = mixHex(accent, surface, dark ? 0.46 : 0.32);
+    var rgb = hexToRgb(accent);
+    root.style.setProperty('--primary', accent);
+    root.style.setProperty('--primary-hover', hover);
+    root.style.setProperty('--primary-dark', darkTone);
+    root.style.setProperty('--primary-soft', soft);
+    root.style.setProperty('--primary-border', border);
+    root.style.setProperty('--primary-contrast', contrastText(accent));
+    root.style.setProperty('--primary-rgb', rgb.r + ', ' + rgb.g + ', ' + rgb.b);
+    return accent;
+  }
+
+  function updateAccentIndicators(settings, accent, sky) {
+    if (dom.accentCurrentDot) dom.accentCurrentDot.style.background = accent;
+    if (dom.accentCurrentHex) dom.accentCurrentHex.textContent = accent;
+    if (dom.settingAccentColor) dom.settingAccentColor.value = accent;
+    if (dom.skyDescription) {
+      if (settings.skyAccent) {
+        dom.skyDescription.textContent = 'Aktif · ' + sky.name + ' (' + sky.time + ') — ' + sky.desc + '. Diperbarui mengikuti jam internal.';
+      } else {
+        dom.skyDescription.textContent = 'Warna aksen berubah mengikuti jam perangkat Anda saat diaktifkan.';
+      }
+    }
+    if (dom.accentSwatches) {
+      var swatches = dom.accentSwatches.querySelectorAll('.swatch');
+      for (var i = 0; i < swatches.length; i++) {
+        var active = !settings.skyAccent && normalizeHex(swatches[i].getAttribute('data-color')) === accent;
+        swatches[i].setAttribute('aria-pressed', active ? 'true' : 'false');
+      }
+    }
+  }
+
+  function ensureSkyTimer(enabled) {
+    if (enabled && !state.skyTimer) {
+      state.skyTimer = setInterval(function () {
+        if (state.activeThemeSettings && state.activeThemeSettings.skyAccent) applyTheme(state.activeThemeSettings, { keepTimer: true });
+      }, 60000);
+    } else if (!enabled && state.skyTimer) {
+      clearInterval(state.skyTimer);
+      state.skyTimer = null;
+    }
+  }
+
+  function applyTheme(settings, opts) {
+    opts = opts || {};
+    var normalized = normalizeSettings(settings);
+    state.activeThemeSettings = settings || normalized;
+    var theme = effectiveTheme(normalized.themeMode);
+    var root = document.documentElement;
+    root.dataset.themeMode = normalized.themeMode;
+    root.dataset.theme = theme;
+    root.style.colorScheme = theme;
+    var now = new Date();
+    var sky = computeSkyAccent(now);
+    var accent = normalized.skyAccent ? sky.color : normalized.accent;
+    accent = applyAccent(accent, theme);
+    updateAccentIndicators(normalized, accent, sky);
+    var meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', theme === 'dark' ? '#0B1220' : accent);
+    if (!opts.keepTimer) ensureSkyTimer(normalized.skyAccent);
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Settings dialog + IndexedDB transparency tree                       */
+  /* ------------------------------------------------------------------ */
+  function isSettingsOpen() {
+    return !!(dom.settingsDialog && (dom.settingsDialog.open || dom.settingsDialog.hasAttribute('open')));
+  }
+
+  function updateBranchPreview() {
+    if (!dom.settingBranchPreview) return;
+    var code = dom.settingBranchCode ? dom.settingBranchCode.value.trim() : '';
+    var name = dom.settingBranchName ? dom.settingBranchName.value.trim() : '';
+    dom.settingBranchPreview.textContent = '[' + (code || '…') + ', ' + (name || '-') + ']';
+  }
+
+  function syncSettingsForm(settings) {
+    var s = normalizeSettings(settings);
+    if (dom.settingBranchCode) dom.settingBranchCode.value = s.branchCode;
+    if (dom.settingBranchName) dom.settingBranchName.value = s.branchName;
+    if (dom.settingBranchCodeError) {
+      dom.settingBranchCodeError.hidden = true;
+      dom.settingBranchCodeError.textContent = '';
+      dom.settingBranchCode.removeAttribute('aria-invalid');
+    }
+    if (dom.settingSkyAccent) dom.settingSkyAccent.checked = s.skyAccent;
+    if (dom.settingAccentColor) dom.settingAccentColor.value = s.accent;
+    if (dom.themeRadios) {
+      for (var i = 0; i < dom.themeRadios.length; i++) dom.themeRadios[i].checked = dom.themeRadios[i].value === s.themeMode;
+    }
+    updateBranchPreview();
+    var active = s.skyAccent ? computeSkyAccent(new Date()).color : s.accent;
+    updateAccentIndicators(s, active, computeSkyAccent(new Date()));
+  }
+
+  function openSettings() {
+    setLogPanelOpen(false);
+    state.draftSettings = cloneSettings(state.savedSettings || state.settings || DEFAULT_SETTINGS);
+    syncSettingsForm(state.draftSettings);
+    applyTheme(state.draftSettings);
+    refreshIdbTree();
+    openDialog(dom.settingsDialog);
+  }
+
+  function readDraftAppearance() {
+    var draft = state.draftSettings || cloneSettings(state.savedSettings || state.settings);
+    if (dom.themeRadios) {
+      for (var i = 0; i < dom.themeRadios.length; i++) if (dom.themeRadios[i].checked) draft.themeMode = dom.themeRadios[i].value;
+    }
+    draft.skyAccent = !!(dom.settingSkyAccent && dom.settingSkyAccent.checked);
+    return draft;
+  }
+
+  function previewDraftAppearance() {
+    if (!state.draftSettings) state.draftSettings = cloneSettings(state.savedSettings || state.settings);
+    var draft = readDraftAppearance();
+    state.draftSettings = draft;
+    applyTheme(draft);
+  }
+
+  function chooseAccent(color) {
+    if (!state.draftSettings) state.draftSettings = cloneSettings(state.savedSettings || state.settings);
+    state.draftSettings.accent = normalizeHex(color, DEFAULT_SETTINGS.accent);
+    state.draftSettings.skyAccent = false;
+    if (dom.settingSkyAccent) dom.settingSkyAccent.checked = false;
+    applyTheme(state.draftSettings);
+  }
+
+  function resetAppearanceDraft() {
+    if (!state.draftSettings) state.draftSettings = cloneSettings(state.savedSettings || state.settings);
+    state.draftSettings.themeMode = 'auto';
+    state.draftSettings.accent = '#0F766E';
+    state.draftSettings.skyAccent = false;
+    syncSettingsForm(state.draftSettings);
+    applyTheme(state.draftSettings);
+    showToast('Tampilan dikembalikan ke default (belum disimpan).');
+  }
+
+  async function commitSettings() {
+    var codeInput = dom.settingBranchCode;
+    var code = codeInput ? codeInput.value.trim() : '';
+    var name = dom.settingBranchName ? dom.settingBranchName.value.trim() : '';
+    var error = '';
+    if (!code) error = 'Kode cabang wajib diisi.';
+    else if (code.length > 40) error = 'Maksimal 40 karakter.';
+    else if (!/^[A-Za-z0-9._-]+$/.test(code)) error = 'Gunakan huruf, angka, titik, _ atau -.';
+    if (error) {
+      if (dom.settingBranchCodeError) {
+        dom.settingBranchCodeError.hidden = false;
+        dom.settingBranchCodeError.textContent = error;
+      }
+      codeInput.setAttribute('aria-invalid', 'true');
+      codeInput.focus();
+      return;
+    }
+    var draft = readDraftAppearance();
+    draft.branchCode = code;
+    draft.branchName = name;
+    var next = normalizeSettings(draft);
+    var previous = state.savedSettings || cloneSettings(state.settings);
+    if (dom.saveSettingsBtn) dom.saveSettingsBtn.disabled = true;
+    var persisted = false;
+    var persistError = '';
+    if (Storage && Storage.supported()) {
+      try {
+        await Storage.saveSettings(next);
+        persisted = true;
+        state.storageReady = true;
+        state.storageError = '';
+      } catch (err) {
+        persistError = err && err.message ? err.message : String(err);
+        state.storageError = persistError;
+      }
+    } else {
+      persistError = state.storageError || 'IndexedDB tidak tersedia';
+    }
+    state.settings = cloneSettings(next);
+    state.savedSettings = cloneSettings(next);
+    applyTheme(state.settings);
+    if (next.branchCode !== previous.branchCode || !dom.branchCode.value.trim()) {
+      dom.branchCode.value = next.branchCode;
+      onConfigChanged();
+    }
+    addLog('PENGATURAN',
+      'Pengaturan disimpan: BranchCode default [' + next.branchCode + ', ' + (next.branchName || '-') + '], tema ' + next.themeMode +
+      (next.skyAccent ? ' (aksen langit)' : ' (aksen ' + next.accent + ')') + '.',
+      persisted ? 'ok' : 'warn');
+    dom.settingsDialog._saving = true;
+    state.draftSettings = null;
+    if (dom.settingsDialog.open) dom.settingsDialog.close();
+    else dom.settingsDialog.removeAttribute('open');
+    if (dom.saveSettingsBtn) dom.saveSettingsBtn.disabled = false;
+    refreshIdbTree();
+    showToast(persisted ? 'Pengaturan disimpan di IndexedDB perangkat ini.' : 'Pengaturan diterapkan untuk sesi ini' + (persistError ? ' (' + persistError + ')' : '') + '.');
+  }
+
+  function scheduleIdbRefresh() {
+    clearTimeout(state.idbRefreshTimer);
+    state.idbRefreshTimer = setTimeout(function () {
+      if (isSettingsOpen()) refreshIdbTree();
+    }, 320);
+  }
+
+  function formatTimeShort(ts) {
+    if (!ts) return '';
+    var d = new Date(ts);
+    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+  }
+
+  function makeTreeToggle(label, badgeText, expanded, iconId) {
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'tree-toggle';
+    btn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+    var chev = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    chev.setAttribute('class', 'icon icon--sm tree-chevron');
+    chev.setAttribute('aria-hidden', 'true');
+    var use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+    use.setAttribute('href', '#i-chevron-right');
+    chev.appendChild(use);
+    btn.appendChild(chev);
+    if (iconId) {
+      var icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      icon.setAttribute('class', 'icon icon--sm tree-icon');
+      icon.setAttribute('aria-hidden', 'true');
+      var iconUse = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+      iconUse.setAttribute('href', '#' + iconId);
+      icon.appendChild(iconUse);
+      btn.appendChild(icon);
+    }
+    var labelEl = document.createElement('span');
+    labelEl.className = 'tree-label';
+    labelEl.textContent = label;
+    btn.appendChild(labelEl);
+    if (badgeText !== '' && badgeText != null) {
+      var badge = document.createElement('span');
+      badge.className = 'tree-badge';
+      badge.textContent = badgeText;
+      btn.appendChild(badge);
+    }
+    return btn;
+  }
+
+  function makeTreeChildren(expanded) {
+    var children = document.createElement('div');
+    children.className = 'tree-children';
+    if (!expanded) children.hidden = true;
+    return children;
+  }
+
+  function renderIdbMeta(data, extra) {
+    dom.idbMeta.innerHTML = '';
+    function pill(text, tone) {
+      var span = document.createElement('span');
+      span.className = 'pill pill--xs ' + (tone || 'pill--muted');
+      span.textContent = text;
+      dom.idbMeta.appendChild(span);
+    }
+    var records = 0;
+    (data.stores || []).forEach(function (st) { records += st.count || 0; });
+    pill('Database: ' + data.name + ' v' + data.version, 'pill--teal');
+    pill((data.stores || []).length + ' object store', 'pill--muted');
+    pill(Core.formatInteger(records) + ' record tersimpan', records ? 'pill--ok' : 'pill--muted');
+    if (extra) pill(extra, 'pill--muted');
+  }
+
+  function renderIdbTree(data) {
+    var tree = dom.idbTree;
+    tree.innerHTML = '';
+    if (!data) return;
+    var rootNode = document.createElement('div');
+    rootNode.className = 'tree-node tree-node--root';
+    var rootToggle = makeTreeToggle(data.name, 'v' + data.version, true, 'i-database');
+    var rootChildren = makeTreeChildren(true);
+    rootNode.appendChild(rootToggle);
+    rootNode.appendChild(rootChildren);
+
+    (data.stores || []).forEach(function (store) {
+      var storeNode = document.createElement('div');
+      storeNode.className = 'tree-node tree-node--store';
+      var expanded = store.name === 'settings' || store.name === 'sessions';
+      var storeToggle = makeTreeToggle(store.name, store.count + ' record', expanded, 'i-sheet');
+      var storeChildren = makeTreeChildren(expanded);
+      if (!store.records || !store.records.length) {
+        var empty = document.createElement('p');
+        empty.className = 'tree-empty';
+        empty.textContent = '(kosong)';
+        storeChildren.appendChild(empty);
+      } else {
+        store.records.forEach(function (rec) {
+          var recNode = document.createElement('div');
+          recNode.className = 'tree-node tree-node--record';
+          var value = rec.value || {};
+          var hint = '';
+          if (store.name === 'logs') {
+            hint = (value.tag || 'LOG') + ' · ' + formatTimeShort(value.ts) + ' · ' + String(value.message || '').slice(0, 52) + (String(value.message || '').length > 52 ? '…' : '');
+          } else if (store.name === 'sessions') {
+            hint = (value.fileName || 'sesi') + ' · ' + (value.phase || '') + ' · ' + formatTimeShort(value.updatedAt);
+          } else if (store.name === 'settings' && value.branchCode !== undefined) {
+            hint = '[' + value.branchCode + ', ' + (value.branchName || '-') + ']';
+          } else if (value.themeMode) {
+            hint = value.themeMode + (value.skyAccent ? ' · langit' : ' · ' + (value.accent || ''));
+          }
+          var recToggle = makeTreeToggle(rec.key || '(key)', '', false, null);
+          if (hint) {
+            var meta = document.createElement('span');
+            meta.className = 'tree-meta';
+            meta.textContent = hint;
+            recToggle.appendChild(meta);
+          }
+          var recChildren = makeTreeChildren(false);
+          var pre = document.createElement('pre');
+          pre.className = 'tree-json';
+          try { pre.textContent = JSON.stringify(rec.value, null, 2); }
+          catch (err) { pre.textContent = String(rec.value); }
+          recChildren.appendChild(pre);
+          recNode.appendChild(recToggle);
+          recNode.appendChild(recChildren);
+          storeChildren.appendChild(recNode);
+        });
+      }
+      storeNode.appendChild(storeToggle);
+      storeNode.appendChild(storeChildren);
+      rootChildren.appendChild(storeNode);
+    });
+    tree.appendChild(rootNode);
+  }
+
+  async function refreshIdbTree() {
+    if (!dom.idbTree || !dom.idbMeta) return;
+    if (!Storage || !Storage.supported()) {
+      dom.idbMeta.innerHTML = '';
+      var p = document.createElement('span');
+      p.className = 'pill pill--warn pill--xs';
+      p.textContent = 'IndexedDB tidak tersedia di browser ini';
+      dom.idbMeta.appendChild(p);
+      dom.idbTree.innerHTML = '';
+      var empty = document.createElement('p');
+      empty.className = 'tree-empty';
+      empty.textContent = 'Pengaturan dan log hanya berlaku untuk sesi ini.';
+      dom.idbTree.appendChild(empty);
+      return;
+    }
+    dom.idbMeta.innerHTML = '';
+    var loading = document.createElement('span');
+    loading.className = 'pill pill--muted pill--xs';
+    loading.textContent = 'Memuat isi IndexedDB…';
+    dom.idbMeta.appendChild(loading);
+    try {
+      var data = await Storage.dump();
+      var extra = '';
+      if (navigator.storage && typeof navigator.storage.estimate === 'function') {
+        try {
+          var est = await navigator.storage.estimate();
+          if (est && Number.isFinite(est.usage)) extra = 'Perkiraan pemakaian: ' + formatBytes(est.usage);
+        } catch (err) { /* ignore estimate failure */ }
+      }
+      renderIdbMeta(data, extra);
+      renderIdbTree(data);
+    } catch (error) {
+      dom.idbMeta.innerHTML = '';
+      var errPill = document.createElement('span');
+      errPill.className = 'pill pill--danger pill--xs';
+      errPill.textContent = 'Gagal membaca IndexedDB';
+      dom.idbMeta.appendChild(errPill);
+      dom.idbTree.innerHTML = '';
+      var msg = document.createElement('p');
+      msg.className = 'tree-empty';
+      msg.textContent = error && error.message ? error.message : String(error);
+      dom.idbTree.appendChild(msg);
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* App loading animation + IndexedDB bootstrap                         */
+  /* ------------------------------------------------------------------ */
+  function setLoader(percent, text) {
+    if (dom.appLoaderFill) dom.appLoaderFill.style.width = Math.max(0, Math.min(100, Number(percent) || 0)) + '%';
+    if (text && dom.appLoaderText) dom.appLoaderText.textContent = text;
+  }
+
+  function finishLoader() {
+    if (!dom.appLoader || state.loaderDone) return;
+    state.loaderDone = true;
+    var minDuration = 780;
+    var elapsed = Date.now() - state.loaderStartedAt;
+    setTimeout(function () {
+      setLoader(100, 'Siap.');
+      dom.appLoader.classList.add('is-hiding');
+      setTimeout(function () {
+        if (dom.appLoader) {
+          dom.appLoader.hidden = true;
+          if (dom.appLoader.parentNode) dom.appLoader.parentNode.removeChild(dom.appLoader);
+        }
+        dom.appLoader = null;
+      }, 420);
+    }, Math.max(0, minDuration - elapsed));
+  }
+
+  async function initStorageAndTheme() {
+    applyTheme(state.settings);
+    setLoader(32, 'Memuat preferensi lokal…');
+    var storageAvailable = !!(Storage && Storage.supported());
+    if (storageAvailable) {
+      try {
+        await Storage.open();
+        var saved = await Storage.readSettings();
+        if (saved) state.settings = normalizeSettings(saved);
+        state.savedSettings = cloneSettings(state.settings);
+        state.storageReady = true;
+        state.storageError = '';
+        applyTheme(state.settings);
+        if (saved && saved.branchCode && saved.branchCode !== dom.branchCode.value.trim()) {
+          dom.branchCode.value = state.settings.branchCode;
+          onConfigChanged();
+        }
+        setLoader(58, 'Memulihkan riwayat log…');
+        var logs = await Storage.getLogs();
+        restoreLogs(logs);
+      } catch (error) {
+        state.storageError = error && error.message ? error.message : String(error);
+        state.savedSettings = cloneSettings(state.settings);
+        applyTheme(state.settings);
+        restoreLogs([]);
+      }
+    } else {
+      state.storageError = 'IndexedDB tidak tersedia di browser ini.';
+      state.savedSettings = cloneSettings(state.settings);
+      restoreLogs([]);
+    }
+    setLoader(88, 'Menyiapkan antarmuka…');
+    updatePageNav();
+    updateStepper();
+    finishLoader();
+  }
+
+  /* ------------------------------------------------------------------ */
   /* Event wiring                                                        */
   /* ------------------------------------------------------------------ */
   function openDialog(dialog) {
@@ -1225,7 +2164,104 @@
         btn.addEventListener('click', function () { dialog.close(); });
       });
     });
-    dom.guideBtn.addEventListener('click', function () { openDialog(dom.guideDialog); });
+    dom.guideBtn.addEventListener('click', function () {
+      setLogPanelOpen(false);
+      openDialog(dom.guideDialog);
+    });
+
+    // Paged workflow navigation.
+    if (dom.stepper) {
+      dom.stepper.addEventListener('click', function (event) {
+        var step = event.target.closest ? event.target.closest('.step') : null;
+        if (!step) return;
+        goToPage(Number(step.getAttribute('data-step')));
+      });
+    }
+    if (dom.configNextBtn) dom.configNextBtn.addEventListener('click', function () { goToPage(2); });
+    if (dom.uploadPrevBtn) dom.uploadPrevBtn.addEventListener('click', function () { goToPage(1); });
+    if (dom.uploadNextBtn) dom.uploadNextBtn.addEventListener('click', function () { goToPage(3); });
+    if (dom.previewPrevBtn) dom.previewPrevBtn.addEventListener('click', function () { goToPage(2); });
+    if (dom.previewNextBtn) dom.previewNextBtn.addEventListener('click', function () { goToPage(4); });
+    if (dom.exportPrevBtn) dom.exportPrevBtn.addEventListener('click', function () { goToPage(3); });
+
+    // Log notification widget.
+    dom.logBtn.addEventListener('click', function (event) {
+      event.stopPropagation();
+      setLogPanelOpen(!state.logPanelOpen);
+    });
+    dom.logPanel.addEventListener('click', function (event) { event.stopPropagation(); });
+    document.addEventListener('click', function (event) {
+      if (!state.logPanelOpen) return;
+      if (dom.logWidget && !dom.logWidget.contains(event.target)) setLogPanelOpen(false);
+    });
+    document.addEventListener('keydown', function (event) {
+      if (event.key !== 'Escape' || !state.logPanelOpen) return;
+      if (isSettingsOpen() || (dom.guideDialog && dom.guideDialog.open) || (dom.errorDialog && dom.errorDialog.open)) return;
+      setLogPanelOpen(false);
+    });
+
+    // Settings dialog + theme controls.
+    if (dom.settingsBtn) dom.settingsBtn.addEventListener('click', openSettings);
+    if (dom.settingsDialog) {
+      dom.settingsDialog.addEventListener('close', function () {
+        if (dom.settingsDialog._saving) {
+          dom.settingsDialog._saving = false;
+          return;
+        }
+        applyTheme(state.savedSettings || state.settings);
+        state.draftSettings = null;
+      });
+    }
+    if (dom.refreshIdbBtn) dom.refreshIdbBtn.addEventListener('click', refreshIdbTree);
+    if (dom.idbTree) {
+      dom.idbTree.addEventListener('click', function (event) {
+        var toggle = event.target.closest ? event.target.closest('.tree-toggle') : null;
+        if (!toggle || !dom.idbTree.contains(toggle)) return;
+        var expanded = toggle.getAttribute('aria-expanded') === 'true';
+        toggle.setAttribute('aria-expanded', expanded ? 'false' : 'true');
+        var children = toggle.nextElementSibling;
+        if (children && children.classList.contains('tree-children')) children.hidden = expanded;
+      });
+    }
+    if (dom.saveSettingsBtn) dom.saveSettingsBtn.addEventListener('click', commitSettings);
+    if (dom.resetAppearanceBtn) dom.resetAppearanceBtn.addEventListener('click', resetAppearanceDraft);
+    if (dom.accentSwatches) {
+      dom.accentSwatches.addEventListener('click', function (event) {
+        var swatch = event.target.closest ? event.target.closest('.swatch') : null;
+        if (!swatch) return;
+        chooseAccent(swatch.getAttribute('data-color'));
+      });
+    }
+    if (dom.settingAccentColor) {
+      dom.settingAccentColor.addEventListener('input', function () { chooseAccent(dom.settingAccentColor.value); });
+      dom.settingAccentColor.addEventListener('change', function () { chooseAccent(dom.settingAccentColor.value); });
+    }
+    if (dom.settingSkyAccent) {
+      dom.settingSkyAccent.addEventListener('change', function () {
+        if (!state.draftSettings) state.draftSettings = cloneSettings(state.savedSettings || state.settings);
+        state.draftSettings.skyAccent = dom.settingSkyAccent.checked;
+        applyTheme(state.draftSettings);
+      });
+    }
+    dom.themeRadios.forEach(function (radio) {
+      radio.addEventListener('change', function () {
+        if (!radio.checked) return;
+        if (!state.draftSettings) state.draftSettings = cloneSettings(state.savedSettings || state.settings);
+        state.draftSettings.themeMode = radio.value;
+        applyTheme(state.draftSettings);
+      });
+    });
+    if (dom.settingBranchCode) {
+      dom.settingBranchCode.addEventListener('input', function () {
+        if (dom.settingBranchCodeError) {
+          dom.settingBranchCodeError.hidden = true;
+          dom.settingBranchCodeError.textContent = '';
+        }
+        dom.settingBranchCode.removeAttribute('aria-invalid');
+        updateBranchPreview();
+      });
+    }
+    if (dom.settingBranchName) dom.settingBranchName.addEventListener('input', updateBranchPreview);
 
     // Config inputs.
     [dom.branchCode, dom.eximId, dom.startingId, dom.maxJv].forEach(function (input) {
@@ -1310,9 +2346,11 @@
     dom.errorPrevBtn.addEventListener('click', function () { state.errorPage--; renderErrorPage(); });
     dom.errorNextBtn.addEventListener('click', function () { state.errorPage++; renderErrorPage(); });
 
-    // Preview tabs.
+    // Preview tabs + lazy loading controls.
     dom.tabData.addEventListener('click', function () { setPreviewTab('data'); });
     dom.tabXml.addEventListener('click', function () { setPreviewTab('xml'); });
+    if (dom.loadMoreBtn) dom.loadMoreBtn.addEventListener('click', function () { requestPreviewRows(false); });
+    if (dom.loadAllBtn) dom.loadAllBtn.addEventListener('click', function () { requestPreviewRows(true); });
     [dom.tabData, dom.tabXml].forEach(function (tab) {
       tab.addEventListener('keydown', function (event) {
         if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
@@ -1335,6 +2373,8 @@
 
     // Global shortcuts: Escape closes native dialogs automatically.
     window.addEventListener('beforeunload', function () {
+      clearTimeout(state.skyTimer);
+      clearTimeout(state.idbRefreshTimer);
       if (state.zip && state.zip.url) {
         try { URL.revokeObjectURL(state.zip.url); } catch (error) { /* ignore */ }
       }
@@ -1351,19 +2391,35 @@
     if (!Core) {
       dom.fatalAlert.hidden = false;
       dom.fatalMessage.textContent = 'Modul inti (js/core.js) gagal dimuat. Muat ulang halaman.';
+      finishLoader();
       return;
     }
+    state.loaderStartedAt = Date.now();
     wireEvents();
-    resetLogs(true);
+    applyTheme(state.settings);
     resetSummaryUI();
     resetPreviewIdle();
     resetProgress('Siap', 'idle');
     validateConfig();
     updatePlan();
     updateGenerateState();
+    updatePageNav();
     updateStepper();
     setPreviewTab('data');
+    setLoader(18, 'Memuat modul aplikasi…');
     createWorker();
+
+    if (window.matchMedia) {
+      var mq = window.matchMedia('(prefers-color-scheme: dark)');
+      var onSchemeChange = function () {
+        var current = (isSettingsOpen() && state.draftSettings) ? state.draftSettings : (state.savedSettings || state.settings);
+        if (current && current.themeMode === 'auto') applyTheme(current);
+      };
+      if (typeof mq.addEventListener === 'function') mq.addEventListener('change', onSchemeChange);
+      else if (typeof mq.addListener === 'function') mq.addListener(onSchemeChange);
+    }
+
+    initStorageAndTheme();
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
