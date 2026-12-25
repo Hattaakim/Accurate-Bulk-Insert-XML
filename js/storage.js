@@ -90,10 +90,30 @@
   /* ------------------------------------------------------------------ */
   /* Settings                                                            */
   /* ------------------------------------------------------------------ */
+  function cleanBranch(item, index) {
+    item = item || {};
+    return {
+      id: String(item.id || 'branch-' + (index + 1)),
+      code: String(item.code != null ? item.code : (item.branchCode || '')).trim(),
+      name: String(item.name != null ? item.name : (item.branchName || '')).trim()
+    };
+  }
+
   async function saveSettings(settings) {
     var updatedAt = Date.now();
-    var branchCode = String(settings.branchCode || '').trim();
-    var branchName = String(settings.branchName || '').trim();
+    var branches = Array.isArray(settings.branches) ? settings.branches.map(cleanBranch) : [];
+    if (!branches.length) {
+      branches = [{
+        id: 'branch-default',
+        code: String(settings.branchCode || '257511105').trim(),
+        name: String(settings.branchName || '').trim()
+      }];
+    }
+    var defaultId = String(settings.defaultBranchId || branches[0].id);
+    var defaultBranch = branches.filter(function (b) { return b.id === defaultId; })[0] || branches[0];
+    defaultId = defaultBranch.id;
+    var accent = settings.accent || '#0F766E';
+    var accentBag = Array.isArray(settings.accentBag) ? settings.accentBag.slice() : [];
     var db = await open();
     var tx = db.transaction('settings', 'readwrite');
     var store = tx.objectStore('settings');
@@ -101,18 +121,30 @@
       key: 'app-settings',
       value: {
         themeMode: settings.themeMode || 'auto',
-        accent: settings.accent || '#0F766E',
+        accent: accent,
         skyAccent: !!settings.skyAccent,
+        accentBag: accentBag,
+        lastAccent: settings.lastAccent || accent,
         updatedAt: updatedAt
       },
       updatedAt: updatedAt
     });
     store.put({
+      key: 'branch-identities',
+      value: {
+        identities: branches,
+        defaultId: defaultId,
+        updatedAt: updatedAt
+      },
+      updatedAt: updatedAt
+    });
+    // Keep the legacy single-branch record in sync for older builds.
+    store.put({
       key: 'branch-default',
       value: {
-        branchCode: branchCode,
-        branchName: branchName,
-        display: '[' + branchCode + ', ' + (branchName || '-') + ']',
+        branchCode: defaultBranch.code,
+        branchName: defaultBranch.name,
+        display: '[' + defaultBranch.code + ', ' + (defaultBranch.name || '-') + ']',
         updatedAt: updatedAt
       },
       updatedAt: updatedAt
@@ -125,21 +157,56 @@
     var records = await getAll('settings');
     var app = null;
     var branch = null;
+    var identities = null;
     for (var i = 0; i < records.length; i++) {
       if (records[i].key === 'app-settings') app = records[i].value || {};
       if (records[i].key === 'branch-default') branch = records[i].value || {};
+      if (records[i].key === 'branch-identities') identities = records[i].value || {};
     }
-    if (!app && !branch) return null;
+    if (!app && !branch && !identities) return null;
     app = app || {};
     branch = branch || {};
+    identities = identities || {};
+
+    var branches = [];
+    if (Array.isArray(identities.identities)) {
+      branches = identities.identities.map(cleanBranch).filter(function (b) { return b.code; });
+    }
+    if (!branches.length && (branch.branchCode || branch.branchName)) {
+      branches = [{
+        id: 'branch-default',
+        code: String(branch.branchCode || '257511105').trim(),
+        name: String(branch.branchName || '').trim()
+      }];
+    }
+    if (!branches.length) {
+      branches = [{ id: 'branch-default', code: '257511105', name: '' }];
+    }
+    var defaultId = String(identities.defaultId || '');
+    var defaultBranch = branches.filter(function (b) { return b.id === defaultId; })[0] || branches[0];
+    defaultId = defaultBranch.id;
+
     return {
       themeMode: app.themeMode || 'auto',
       accent: app.accent || '#0F766E',
       skyAccent: !!app.skyAccent,
-      branchCode: branch.branchCode || '',
-      branchName: branch.branchName || '',
-      updatedAt: Math.max(app.updatedAt || 0, branch.updatedAt || 0)
+      accentBag: Array.isArray(app.accentBag) ? app.accentBag.slice() : [],
+      lastAccent: app.lastAccent || app.accent || '#0F766E',
+      branches: branches,
+      defaultBranchId: defaultId,
+      branchCode: defaultBranch.code,
+      branchName: defaultBranch.name,
+      updatedAt: Math.max(app.updatedAt || 0, branch.updatedAt || 0, identities.updatedAt || 0)
     };
+  }
+
+  async function resetAll() {
+    var db = await open();
+    var tx = db.transaction(['settings', 'logs', 'sessions'], 'readwrite');
+    tx.objectStore('settings').clear();
+    tx.objectStore('logs').clear();
+    tx.objectStore('sessions').clear();
+    await transactionDone(tx);
   }
 
   /* ------------------------------------------------------------------ */
@@ -219,7 +286,7 @@
         records: records.map(function (rec) {
           return {
             key: name === 'logs' ? '#' + rec.id : String(rec.key),
-            value: rec
+            value: name === 'logs' ? rec : (rec.value || {})
           };
         })
       });
@@ -239,6 +306,7 @@
     open: open,
     readSettings: readSettings,
     saveSettings: saveSettings,
+    resetAll: resetAll,
     addLog: addLog,
     getLogs: getLogs,
     clearLogs: clearLogs,

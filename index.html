@@ -53,6 +53,10 @@
     <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 21v-7"/><path d="M4 10V3"/><path d="M12 21v-9"/><path d="M12 8V3"/><path d="M20 21v-5"/><path d="M20 12V3"/><path d="M1 14h6"/><path d="M9 8h6"/><path d="M17 16h6"/></symbol>
     <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
     <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18h1.5a2.5 2.5 0 0 0 0-5h-1a1.5 1.5 0 0 1 0-3H16a5 5 0 0 0 5-5c0-3-4-5-9-5z"/><circle cx="7.5" cy="10.5" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="14.5" cy="7.5" r="1"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="M5 12h14"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5"/><path d="M14 11v5"/></symbol>
+    <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 2.5 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.3l-5.8 3.1 1.1-6.5L2.6 9.3l6.5-.9Z"/></symbol>
   </svg>
 
   <a class="skip-link" href="#workspace">Lewati ke area kerja</a>
@@ -456,7 +460,7 @@
 
   <!-- ============================ SETTINGS DIALOG ============================ -->
   <dialog class="modal modal--settings" id="settingsDialog" aria-labelledby="settingsTitle">
-    <div class="modal__head">
+    <div class="modal__head settings-modal__head">
       <div>
         <p class="modal__kicker">Preferensi lokal</p>
         <h2 id="settingsTitle">Pengaturan Aplikasi</h2>
@@ -464,94 +468,155 @@
       <button class="icon-btn" type="button" data-close-dialog aria-label="Tutup pengaturan"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
     </div>
     <div class="modal__body settings">
-      <section class="settings-section">
-        <div class="settings-section__head">
-          <div>
-            <h3>BranchCode Default</h3>
-            <p>Disimpan dalam format <span class="mono">[Kode Cabang, Nama Perusahaan Cabang]</span> dan dipakai saat mereset konfigurasi.</p>
-          </div>
-        </div>
-        <div class="field-grid settings-branch-grid">
-          <div class="field">
-            <label for="settingBranchCode">Kode Cabang</label>
-            <input class="input mono" id="settingBranchCode" type="text" maxlength="40" autocomplete="off" spellcheck="false" placeholder="257511105" aria-describedby="settingBranchCodeError">
-            <p class="field-error" id="settingBranchCodeError" hidden></p>
-          </div>
-          <div class="field">
-            <label for="settingBranchName">Nama Perusahaan Cabang</label>
-            <input class="input" id="settingBranchName" type="text" maxlength="80" autocomplete="off" placeholder="PT Contoh Cabang Jakarta">
-          </div>
-        </div>
-        <p class="settings-pair">Format tersimpan: <code class="mono" id="settingBranchPreview">[257511105, -]</code></p>
-      </section>
-
-      <section class="settings-section">
-        <div class="settings-section__head">
-          <div>
-            <h3>Tema Aplikasi</h3>
-            <p>Warna aksen diterapkan langsung ke seluruh antarmuka dan disimpan di perangkat ini.</p>
-          </div>
-        </div>
-
-        <div class="theme-block">
-          <div class="theme-block__label"><span>Warna Aksen</span><span class="theme-current"><i id="accentCurrentDot"></i><code id="accentCurrentHex">#0F766E</code></span></div>
-          <div class="accent-row">
-            <div class="accent-swatches" id="accentSwatches" role="group" aria-label="Pilihan warna aksen">
-              <button class="swatch" type="button" data-color="#0F766E" style="--swatch:#0F766E" aria-label="Teal" aria-pressed="true"></button>
-              <button class="swatch" type="button" data-color="#2563EB" style="--swatch:#2563EB" aria-label="Biru" aria-pressed="false"></button>
-              <button class="swatch" type="button" data-color="#4F46E5" style="--swatch:#4F46E5" aria-label="Indigo" aria-pressed="false"></button>
-              <button class="swatch" type="button" data-color="#7C3AED" style="--swatch:#7C3AED" aria-label="Ungu" aria-pressed="false"></button>
-              <button class="swatch" type="button" data-color="#DB2777" style="--swatch:#DB2777" aria-label="Pink" aria-pressed="false"></button>
-              <button class="swatch" type="button" data-color="#EA580C" style="--swatch:#EA580C" aria-label="Oranye" aria-pressed="false"></button>
-              <button class="swatch" type="button" data-color="#CA8A04" style="--swatch:#CA8A04" aria-label="Emas" aria-pressed="false"></button>
-              <button class="swatch" type="button" data-color="#15803D" style="--swatch:#15803D" aria-label="Hijau" aria-pressed="false"></button>
+      <div class="settings-grid">
+        <section class="settings-section settings-section--branch" data-widget="branch">
+          <div class="settings-section__head">
+            <div>
+              <h3><span class="settings-icon" aria-hidden="true"><svg class="icon icon--sm"><use href="#i-database"/></svg></span>BranchCode Default</h3>
+              <p>Simpan beberapa identitas cabang sekaligus. Identitas bertanda <strong>Default</strong> dipakai saat mereset konfigurasi.</p>
             </div>
-            <label class="color-custom" for="settingAccentColor" title="Pilih warna khusus">
-              <svg class="icon icon--sm" aria-hidden="true"><use href="#i-palette"/></svg>
-              <span>Warna sendiri</span>
-              <input type="color" id="settingAccentColor" value="#0F766E" aria-label="Warna aksen khusus">
-            </label>
+            <span class="pill pill--muted pill--xs" id="branchCountPill">1 identitas</span>
           </div>
+          <div class="branch-table-wrap">
+            <table class="branch-table">
+              <thead>
+                <tr><th>Default</th><th>Kode Cabang</th><th>Nama Perusahaan Cabang</th><th class="num">Aksi</th></tr>
+              </thead>
+              <tbody id="branchTableBody"></tbody>
+            </table>
+            <p class="branch-empty" id="branchEmpty" hidden>Belum ada identitas cabang. Tambahkan identitas pertama di bawah.</p>
+          </div>
+          <form class="branch-form" id="branchForm" novalidate>
+            <div class="branch-form__head">
+              <strong id="branchFormTitle">Tambah Identitas Cabang</strong>
+              <button class="link-btn" id="branchCancelEditBtn" type="button" hidden>Batal edit</button>
+            </div>
+            <div class="branch-form__grid">
+              <div class="field">
+                <label for="branchFormCode">Kode Cabang</label>
+                <input class="input mono" id="branchFormCode" type="text" maxlength="40" autocomplete="off" spellcheck="false" placeholder="257511105">
+              </div>
+              <div class="field">
+                <label for="branchFormName">Nama Perusahaan Cabang</label>
+                <input class="input" id="branchFormName" type="text" maxlength="80" autocomplete="off" placeholder="PT Contoh Cabang Jakarta">
+              </div>
+              <button class="btn btn--primary btn--sm branch-form__submit" id="branchSaveBtn" type="submit">
+                <svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span>Tambah</span>
+              </button>
+            </div>
+            <p class="field-error" id="branchFormError" hidden></p>
+            <p class="settings-pair">Format tersimpan: <code class="mono" id="settingBranchPreview">[257511105, -]</code></p>
+          </form>
+        </section>
+
+        <section class="settings-section settings-section--theme" data-widget="theme">
+          <div class="settings-section__head">
+            <div>
+              <h3><span class="settings-icon" aria-hidden="true"><svg class="icon icon--sm"><use href="#i-palette"/></svg></span>Tema Aplikasi</h3>
+              <p>Warna aksen diacak setiap aplikasi dibuka. Palet warna widget mengikuti warna utama secara otomatis.</p>
+            </div>
+            <button class="btn btn--secondary btn--sm settings-reset-theme" id="resetAppearanceBtn" type="button">
+              <svg class="icon" aria-hidden="true"><use href="#i-reset"/></svg><span>Kembalikan tema default</span>
+            </button>
+          </div>
+
+          <div class="theme-block">
+            <div class="theme-block__label"><span>Warna Aksen</span><span class="theme-current"><i id="accentCurrentDot"></i><code id="accentCurrentHex">#0F766E</code></span></div>
+            <div class="accent-row">
+              <div class="accent-swatches" id="accentSwatches" role="group" aria-label="Pilihan warna aksen"></div>
+              <label class="color-custom" for="settingAccentColor" title="Pilih warna khusus">
+                <svg class="icon icon--sm" aria-hidden="true"><use href="#i-palette"/></svg>
+                <span>Warna sendiri</span>
+                <input type="color" id="settingAccentColor" value="#0F766E" aria-label="Warna aksen khusus">
+              </label>
+            </div>
+            <div class="palette-preview" id="palettePreview" aria-label="Pratinjau palet warna widget"></div>
+          </div>
+
           <label class="sky-toggle" for="settingSkyAccent">
             <input type="checkbox" id="settingSkyAccent">
             <span class="switch" aria-hidden="true"></span>
             <span class="sky-toggle__text">
               <strong><svg class="icon icon--sm" aria-hidden="true"><use href="#i-clock"/></svg>Ikuti warna langit (jam internal)</strong>
-              <small id="skyDescription">Warna aksen berubah mengikuti jam perangkat Anda.</small>
+              <small id="skyDescription">Warna aksen dan mode aplikasi mengikuti jam perangkat Anda.</small>
             </span>
           </label>
-        </div>
 
-        <div class="theme-block">
-          <div class="theme-block__label"><span>Mode Gelap</span></div>
-          <div class="segmented" role="radiogroup" aria-label="Mode gelap">
-            <label><input type="radio" name="themeMode" value="dark"><span>Gelap</span></label>
-            <label><input type="radio" name="themeMode" value="light"><span>Terang</span></label>
-            <label><input type="radio" name="themeMode" value="auto"><span>Otomatis</span></label>
+          <div class="theme-block">
+            <div class="theme-block__label">
+              <span>Mode Aplikasi</span>
+              <span class="theme-lock" id="themeModeLock" hidden><svg class="icon icon--sm" aria-hidden="true"><use href="#i-lock"/></svg>Dikunci oleh langit</span>
+            </div>
+            <div class="segmented" id="themeModeGroup" role="radiogroup" aria-label="Mode aplikasi">
+              <label><input type="radio" name="themeMode" value="dark"><span>Gelap</span></label>
+              <label><input type="radio" name="themeMode" value="light"><span>Terang</span></label>
+              <label><input type="radio" name="themeMode" value="auto"><span>Otomatis</span></label>
+            </div>
+            <p class="settings-hint" id="themeModeHint">Mode <strong>Otomatis</strong> mengikuti preferensi tema sistem operasi Anda.</p>
           </div>
-          <p class="settings-hint">Mode <strong>Otomatis</strong> mengikuti preferensi tema sistem operasi Anda.</p>
-        </div>
-      </section>
+        </section>
 
-      <section class="settings-section">
-        <div class="settings-section__head">
-          <div>
-            <h3>Informasi IndexedDB Tersimpan</h3>
-            <p>Transparansi data lokal di database <span class="mono">akuratxml</span>. Tidak ada data yang dikirim keluar browser.</p>
+        <section class="settings-section settings-section--idb" data-widget="idb">
+          <div class="settings-section__head">
+            <div>
+              <h3><span class="settings-icon" aria-hidden="true"><svg class="icon icon--sm"><use href="#i-database"/></svg></span>Informasi IndexedDB</h3>
+              <p>Ringkasan data lokal di database <span class="mono">akuratxml</span>. Tidak ada data yang dikirim keluar browser.</p>
+            </div>
+            <button class="btn btn--secondary btn--sm" id="refreshIdbBtn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg><span>Segarkan</span></button>
           </div>
-          <button class="btn btn--secondary btn--sm" id="refreshIdbBtn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg><span>Segarkan</span></button>
-        </div>
-        <div class="idb-meta" id="idbMeta"><span class="pill pill--muted pill--xs">Memuat…</span></div>
-        <div class="idb-tree-wrap">
-          <div class="tree" id="idbTree" role="tree" aria-label="Isi IndexedDB AkuratXML"></div>
-        </div>
-      </section>
+          <div class="idb-meta" id="idbMeta"><span class="pill pill--muted pill--xs">Memuat…</span></div>
+          <div class="idb-summary" id="idbSummary" aria-live="polite"></div>
+          <div class="idb-detail">
+            <div class="idb-detail__head">
+              <div><strong>Detail teknis</strong><span>TreeView isi database</span></div>
+              <div class="idb-detail__actions">
+                <button class="btn btn--ghost btn--sm" id="idbExpandAllBtn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-chevron-down"/></svg><span>Buka semua</span></button>
+                <button class="btn btn--ghost btn--sm" id="idbCollapseAllBtn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-chevron-right"/></svg><span>Tutup semua</span></button>
+              </div>
+            </div>
+            <div class="idb-tree-wrap">
+              <div class="tree" id="idbTree" role="tree" aria-label="Isi IndexedDB AkuratXML"></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="settings-section settings-section--danger" data-widget="danger">
+          <div class="settings-section__head">
+            <div>
+              <h3><span class="settings-icon" aria-hidden="true"><svg class="icon icon--sm"><use href="#i-alert-triangle"/></svg></span>Reset Seluruh Pengaturan &amp; Data</h3>
+              <p>Menghapus permanen seluruh pengaturan, identitas cabang, riwayat log, dan metadata sesi yang tersimpan di browser ini.</p>
+            </div>
+            <button class="btn btn--danger btn--sm" id="hardResetBtn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-reset"/></svg><span>Reset Semua Data</span></button>
+          </div>
+        </section>
+      </div>
     </div>
-    <div class="modal__foot">
-      <button class="btn btn--ghost" id="resetAppearanceBtn" type="button">Kembalikan tema default</button>
+    <div class="modal__foot settings-modal__foot">
+      <p class="modal__foot-note">Perubahan tema langsung dipratinjau. Tekan Simpan untuk menerapkan.</p>
       <div class="modal__foot-actions">
         <button class="btn btn--secondary" type="button" data-close-dialog>Batal</button>
-        <button class="btn btn--primary" id="saveSettingsBtn" type="button">Simpan Pengaturan</button>
+        <button class="btn btn--primary" id="saveSettingsBtn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span>Simpan Pengaturan</span></button>
+      </div>
+    </div>
+
+    <div class="settings-loading" id="settingsLoading" hidden role="status" aria-live="polite" aria-label="Memuat tema terbaru">
+      <div class="settings-loading__card">
+        <div class="settings-loading__ring" aria-hidden="true"><span></span></div>
+        <p class="settings-loading__title">Memuat tema terbaru…</p>
+        <p class="settings-loading__text" id="settingsLoadingText">Menyiapkan palet warna…</p>
+        <div class="settings-loading__track"><span id="settingsLoadingFill"></span></div>
+      </div>
+    </div>
+
+    <div class="confirm-overlay" id="resetConfirm" hidden role="alertdialog" aria-modal="true" aria-labelledby="resetConfirmTitle" aria-describedby="resetConfirmDesc">
+      <div class="confirm-card">
+        <span class="confirm-card__icon" aria-hidden="true"><svg class="icon"><use href="#i-alert-triangle"/></svg></span>
+        <h3 id="resetConfirmTitle">Reset seluruh data?</h3>
+        <p id="resetConfirmDesc">Semua pengaturan, identitas cabang, log, dan metadata sesi akan dihapus permanen dari browser ini. Tindakan ini tidak dapat dibatalkan.</p>
+        <div class="confirm-card__actions">
+          <button class="btn btn--secondary" id="resetConfirmCancel" type="button">Batal</button>
+          <button class="btn btn--danger" id="resetConfirmOk" type="button"><svg class="icon" aria-hidden="true"><use href="#i-reset"/></svg><span>Ya, Reset Semua</span></button>
+        </div>
       </div>
     </div>
   </dialog>
