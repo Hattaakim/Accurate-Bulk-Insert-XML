@@ -20,23 +20,41 @@
 
 ## AkuratXML — Excel JV ke XML Accurate 5
 
-Aplikasi web statis untuk mengonversi tabel jurnal Excel/CSV (flat table) menjadi batch XML yang kompatibel dengan fitur Export-Import (Exim) Accurate 5. Seluruh proses berjalan **100% di browser** — file tidak pernah diunggah ke server.
+Aplikasi web statis untuk mengonversi tabel jurnal dari template Excel `.xlsx` atau input langsung di browser menjadi batch XML yang kompatibel dengan fitur Export-Import (Exim) Accurate 5. Seluruh proses berjalan **100% di browser** — file tidak pernah diunggah ke server.
 
 ### Fitur
 
-- **Format sumber**: XLSX, XLS, XLSM, XLSB, CSV, dan TSV dengan header baris pertama.
-- **Validasi pre-flight**: keseimbangan debit/kredit per `JV_NUMBER`, minimal 2 baris akun (debit dan kredit), validasi tanggal (termasuk serial Excel seperti `46354`), validasi nominal dan kurs, sanitasi XML, serta deteksi deskripsi/tanggal yang tidak konsisten dalam satu JV.
+- **Format sumber**: hanya file Excel template `.xlsx` resmi dengan sheet `JURNAL` dan 10 kolom template (plus kolom opsional `CUSTOMER_NO`), atau **input langsung** lewat tabel di browser. CSV dan file non-template ditolak dengan pesan yang mudah dipahami beserta detail teknis untuk debugging.
+- **Validasi manual**: data dibaca dan disiapkan lebih dulu, lalu validasi baru berjalan setelah tombol **Validasi Data** ditekan. Panel progres menampilkan ringkasan, checklist, serta error yang menunjuk baris, kolom, dan sel.
+- **Validasi pre-flight**: keseimbangan debit/kredit per `JV_NUMBER`, minimal 2 baris akun (debit dan kredit), validasi tanggal (termasuk serial Excel seperti `46354`), validasi nominal dan kurs, validasi `CURRENCY` (3 huruf kapital atau kosong), kode akun, sanitasi XML, serta deteksi deskripsi/tanggal yang tidak konsisten dalam satu JV.
 - **Pemrosesan non-blocking**: parsing, validasi, perakitan XML, dan kompresi ZIP dijalankan di Web Worker. UI tetap responsif dengan animasi loading saat aplikasi dibuka.
-- **Alur 4 halaman**: Konfigurasi → Unggah & Validasi → Pratinjau → Ekspor dalam satu halaman dengan navigasi stepper dan tombol lanjut/kembali.
-- **Pratinjau bertahap**: 8 baris pertama dirender lebih dulu; tombol *Muat 8 baris lagi* dan *Muat semua baris* memuat sisanya sesuai permintaan.
+- **Alur 3 halaman**: **Konfigurasi → Unggah & Validasi → Ekspor** dalam satu halaman dengan stepper dan tombol lanjut/kembali. Konfigurasi mencakup pemilihan/registrasi identitas Accurate (`BranchCode` + nama), `EximID`, `Starting TRANSACTIONID`, dan batas JV per file.
+- **Pratinjau terpadu**: pratinjau data dan XML tampil otomatis di halaman Unggah & Validasi setelah validasi selesai. Tersedia tab Data dan XML, opsi **Pretty Print XML**, serta lazy-load baris saat tabel digulir (ditambah tombol muat bertahap/semua).
 - **Pemecahan batch**: XML dipecah menjadi `batch_001.xml`, `batch_002.xml`, dst. sesuai *Maks. JV per File*, lalu dikemas ke satu arsip ZIP. Tombol ekspor berubah menjadi progress bar beranimasi selama proses asinkron.
-- **Konfigurasi global**: `BranchCode`, `EximID`, `Starting TRANSACTIONID`, dan batas JV per file.
 - **Log notification widget**: ikon lonceng di samping Pengaturan/Panduan menampilkan log proses terkini, bergetar singkat saat ada log baru, dan menyimpan riwayat di IndexedDB.
-- **Pengaturan aplikasi**: BranchCode default `[Kode Cabang, Nama Perusahaan Cabang]`, warna aksen kustom atau mengikuti warna langit sesuai jam perangkat, mode gelap/terang/otomatis, serta TreeView transparansi isi IndexedDB.
+- **Pengaturan aplikasi**: identitas cabang tersimpan, warna aksen kustom atau mengikuti warna langit sesuai jam perangkat, mode gelap/terang/otomatis, serta TreeView transparansi isi IndexedDB.
 - **Template Excel**: tombol unduh template dengan sheet `JURNAL` dan `PETUNJUK`.
 - **Laporan error**: ringkasan, dialog laporan berhalaman, unduhan CSV, serta opsi melewati JV bermasalah untuk tetap mengekspor JV valid.
 - **Glassmorphism ringan**: efek kaca diterapkan terbatas pada topbar, kartu, stepper, dialog, dan panel log tanpa membebani rendering tabel besar.
 - **Offline-ready**: SheetJS (`vendor/xlsx.full.min.js`) dan seluruh aset dilayani secara lokal; tidak ada panggilan CDN atau jaringan saat runtime. IndexedDB hanya menyimpan preferensi, log, dan metadata sesi terakhir — isi file jurnal tidak disimpan.
+
+### Tangkapan layar
+
+| Konfigurasi | Unggah & Validasi (pratinjau terpadu) |
+| --- | --- |
+| ![Halaman Konfigurasi](docs/screenshots/01-konfigurasi.png) | ![Unggah & Validasi dengan pratinjau](docs/screenshots/02-unggah-validasi-preview.png) |
+
+| Error validasi baris/sel | Lazy-load data | Ekspor ZIP |
+| --- | --- | --- |
+| ![Error validasi](docs/screenshots/03-error-validasi.png) | ![Lazy-load data](docs/screenshots/04-lazy-load-data.png) | ![Halaman ekspor](docs/screenshots/05-ekspor.png) |
+
+| Tolak file CSV | Dialog laporan error |
+| --- | --- |
+| ![Pesan penolakan CSV](docs/screenshots/06-tolak-csv.png) | ![Dialog laporan error](docs/screenshots/07-dialog-error.png) |
+
+| Tema gelap | Tampilan mobile |
+| --- | --- |
+| ![Tema gelap](docs/screenshots/08-tema-gelap.png) | ![Tampilan mobile](docs/screenshots/09-mobile.png) |
 
 ### Menjalankan
 
@@ -52,32 +70,33 @@ Lalu buka `http://localhost:8080`. Web Worker membutuhkan HTTP/HTTPS (bukan `fil
 
 ### Format Excel (flat table)
 
-Satu baris mewakili satu `<ACCOUNTLINE>`. Baris dengan `JV_NUMBER` yang sama digabung menjadi satu blok `<JV>`, meskipun tidak berurutan.
+Unggah hanya file `.xlsx` resmi: sheet wajib bernama `JURNAL`, header di baris 1 harus berisi 10 kolom template di bawah ini (urutan bebas), dan `CUSTOMER_NO` boleh ditambahkan. Satu baris mewakili satu `<ACCOUNTLINE>`. Baris dengan `JV_NUMBER` yang sama digabung menjadi satu blok `<JV>`, meskipun tidak berurutan.
 
 | Kolom | Wajib | Keterangan |
 | --- | --- | --- |
 | `JV_NUMBER` | Ya | Nomor bukti jurnal; kunci grup. |
 | `TRANS_DATE` | Ya | `YYYY-MM-DD`, `DD/MM/YYYY`, `YYYYMMDD`, atau serial date Excel. |
 | `TRANS_DESCRIPTION` | Ya | Deskripsi utama; harus sama untuk semua baris dalam satu JV. |
-| `GL_ACCOUNT` | Ya | Kode akun perkiraan (COA). |
+| `GL_ACCOUNT` | Ya | Kode akun perkiraan (COA): huruf/angka/titik/garis bawah/tanda hubung. |
 | `DEBIT` | Kondisional | Nominal positif; isi hanya salah satu dari DEBIT/CREDIT. |
 | `CREDIT` | Kondisional | Nominal positif; menjadi `GLAMOUNT` negatif di XML. |
 | `VENDOR_NO` | Tidak | Jika terisi, mencetak `<VENDORNO>` tepat setelah `<GLAMOUNT>`. |
 | `LINE_DESCRIPTION` | Tidak | Jika kosong, mencetak `<DESCRIPTION/>`. |
-| `CURRENCY` | Tidak | Default `IDR`. |
+| `CURRENCY` | Tidak | Harus 3 huruf kapital (mis. `IDR`, `USD`); jika kosong mencetak `<CURRENCYNAME/>`. |
 | `RATE` | Tidak | Default `1`; untuk valas `PRIMEAMOUNT = GLAMOUNT / RATE`. |
+| `CUSTOMER_NO` | Tidak | Opsional; jika terisi, mencetak `<CUSTOMERNO>`. |
 
-Kolom opsional `CUSTOMER_NO` dapat ditambahkan manual; jika terisi, mencetak `<CUSTOMERNO>`.
+Tabel **input langsung** di halaman Unggah & Validasi menerima kolom yang sama (termasuk `CUSTOMER_NO`) dan mendukung tempel data TSV dari Excel.
 
 ### Struktur proyek
 
 ```
 index.html          Antarmuka aplikasi
 css/styles.css      Gaya responsif, glassmorphism ringan, serta tema gelap/terang
-js/core.js          Mesin validasi, parser CSV, dan generator XML (dipakai worker & Node)
+js/core.js          Mesin validasi, template header, dan generator XML (dipakai worker & Node)
 js/storage.js       Lapisan IndexedDB lokal: pengaturan, log, metadata sesi, dump TreeView
 js/worker.js        Worker: baca file, validasi, susun batch XML, ZIP (STORE/DEFLATE)
-js/app.js           Controller UI: halaman, tema, pengaturan, log widget, pratinjau bertahap, unduhan
+js/app.js           Controller UI: halaman, identitas, input langsung, validasi manual, pratinjau, tema, log, unduhan
 vendor/             SheetJS lokal
 ```
 
