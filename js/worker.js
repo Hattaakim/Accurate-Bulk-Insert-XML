@@ -1,9 +1,9 @@
 /*
  * AkuratXML Web Worker
- * - Reads XLSX/XLS (SheetJS, dense mode) and CSV/TSV (custom parser) entirely in the browser.
- * - Validates rows and groups them by JV_NUMBER using AccurateCore.
+ * - Reads the official AkuratXML Excel template (.xlsx) entirely in the browser.
+ * - Stages parsed rows and validates them only when the user presses "Validasi Data".
  * - Generates batched Accurate 5 XML and packages it into a ZIP with built-in streams.
- * The main thread only receives small status messages, sample rows, and the finished Blob.
+ * The main thread only receives small status messages, preview rows, and the finished Blob.
  */
 'use strict';
 
@@ -12,6 +12,7 @@ importScripts('../vendor/xlsx.full.min.js', './core.js');
 var Core = self.AccurateCore;
 var encoder = new TextEncoder();
 var dataset = null;
+var pendingFile = null;
 var sourceMeta = null;
 var cancelRequested = false;
 
@@ -26,13 +27,13 @@ function yieldToEventLoop() {
 }
 
 /* ------------------------------------------------------------------ */
-/* Demo data                                                           */
+/* Demo data — mirrors the reference XML attachment                    */
 /* ------------------------------------------------------------------ */
 var DEMO_ROWS = [
   ['BM/BCA-713/26/11099', '2026-11-28', '2811/FTSCY/WS95051 43944900.00 2169/INV/SIJM/VIII 2026 PCM KABEL INDONESI', '1000.03.02', 43944900, 0, '', '', 'IDR', 1],
   ['BM/BCA-713/26/11099', '2026-11-28', '2811/FTSCY/WS95051 43944900.00 2169/INV/SIJM/VIII 2026 PCM KABEL INDONESI', '2000.02', 0, 43944900, '1000', '', 'IDR', 1],
   ['BM/BCA-713/26/11102', '2026-11-30', 'SETORAN TUNAI', '1000.03.02', 100000000, 0, '', '', 'IDR', 1],
-  ['BM/BCA-713/26/11102', '2026-11-30', 'SETORAN TUNAI', '3000', 0, 100000000, '', '', 'IDR', 1],
+  ['BM/BCA-713/26/11102', '2026-11-30', 'SETORAN TUNAI', '3000', 0, 100000000, '', '', '', 1],
   ['BKK/2026/1105', 46357, 'Biaya operasional & internet <Desember> "Kantor"', '6100.01', 1250000, 0, '', 'Tagihan internet & telepon', 'IDR', 1],
   ['BKK/2026/1105', 46357, 'Biaya operasional & internet <Desember> "Kantor"', '6200.02', 375000, 0, '', 'ATK & perlengkapan kantor', 'IDR', 1],
   ['BKK/2026/1105', 46357, 'Biaya operasional & internet <Desember> "Kantor"', '1000.01', 0, 1625000, '', '', 'IDR', 1],
@@ -72,12 +73,17 @@ function progress(stage, percent, label, log) {
   post(msg);
 }
 
-function log(tag, message, tone) {
-  return { tag: tag, message: message, tone: tone || 'info' };
+function validationProgress(runId, percent, label) {
+  post({
+    type: 'validationProgress',
+    runId: runId,
+    percent: Math.max(0, Math.min(100, percent)),
+    label: label || 'Memvalidasi data…'
+  });
 }
 
-function isCsvName(name) {
-  return /\.(csv|tsv|txt)$/i.test(name || '');
+function log(tag, message, tone) {
+  return { tag: tag, message: message, tone: tone || 'info' };
 }
 
 function readFileBytes(file, onProgress) {
@@ -116,93 +122,6 @@ function readFileBytes(file, onProgress) {
   })();
 }
 
-function decodeText(bytes) {
-  if (bytes.length >= 2 && bytes[0] === 0xFF && bytes[1] === 0xFE) {
-    return new TextDecoder('utf-16le').decode(bytes.subarray(2));
-  }
-  if (bytes.length >= 2 && bytes[0] === 0xFE && bytes[1] === 0xFF) {
-    return new TextDecoder('utf-16be').decode(bytes.subarray(2));
-  }
-  try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-  } catch (error) {
-    return new TextDecoder('windows-1252').decode(bytes);
-  }
-}
-
-function missingColumnsMessage(missing) {
-  return 'Kolom wajib tidak ditemukan: ' + missing.join(', ') + '. Gunakan template Excel dari aplikasi ini agar nama kolom sesuai.';
-}
-
-/* ------------------------------------------------------------------ */
-/* Reading: CSV                                                        */
-/* ------------------------------------------------------------------ */
-async function parseCsvBytes(bytes, meta) {
-  progress('parse', 13, 'Mendekode & membaca CSV...', log('CSV', 'Mendekode file teks dan mendeteksi pemisah kolom...', 'info'));
-  var text = decodeText(bytes);
-  var ds = Core.createDataset();
-  var headerFound = false;
-  var headerMap = null;
-  var delimiterName = ',';
-
-  progress('validate', 16, 'Membaca & memvalidasi baris...', log('CSV', 'Membaca baris demi baris dan memvalidasi setiap sel...', 'info'));
-
-  var result = Core.parseCsv(
-    text,
-    function (row, recordNumber) {
-      if (!headerFound) {
-        var hasContent = false;
-        for (var c = 0; c < row.length; c++) {
-          if (String(row[c] == null ? '' : row[c]).trim() !== '') { hasContent = true; break; }
-        }
-        if (!hasContent) return;
-        var mapped = Core.mapHeaders(row);
-        if (mapped.missing.length) throw new Error(missingColumnsMessage(mapped.missing));
-        headerMap = mapped;
-        headerFound = true;
-        var d = Core.detectDelimiter(text);
-        delimiterName = d.delimiter === ';' ? 'titik koma (;)' : d.delimiter === '\t' ? 'tab' : d.delimiter === '|' ? 'pipa (|)' : 'koma (,)';
-        return;
-      }
-      var customerIndex = headerMap.map.CUSTOMER_NO;
-      var values = [
-        pick(row, headerMap.map.JV_NUMBER),
-        pick(row, headerMap.map.TRANS_DATE),
-        pick(row, headerMap.map.TRANS_DESCRIPTION),
-        pick(row, headerMap.map.GL_ACCOUNT),
-        pick(row, headerMap.map.DEBIT),
-        pick(row, headerMap.map.CREDIT),
-        headerMap.map.VENDOR_NO !== undefined ? pick(row, headerMap.map.VENDOR_NO) : '',
-        headerMap.map.LINE_DESCRIPTION !== undefined ? pick(row, headerMap.map.LINE_DESCRIPTION) : '',
-        headerMap.map.CURRENCY !== undefined ? pick(row, headerMap.map.CURRENCY) : '',
-        headerMap.map.RATE !== undefined ? pick(row, headerMap.map.RATE) : '',
-        customerIndex !== undefined ? pick(row, customerIndex) : ''
-      ];
-      Core.addRow(ds, values, recordNumber);
-    },
-    function (fraction) {
-      // Keep the last few percent for finalization.
-      progress('validate', 16 + Math.max(0, Math.min(1, fraction)) * 81, 'Memvalidasi baris CSV...');
-    }
-  );
-
-  text = null;
-  bytes = null;
-  if (!headerFound) throw new Error('Baris header tidak ditemukan. File CSV kosong atau tidak memiliki header kolom.');
-  if (ds.totalRows === 0) throw new Error('File CSV tidak memiliki baris data di bawah header.');
-  progress('validate', 98.5, 'Merapikan hasil validasi...');
-  log('CSV', 'Pemisah kolom: ' + delimiterName + ' · ' + Core.formatInteger(ds.totalRows) + ' baris data dibaca.', 'info');
-  return { ds: ds, meta: meta, extra: { sheetName: '', delimiter: result.delimiter } };
-}
-
-function pick(row, index) {
-  var value = row[index];
-  return value === undefined || value === null ? '' : value;
-}
-
-/* ------------------------------------------------------------------ */
-/* Reading: XLSX / XLS                                                 */
-/* ------------------------------------------------------------------ */
 function cellValue(cell) {
   if (!cell || cell.t === 'z') return '';
   if (cell.t === 'e') return '';
@@ -210,21 +129,31 @@ function cellValue(cell) {
   return cell.v === undefined || cell.v === null ? '' : cell.v;
 }
 
-function rawRowHasContent(row) {
-  if (!row) return false;
-  for (var c = 0; c < row.length; c++) {
-    var cell = row[c];
-    if (!cell || cell.t === 'z') continue;
-    var v = cellValue(cell);
-    if (typeof v === 'number') return true;
-    if (v instanceof Date) return true;
-    if (String(v).trim() !== '') return true;
-  }
-  return false;
+function pick(row, index) {
+  if (index === undefined || index === null) return '';
+  var value = row[index];
+  return value === undefined || value === null ? '' : value;
 }
 
-async function parseXlsxBytes(bytes, meta) {
-  progress('parse', 14, 'Membaca struktur workbook Excel...', log('EXCEL', 'Membaca workbook Excel (mode dense) di background worker...', 'info'));
+function templateHeaderError(check) {
+  var parts = [];
+  if (check.missing.length) parts.push('kolom wajib belum ada: ' + check.missing.join(', '));
+  if (check.unknown.length) parts.push('kolom tidak dikenal: ' + check.unknown.join(', '));
+  if (check.duplicates.length) parts.push('kolom ganda: ' + check.duplicates.join(', '));
+  return 'Format template tidak sesuai (' + parts.join('; ') + '). Gunakan template resmi AkuratXML: sheet "JURNAL" dengan 10 kolom template di baris 1.';
+}
+
+function templateError(message, debug) {
+  var error = new Error(message);
+  error.debug = debug || null;
+  return error;
+}
+
+/* ------------------------------------------------------------------ */
+/* Reading: official Excel template only                               */
+/* ------------------------------------------------------------------ */
+async function parseTemplateWorkbook(bytes, meta) {
+  progress('parse', 14, 'Memeriksa struktur template Excel...', log('EXCEL', 'Membaca workbook Excel (mode dense) dan memeriksa template...', 'info'));
   var wb;
   try {
     wb = XLSX.read(bytes, {
@@ -240,40 +169,52 @@ async function parseXlsxBytes(bytes, meta) {
       WTF: false
     });
   } catch (error) {
-    throw new Error('File Excel tidak dapat dibaca. Pastikan file tidak rusak atau terenkripsi kata sandi.');
+    throw templateError('File Excel tidak dapat dibaca. Pastikan file .xlsx tidak rusak atau terenkripsi kata sandi.', {
+      fileName: meta.name, size: meta.size, stage: 'read-workbook', reason: error && error.message ? error.message : String(error)
+    });
   }
 
-  var sheet = null;
   var sheetName = '';
+  var sheet = null;
   for (var s = 0; s < wb.SheetNames.length; s++) {
-    var candidate = wb.Sheets[wb.SheetNames[s]];
-    if (candidate && candidate['!data'] && candidate['!data'].length) {
-      sheet = candidate;
+    if (String(wb.SheetNames[s] || '').trim().toUpperCase() === 'JURNAL') {
       sheetName = wb.SheetNames[s];
+      sheet = wb.Sheets[sheetName];
       break;
     }
   }
-  if (!sheet) throw new Error('Workbook tidak memiliki sheet berisi data.');
+  if (!sheet) {
+    throw templateError('Sheet "JURNAL" tidak ditemukan. Gunakan template resmi AkuratXML dan isi sheet JURNAL tanpa mengganti namanya.', {
+      fileName: meta.name, size: meta.size, stage: 'find-sheet', sheetNames: wb.SheetNames.slice()
+    });
+  }
 
   var rows = sheet['!data'];
-  var date1904 = !!(wb.Workbook && wb.Workbook.WBProps && wb.Workbook.WBProps.date1904);
-  var headerIndex = -1;
-  for (var r = 0; r < rows.length; r++) {
-    if (rawRowHasContent(rows[r])) { headerIndex = r; break; }
+  if (!rows || !rows.length) {
+    throw templateError('Sheet "JURNAL" kosong. Isi data mulai baris 2 lalu unggah kembali.', {
+      fileName: meta.name, size: meta.size, stage: 'read-rows', sheetName: sheetName
+    });
   }
-  if (headerIndex < 0) throw new Error('Sheet "' + sheetName + '" kosong.');
+  var headerRow = rows[0];
+  if (!headerRow || !headerRow.length) {
+    throw templateError('Baris header template di sheet "JURNAL" tidak ditemukan. Gunakan template resmi AkuratXML.', {
+      fileName: meta.name, size: meta.size, stage: 'read-header', sheetName: sheetName
+    });
+  }
 
-  var headerRow = rows[headerIndex];
   var rawHeaders = [];
   for (var hc = 0; hc < headerRow.length; hc++) rawHeaders.push(Core.toText(cellValue(headerRow[hc])));
-  var mapped = Core.mapHeaders(rawHeaders);
-  if (mapped.missing.length) throw new Error(missingColumnsMessage(mapped.missing));
+  var check = Core.validateTemplateHeaders(rawHeaders);
+  if (!check.ok) {
+    throw templateError(templateHeaderError(check), {
+      fileName: meta.name, size: meta.size, stage: 'validate-header', sheetName: sheetName,
+      headers: rawHeaders, missing: check.missing, unknown: check.unknown, duplicates: check.duplicates,
+      expected: Core.COLUMNS
+    });
+  }
 
-  var ds = Core.createDataset({ date1904: date1904 });
-  var firstData = headerIndex + 1;
-  var span = Math.max(1, rows.length - firstData);
-  var step = Math.max(1, Math.floor(span / 120));
-  var colMap = mapped.map;
+  var date1904 = !!(wb.Workbook && wb.Workbook.WBProps && wb.Workbook.WBProps.date1904);
+  var colMap = check.map;
   var customerIndex = colMap.CUSTOMER_NO;
   var jvCol = colMap.JV_NUMBER;
   var dateCol = colMap.TRANS_DATE;
@@ -286,134 +227,189 @@ async function parseXlsxBytes(bytes, meta) {
   var currCol = colMap.CURRENCY;
   var rateCol = colMap.RATE;
 
-  progress('validate', 36, 'Memvalidasi ' + Core.formatInteger(span) + ' baris...', log('EXCEL', 'Sheet "' + sheetName + '" · ' + Core.formatInteger(span) + ' baris kandidat. Memvalidasi...', 'info'));
-
-  for (var i = firstData; i < rows.length; i++) {
+  var dataRows = [];
+  var rowNumbers = [];
+  var skippedRows = 0;
+  for (var i = 1; i < rows.length; i++) {
     var row = rows[i];
-    if (row) {
-      var values = [
-        cellValue(row[jvCol]),
-        cellValue(row[dateCol]),
-        cellValue(row[descCol]),
-        cellValue(row[accCol]),
-        cellValue(row[debitCol]),
-        cellValue(row[creditCol]),
-        vendorCol !== undefined ? cellValue(row[vendorCol]) : '',
-        lineDescCol !== undefined ? cellValue(row[lineDescCol]) : '',
-        currCol !== undefined ? cellValue(row[currCol]) : '',
-        rateCol !== undefined ? cellValue(row[rateCol]) : '',
-        customerIndex !== undefined ? cellValue(row[customerIndex]) : ''
-      ];
-      Core.addRow(ds, values, i + 1);
-    } else {
-      ds.skippedRows++;
+    var values = row ? [
+      cellValue(row[jvCol]),
+      cellValue(row[dateCol]),
+      cellValue(row[descCol]),
+      cellValue(row[accCol]),
+      cellValue(row[debitCol]),
+      cellValue(row[creditCol]),
+      cellValue(row[vendorCol]),
+      cellValue(row[lineDescCol]),
+      cellValue(row[currCol]),
+      cellValue(row[rateCol]),
+      customerIndex !== undefined ? cellValue(row[customerIndex]) : ''
+    ] : [];
+    if (Core.isBlankRow(values)) {
+      skippedRows++;
+      continue;
     }
-    var processed = i - firstData + 1;
-    if (processed % step === 0 || processed === span) {
-      progress('validate', 36 + (processed / span) * 62, 'Memvalidasi baris ' + Core.formatInteger(processed) + ' / ' + Core.formatInteger(span) + '...');
-    }
+    dataRows.push(values);
+    rowNumbers.push(i + 1);
   }
 
-  // Release the (potentially very large) workbook references before finalizing.
   rows = null;
   sheet = null;
   wb = null;
   bytes = null;
 
-  if (ds.totalRows === 0) throw new Error('Sheet "' + sheetName + '" tidak memiliki baris data di bawah header.');
-  progress('validate', 98.5, 'Merapikan hasil validasi...');
-  return { ds: ds, meta: meta, extra: { sheetName: sheetName, date1904: date1904 } };
+  if (!dataRows.length) {
+    throw templateError('Sheet "JURNAL" belum berisi data. Isi mulai baris 2 lalu unggah kembali.', {
+      fileName: meta.name, size: meta.size, stage: 'read-data', sheetName: sheetName, headers: rawHeaders
+    });
+  }
+  progress('parse', 30, 'Template valid · ' + Core.formatInteger(dataRows.length) + ' baris siap divalidasi.', log('EXCEL', 'Template valid: sheet "' + sheetName + '" · ' + Core.formatInteger(dataRows.length) + ' baris data ditemukan.', 'ok'));
+  return {
+    rows: dataRows,
+    rowNumbers: rowNumbers,
+    skippedRows: skippedRows,
+    date1904: date1904,
+    sheetName: sheetName,
+    meta: meta
+  };
 }
 
-/* ------------------------------------------------------------------ */
-/* Message handlers                                                    */
-/* ------------------------------------------------------------------ */
 async function handleParseFile(msg) {
   cancelRequested = false;
   dataset = null;
+  pendingFile = null;
   sourceMeta = null;
   var file = msg.file;
-  if (!file) throw new Error('File tidak ditemukan.');
-  if (file.size === 0) throw new Error('File kosong (0 byte).');
-  var name = file.name || 'data';
+  if (!file) throw templateError('File tidak ditemukan.', { stage: 'read-file' });
+  var name = file.name || 'data.xlsx';
   var size = file.size;
-  progress('read', 0, 'Membaca file...', log('BACA', 'Membaca "' + name + '" (' + formatBytes(size) + ')...', 'info'));
+  if (size === 0) throw templateError('File kosong (0 byte).', { fileName: name, size: size, stage: 'read-file' });
 
+  if (!/\.xlsx$/i.test(name)) {
+    throw templateError('Hanya file Excel template (.xlsx) yang dapat diunggah. Unduh template AkuratXML, isi sheet JURNAL, lalu unggah kembali file .xlsx tersebut.', {
+      fileName: name, size: size, stage: 'check-extension', extension: (name.match(/\.[^.]+$/) || [''])[0]
+    });
+  }
+
+  progress('read', 0, 'Membaca file...', log('BACA', 'Membaca "' + name + '" (' + formatBytes(size) + ')...', 'info'));
   var bytes = await readFileBytes(file, function (fraction) {
     progress('read', Math.max(0.5, fraction * 11), 'Membaca file ' + Math.round(fraction * 100) + '%...');
   });
+  if (cancelRequested) throw cancelledError();
+  if (bytes.length < 4 || bytes[0] !== 0x50 || bytes[1] !== 0x4B) {
+    throw templateError('File bukan workbook Excel (.xlsx) yang valid. Unduh ulang template AkuratXML lalu isi tanpa mengubah format.', {
+      fileName: name, size: size, stage: 'check-signature', signature: Array.prototype.slice.call(bytes.slice(0, 4))
+    });
+  }
   progress('read', 12, 'File selesai dibaca.', log('BACA', 'File selesai dibaca (' + formatBytes(size) + ').', 'info'));
 
-  var csv = isCsvName(name) || msg.forceCsv;
-  if (!csv && bytes.length >= 2) {
-    // Sniff text files even when the extension is unusual.
-    var isZip = bytes[0] === 0x50 && bytes[1] === 0x4B;
-    var isOle = bytes[0] === 0xD0 && bytes[1] === 0xCF;
-    if (!isZip && !isOle && !/\.(xlsx|xlsm|xlsb|xls)$/i.test(name)) {
-      var sample = '';
-      try { sample = decodeText(bytes.subarray(0, Math.min(bytes.length, 2048))); } catch (e) { sample = ''; }
-      if (sample.indexOf('\u0000') === -1) csv = true;
+  var meta = { name: name, size: size, type: 'excel', sheetName: 'JURNAL' };
+  var staged;
+  try {
+    staged = await parseTemplateWorkbook(bytes, meta);
+  } catch (error) {
+    if (error && !error.debug) {
+      error.debug = { fileName: name, size: size, stage: 'parse-workbook', reason: error.message || String(error) };
     }
+    throw error;
   }
-
-  var meta = { name: name, size: size, type: csv ? 'csv' : 'excel', sheetName: '', delimiter: '' };
-  var result;
-  if (csv) {
-    result = await parseCsvBytes(bytes, meta);
-  } else if (/\.xls$/i.test(name) && bytes[0] !== 0xD0 && bytes[1] !== 0xCF) {
-    // .xls can also be an XML/HTML spreadsheet exported by some systems; SheetJS handles those too.
-    result = await parseXlsxBytes(bytes, meta);
-  } else {
-    result = await parseXlsxBytes(bytes, meta);
-  }
-
-  dataset = result.ds;
-  sourceMeta = result.meta;
-  if (result.extra.sheetName) sourceMeta.sheetName = result.extra.sheetName;
-  if (result.extra.delimiter) sourceMeta.delimiter = result.extra.delimiter;
-
-  var summary = Core.finalizeDataset(dataset);
-  summary.source = sourceMeta;
-  summary.date1904 = dataset.date1904;
-  summary.previewTotal = dataset.allRows.length;
-
-  var validationTone = summary.errorCount === 0 ? 'ok' : (summary.validJvs > 0 ? 'warn' : 'error');
-  var validationMessage = Core.formatInteger(summary.totalRows) + ' baris · ' + Core.formatInteger(summary.totalJvs) + ' JV · ' +
-    (summary.errorCount === 0
-      ? 'semua JV seimbang dan valid.'
-      : Core.formatInteger(summary.errorCount) + ' error ditemukan' + (summary.validJvs > 0 ? ' (' + Core.formatInteger(summary.validJvs) + ' JV tetap valid).' : '.'));
-  progress('validate', 100, 'Validasi selesai.', log('VALIDASI', validationMessage, validationTone));
-
+  if (cancelRequested) throw cancelledError();
+  pendingFile = staged;
+  sourceMeta = meta;
   post({
-    type: 'parsed',
-    summary: summary,
-    previewRows: dataset.sampleRows,
-    errors: dataset.errors
+    type: 'staged',
+    meta: meta,
+    rowCount: staged.rows.length,
+    skippedRows: staged.skippedRows
   });
 }
 
 async function handleLoadDemo() {
   cancelRequested = false;
   dataset = null;
+  pendingFile = null;
   sourceMeta = null;
-  progress('read', 25, 'Menyiapkan data contoh...', log('DEMO', 'Memuat data contoh: 7 JV / 15 baris akun.', 'info'));
-  var ds = Core.createDataset();
-  for (var i = 0; i < DEMO_ROWS.length; i++) Core.addRow(ds, DEMO_ROWS[i], i + 2);
-  var meta = { name: 'contoh_jurnal_2026.csv', size: 0, type: 'demo', sheetName: '', delimiter: ';' };
-  progress('validate', 70, 'Memvalidasi data contoh...');
-  dataset = ds;
+  var meta = { name: 'Contoh data AkuratXML', size: 0, type: 'demo', sheetName: 'Contoh' };
+  var rowNumbers = [];
+  for (var i = 0; i < DEMO_ROWS.length; i++) rowNumbers.push(i + 2);
+  pendingFile = {
+    rows: DEMO_ROWS.map(function (row) { return row.slice(); }),
+    rowNumbers: rowNumbers,
+    skippedRows: 0,
+    date1904: false,
+    sheetName: 'Contoh',
+    meta: meta
+  };
   sourceMeta = meta;
+  progress('parse', 30, 'Data contoh siap divalidasi.', log('DEMO', 'Data contoh dimuat: 7 JV / 15 baris. Tekan "Validasi Data" untuk memeriksa.', 'info'));
+  post({ type: 'staged', meta: meta, rowCount: DEMO_ROWS.length, skippedRows: 0 });
+}
+
+/* ------------------------------------------------------------------ */
+/* Validation (runs only after the user presses "Validasi Data")       */
+/* ------------------------------------------------------------------ */
+async function validateRows(rows, rowNumbers, meta, date1904, runId) {
+  cancelRequested = false;
+  if (!rows || !rows.length) throw new Error('Belum ada data untuk divalidasi.');
+  var startedAt = Date.now();
+  validationProgress(runId, 4, 'Menyiapkan pemeriksaan...');
+  var ds = Core.createDataset({ date1904: !!date1904 });
+  var span = rows.length;
+  var step = Math.max(1, Math.floor(span / 80));
+  var lastYield = Date.now();
+
+  for (var i = 0; i < span; i++) {
+    if (cancelRequested) throw cancelledError();
+    Core.addRow(ds, rows[i], rowNumbers && rowNumbers[i] ? rowNumbers[i] : i + 1);
+    var processed = i + 1;
+    if (processed % step === 0 || processed === span) {
+      validationProgress(runId, 4 + (processed / span) * 88, 'Memeriksa baris ' + Core.formatInteger(processed) + ' / ' + Core.formatInteger(span) + '...');
+    }
+    if (processed % 4000 === 0 && Date.now() - lastYield > 30) {
+      await yieldToEventLoop();
+      lastYield = Date.now();
+      if (cancelRequested) throw cancelledError();
+    }
+  }
+
+  if (ds.totalRows === 0) throw new Error('Tidak ada baris berisi data yang dapat divalidasi. Isi minimal satu baris jurnal.');
+
+  validationProgress(runId, 96, 'Memeriksa keseimbangan debit–kredit...');
   var summary = Core.finalizeDataset(ds);
-  summary.source = meta;
+  summary.source = meta || { name: 'Input langsung', type: 'direct', size: 0, sheetName: '' };
   summary.date1904 = ds.date1904;
   summary.previewTotal = ds.allRows.length;
-  progress('validate', 100, 'Validasi selesai.', log('VALIDASI', Core.formatInteger(summary.totalRows) + ' baris · ' + Core.formatInteger(summary.totalJvs) + ' JV · semua seimbang dan valid.', 'ok'));
+
+  dataset = ds;
+  sourceMeta = summary.source;
+
+  var elapsed = ((Date.now() - startedAt) / 1000).toFixed(2).replace('.', ',');
+  var tone = summary.errorCount === 0 ? 'ok' : (summary.validJvs > 0 ? 'warn' : 'error');
+  var message = Core.formatInteger(summary.totalRows) + ' baris · ' + Core.formatInteger(summary.totalJvs) + ' JV · ' +
+    (summary.errorCount === 0
+      ? 'semua JV seimbang dan valid.'
+      : Core.formatInteger(summary.errorCount) + ' error ditemukan' + (summary.validJvs > 0 ? ' (' + Core.formatInteger(summary.validJvs) + ' JV tetap valid).' : '.'));
+  validationProgress(runId, 100, 'Validasi selesai.');
   post({
-    type: 'parsed',
+    type: 'validated',
+    runId: runId,
     summary: summary,
     previewRows: ds.sampleRows,
-    errors: ds.errors
+    errors: ds.errors,
+    log: log('VALIDASI', message + ' (' + elapsed + ' dtk)', tone)
   });
+}
+
+async function handleValidateFile(msg) {
+  if (!pendingFile) throw new Error('File belum siap divalidasi. Unggah ulang file template.');
+  return validateRows(pendingFile.rows, pendingFile.rowNumbers, pendingFile.meta, pendingFile.date1904, msg.runId);
+}
+
+async function handleValidateDirect(msg) {
+  var rows = msg.rows || [];
+  var rowNumbers = msg.rowNumbers || [];
+  var meta = msg.meta || { name: 'Input langsung', type: 'direct', size: 0, sheetName: '' };
+  return validateRows(rows, rowNumbers, meta, false, msg.runId);
 }
 
 function handlePreview(msg) {
@@ -671,18 +667,38 @@ self.onmessage = function (event) {
   if (msg.type === 'clear') {
     cancelRequested = false;
     dataset = null;
+    pendingFile = null;
     sourceMeta = null;
     return;
   }
   if (msg.type === 'parseFile') {
     handleParseFile(msg).catch(function (error) {
-      dataset = null;
-      post({ type: 'error', phase: 'parse', message: error && error.message ? error.message : String(error) });
+      if (error && error.code === 'CANCELLED') {
+        post({ type: 'cancelled', phase: 'parse' });
+      } else {
+        pendingFile = null;
+        post({ type: 'error', phase: 'parse', message: error && error.message ? error.message : String(error), debug: error && error.debug ? error.debug : null });
+      }
     });
   } else if (msg.type === 'loadDemo') {
     handleLoadDemo().catch(function (error) {
-      dataset = null;
-      post({ type: 'error', phase: 'parse', message: error && error.message ? error.message : String(error) });
+      post({ type: 'error', phase: 'parse', message: error && error.message ? error.message : String(error), debug: error && error.debug ? error.debug : null });
+    });
+  } else if (msg.type === 'validateFile') {
+    handleValidateFile(msg).catch(function (error) {
+      if (error && error.code === 'CANCELLED') {
+        post({ type: 'cancelled', phase: 'validate', runId: msg.runId });
+      } else {
+        post({ type: 'error', phase: 'validate', runId: msg.runId, message: error && error.message ? error.message : String(error), debug: error && error.debug ? error.debug : null });
+      }
+    });
+  } else if (msg.type === 'validateDirect') {
+    handleValidateDirect(msg).catch(function (error) {
+      if (error && error.code === 'CANCELLED') {
+        post({ type: 'cancelled', phase: 'validate', runId: msg.runId });
+      } else {
+        post({ type: 'error', phase: 'validate', runId: msg.runId, message: error && error.message ? error.message : String(error), debug: error && error.debug ? error.debug : null });
+      }
     });
   } else if (msg.type === 'preview') {
     handlePreview(msg);
