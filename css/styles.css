@@ -2495,3 +2495,56 @@ dialog.modal--settings[open] .settings-section:nth-child(4) { animation-delay: 0
   .field-grid--numbering { grid-template-columns: minmax(0, 1fr); }
   .field-grid--numbering .field:last-child { grid-column: auto; }
 }
+
+/* ==========================================================================
+   v4 — Single-page flow with sticky section navigation
+   ========================================================================== */
+.workspace { display: block; }
+.flow-section { min-width: 0; scroll-margin-top: 150px; }
+.flow-section + .flow-section { margin-top: 28px; }
+.flow-section > .card:first-child { margin-top: 0; }
+
+.stepper-wrap {
+  position: sticky;
+  top: 62px;
+  z-index: 25;
+  margin: 0 0 22px;
+  padding: 8px 0;
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  -webkit-backdrop-filter: blur(12px) saturate(1.15);
+  backdrop-filter: blur(12px) saturate(1.15);
+}
+.stepper-wrap .stepper { margin: 0; }
+.stepper__item { display: flex; min-width: 0; }
+.stepper__item + .stepper__item { border-left: 1px solid var(--border); }
+.step {
+  flex: 1;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.step:focus-visible { outline: 2px solid var(--primary); outline-offset: -3px; border-radius: 0; }
+.step:hover:not(.is-active) { background: color-mix(in srgb, var(--primary) 5%, transparent); }
+.step.is-active .step__marker { color: var(--primary-contrast); }
+.step.is-done .step__name { color: var(--text-soft); }
+
+[data-theme="dark"] .stepper-wrap {
+  background: color-mix(in srgb, var(--bg) 86%, transparent);
+}
+
+@media (max-width: 1080px) {
+  .workspace { display: block; }
+  .config-card { position: static; }
+  .config-card .card__body { display: block; }
+  .config-layout { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+}
+
+@media (max-width: 720px) {
+  .stepper-wrap { top: 58px; padding: 6px 0; margin-bottom: 16px; }
+  .flow-section { scroll-margin-top: 130px; }
+  .flow-section + .flow-section { margin-top: 22px; }
+  .step { padding: 10px 6px 11px; }
+}

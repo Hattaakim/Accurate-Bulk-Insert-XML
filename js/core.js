@@ -668,8 +668,7 @@
     };
   }
 
-  function getValidGroups(ds, skipInvalid) {
-    if (!skipInvalid) return ds.groups.filter(function (g) { return !g.err; });
+  function getValidGroups(ds) {
     return ds.groups.filter(function (g) { return !g.err; });
   }
 
@@ -718,8 +717,7 @@
       eximId: eximId,
       startingId: startingId,
       maxJv: maxJv,
-      accountCopyId: '',
-      skipInvalid: !!config.skipInvalid
+      accountCopyId: ''
     };
   }
 
@@ -770,16 +768,27 @@
     return out;
   }
 
-  function buildPreviewXml(ds, config, maxJvs) {
-    var valid = [];
-    for (var i = 0; i < ds.groups.length && valid.length < (maxJvs || 2); i++) {
-      if (!ds.groups[i].err) valid.push(ds.groups[i]);
-    }
-    if (!valid.length) return '';
+  /**
+   * Build one lazy-load slice of the XML preview.
+   * The preview always wraps the requested JV slice in the real XML header and
+   * footer so the rendered result matches the generated batch structure.
+   */
+  function buildPreviewXmlSlice(ds, config, offset, limit) {
+    var valid = getValidGroups(ds);
+    var total = valid.length;
+    var start = Math.max(0, Math.min(total, Number(offset) || 0));
+    var count = Math.max(0, Number(limit) || 0);
+    var end = Math.min(total, start + count);
     var cfg = sanitizeConfig(config);
-    var out = buildXmlHeader(cfg);
-    for (var j = 0; j < valid.length; j++) out += buildJvXml(valid[j], cfg.startingId + j);
-    return out + XML_FOOTER;
+    var jvs = [];
+    for (var i = start; i < end; i++) jvs.push(buildJvXml(valid[i], cfg.startingId + i));
+    return {
+      header: buildXmlHeader(cfg),
+      footer: XML_FOOTER,
+      jvs: jvs,
+      offset: start,
+      total: total
+    };
   }
 
   /* ------------------------------------------------------------------ */
@@ -966,7 +975,7 @@
     sanitizeConfig: sanitizeConfig,
     buildXmlHeader: buildXmlHeader,
     buildJvXml: buildJvXml,
-    buildPreviewXml: buildPreviewXml,
+    buildPreviewXmlSlice: buildPreviewXmlSlice,
     prettyXml: prettyXml,
     primeAmountCents: primeAmountCents,
     detectDelimiter: detectDelimiter,
