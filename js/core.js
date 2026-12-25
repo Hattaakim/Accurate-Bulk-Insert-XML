@@ -44,10 +44,50 @@
   var MAX_CENTS = 9007199254740000; // safe integer cents (~90 trillion IDR)
   var ERROR_LIMIT = 5000;
   var XML_DECLARATION = '<?xml version="1.0"?>';
+  var ILLEGAL_XML_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/;
+
+  var FIELD_COLUMNS = {
+    JV_NUMBER: ['JV_NUMBER'],
+    TRANS_DATE: ['TRANS_DATE'],
+    TRANS_DESCRIPTION: ['TRANS_DESCRIPTION'],
+    GL_ACCOUNT: ['GL_ACCOUNT'],
+    DEBIT: ['DEBIT'],
+    CREDIT: ['CREDIT'],
+    'DEBIT/CREDIT': ['DEBIT', 'CREDIT'],
+    VENDOR_NO: ['VENDOR_NO'],
+    LINE_DESCRIPTION: ['LINE_DESCRIPTION'],
+    CURRENCY: ['CURRENCY'],
+    RATE: ['RATE'],
+    CUSTOMER_NO: ['CUSTOMER_NO'],
+    JV: ['JV_NUMBER']
+  };
+
+  function columnLetter(index) {
+    var n = Math.max(0, Number(index) || 0);
+    var out = '';
+    n += 1;
+    while (n > 0) {
+      var rem = (n - 1) % 26;
+      out = String.fromCharCode(65 + rem) + out;
+      n = Math.floor((n - 1) / 26);
+    }
+    return out;
+  }
+
+  function columnIndexFor(name) {
+    var idx = COLUMNS.indexOf(name);
+    if (idx >= 0) return idx;
+    if (name === 'CUSTOMER_NO') return 10;
+    return -1;
+  }
 
   /* ------------------------------------------------------------------ */
   /* Text + escaping                                                     */
   /* ------------------------------------------------------------------ */
+
+  function hasIllegalXmlChars(value) {
+    return ILLEGAL_XML_RE.test(String(value == null ? '' : value));
+  }
 
   function normalizeHeader(value) {
     return String(value == null ? '' : value)
@@ -56,6 +96,37 @@
       .toUpperCase()
       .replace(/[\s\-]+/g, '_')
       .replace(/[^A-Z0-9_]/g, '');
+  }
+
+  /**
+   * Strict template header validation. A valid AkuratXML template has all ten
+   * canonical columns, no duplicates, and only the optional CUSTOMER_NO extra.
+   */
+  function validateTemplateHeaders(rawHeaders) {
+    var normalized = [];
+    var raw = rawHeaders || [];
+    for (var i = 0; i < raw.length; i++) {
+      var n = normalizeHeader(raw[i]);
+      if (n) normalized.push(n);
+    }
+    var counts = {};
+    for (var c = 0; c < normalized.length; c++) {
+      counts[normalized[c]] = (counts[normalized[c]] || 0) + 1;
+    }
+    var missing = COLUMNS.filter(function (name) { return !counts[name]; });
+    var duplicates = Object.keys(counts).filter(function (name) { return counts[name] > 1; });
+    var allowed = COLUMNS.concat(['CUSTOMER_NO']);
+    var unknown = normalized.filter(function (name, index, arr) {
+      return allowed.indexOf(name) === -1 && arr.indexOf(name) === index;
+    });
+    var mapped = mapHeaders(raw);
+    return {
+      ok: missing.length === 0 && duplicates.length === 0 && unknown.length === 0,
+      missing: missing,
+      duplicates: duplicates,
+      unknown: unknown,
+      map: mapped.map
+    };
   }
 
   /**
@@ -332,16 +403,27 @@
     };
   }
 
-  function recordError(ds, group, row, jv, field, message) {
+  function recordError(ds, group, row, jv, field, message, rows) {
     ds.errorCount++;
     if (ds.errors.length < ds.errorLimit) {
-      ds.errors.push({ row: row, jv: jv || '', field: field, message: message });
+      var columns = FIELD_COLUMNS[field] || [];
+      var firstCol = columns.length ? columnIndexFor(columns[0]) : -1;
+      var cell = firstCol >= 0 ? columnLetter(firstCol) + row : '';
+      ds.errors.push({
+        row: row,
+        rows: Array.isArray(rows) && rows.length ? rows.slice() : [row],
+        jv: jv || '',
+        field: field,
+        columns: columns.slice(),
+        cell: cell,
+        message: message
+      });
     }
     if (group) group.err = true;
   }
 
   function isBlankRow(values) {
-    for (var i = 0; i < COLUMNS.length; i++) {
+    for (var i = 0; i < values.length; i++) {
       var v = values[i];
       if (typeof v === 'number') return false;
       if (v instanceof Date) return false;
@@ -375,18 +457,33 @@
     var customer = toText(values[10]);
 
     var rowErrors = [];
-    if (!jv) rowErrors.push(['JV_NUMBER', 'JV_NUMBER wajib diisi.']);
+    function addErr(field, message) { rowErrors.push([field, message]); }
+
+    if (!jv) addErr('JV_NUMBER', 'JV_NUMBER wajib diisi.');
+    else {
+      if (hasIllegalXmlChars(jv)) addErr('JV_NUMBER', 'JV_NUMBER mengandung karakter kontrol yang tidak diizinkan XML.');
+      if (jv.length > 200) addErr('JV_NUMBER', 'JV_NUMBER terlalu panjang (maksimal 200 karakter).');
+    }
 
     var dateRes = parseDateValue(dateRaw, ds.date1904);
-    if (dateRes.error) rowErrors.push(['TRANS_DATE', dateRes.error]);
+    if (dateRes.error) addErr('TRANS_DATE', dateRes.error);
 
-    if (!desc) rowErrors.push(['TRANS_DESCRIPTION', 'TRANS_DESCRIPTION wajib diisi.']);
-    if (!account) rowErrors.push(['GL_ACCOUNT', 'GL_ACCOUNT wajib diisi.']);
+    if (!desc) addErr('TRANS_DESCRIPTION', 'TRANS_DESCRIPTION wajib diisi.');
+    else {
+      if (hasIllegalXmlChars(desc)) addErr('TRANS_DESCRIPTION', 'TRANS_DESCRIPTION mengandung karakter kontrol yang tidak diizinkan XML.');
+      if (desc.length > 1000) addErr('TRANS_DESCRIPTION', 'TRANS_DESCRIPTION terlalu panjang (maksimal 1.000 karakter).');
+    }
+
+    if (!account) addErr('GL_ACCOUNT', 'GL_ACCOUNT wajib diisi.');
+    else if (hasIllegalXmlChars(account)) addErr('GL_ACCOUNT', 'GL_ACCOUNT mengandung karakter kontrol yang tidak diizinkan XML.');
+    else if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(account)) {
+      addErr('GL_ACCOUNT', 'GL_ACCOUNT tidak valid. Gunakan huruf, angka, titik, garis bawah, atau tanda hubung (contoh 1000.03.02).');
+    }
 
     var debitRes = parseAmountValue(debitRaw);
-    if (debitRes.error) rowErrors.push(['DEBIT', debitRes.error]);
+    if (debitRes.error) addErr('DEBIT', debitRes.error);
     var creditRes = parseAmountValue(creditRaw);
-    if (creditRes.error) rowErrors.push(['CREDIT', creditRes.error]);
+    if (creditRes.error) addErr('CREDIT', creditRes.error);
 
     var amount = 0;
     var side = 0; // 1 = debit, -1 = credit
@@ -394,9 +491,9 @@
       var debit = debitRes.value || 0;
       var credit = creditRes.value || 0;
       if (debit > 0 && credit > 0) {
-        rowErrors.push(['DEBIT/CREDIT', 'Isi hanya salah satu dari DEBIT atau CREDIT untuk setiap baris akun.']);
+        addErr('DEBIT/CREDIT', 'Isi hanya salah satu dari DEBIT atau CREDIT untuk setiap baris akun.');
       } else if (debit === 0 && credit === 0) {
-        rowErrors.push(['DEBIT/CREDIT', 'Salah satu dari DEBIT atau CREDIT harus lebih dari 0.']);
+        addErr('DEBIT/CREDIT', 'Salah satu dari DEBIT atau CREDIT harus lebih dari 0.');
       } else if (debit > 0) {
         amount = debit;
         side = 1;
@@ -406,13 +503,27 @@
       }
     }
 
-    var currency = (currencyRaw || 'IDR').toUpperCase();
-    if (!/^[A-Z0-9.]{1,12}$/.test(currency)) {
-      rowErrors.push(['CURRENCY', 'Kode CURRENCY tidak valid. Gunakan kode 3 huruf seperti IDR atau USD.']);
+    var textChecks = [
+      ['VENDOR_NO', vendor, 100, 'VENDOR_NO'],
+      ['CUSTOMER_NO', customer, 100, 'CUSTOMER_NO'],
+      ['LINE_DESCRIPTION', lineDesc, 500, 'LINE_DESCRIPTION']
+    ];
+    for (var t = 0; t < textChecks.length; t++) {
+      var check = textChecks[t];
+      if (!check[1]) continue;
+      if (hasIllegalXmlChars(check[1])) addErr(check[0], check[3] + ' mengandung karakter kontrol yang tidak diizinkan XML.');
+      if (check[1].length > check[2]) addErr(check[0], check[3] + ' terlalu panjang (maksimal ' + check[2] + ' karakter).');
+    }
+
+    // CURRENCY is optional. When filled it must be a 3-letter uppercase code;
+    // when empty the XML reference writes an empty <CURRENCYNAME/> tag.
+    var currency = currencyRaw;
+    if (currency && !/^[A-Z]{3}$/.test(currency)) {
+      addErr('CURRENCY', 'CURRENCY harus berupa 3 huruf kapital (contoh IDR atau USD), atau kosongkan bila tidak diperlukan.');
     }
 
     var rateRes = parseRateValue(rateRaw);
-    if (rateRes.error) rowErrors.push(['RATE', rateRes.error]);
+    if (rateRes.error) addErr('RATE', rateRes.error);
 
     // Totals always reflect parsed numeric cells, even when another column is invalid.
     if (amount > 0) ds.totalDebit += amount;
@@ -450,6 +561,7 @@
       group = {
         n: jv,
         firstRow: rowNumber,
+        rowNumbers: [],
         date: null,
         dateSet: false,
         desc: null,
@@ -466,6 +578,7 @@
     }
 
     if (group) {
+      group.rowNumbers.push(rowNumber);
       if (side === 1) {
         group.hasDebit = true;
         group.debit += amount;
@@ -480,7 +593,7 @@
           group.date = dateRes.iso;
           group.dateSet = true;
         } else if (group.date !== dateRes.iso) {
-          rowErrors.push(['TRANS_DATE', 'Tanggal berbeda dengan baris lain pada JV ' + jv + ' (seharusnya ' + group.date + ').']);
+          addErr('TRANS_DATE', 'Tanggal berbeda dengan baris lain pada JV ' + jv + ' (seharusnya ' + group.date + ').');
         }
       }
       if (desc) {
@@ -488,7 +601,7 @@
           group.desc = desc;
           group.descSet = true;
         } else if (group.desc !== desc) {
-          rowErrors.push(['TRANS_DESCRIPTION', 'TRANS_DESCRIPTION berbeda dengan baris lain pada JV ' + jv + '.']);
+          addErr('TRANS_DESCRIPTION', 'TRANS_DESCRIPTION berbeda dengan baris lain pada JV ' + jv + '.');
         }
       }
     }
@@ -514,7 +627,7 @@
   }
 
   function addGroupError(ds, group, field, message) {
-    recordError(ds, group, group.firstRow, group.n, field, message);
+    recordError(ds, group, group.firstRow, group.n, field, message, group.rowNumbers);
   }
 
   /** Run per-JV checks after every row has been added. */
@@ -642,7 +755,9 @@
       out += '<RATE>' + line.rateText + '</RATE>';
       out += '<PRIMEAMOUNT>' + formatCents(primeAmountCents(line.amount, line.rate)) + '</PRIMEAMOUNT>';
       out += '<TXDATE/><POSTED/>';
-      out += '<CURRENCYNAME>' + escapeXml(line.currency) + '</CURRENCYNAME>';
+      out += line.currency
+        ? '<CURRENCYNAME>' + escapeXml(line.currency) + '</CURRENCYNAME>'
+        : '<CURRENCYNAME/>';
       out += '</ACCOUNTLINE>';
     }
     out += '<JVNUMBER>' + escapeXml(group.n) + '</JVNUMBER>';
@@ -768,6 +883,58 @@
     return { delimiter: detected.delimiter, records: recordNumber };
   }
 
+  /**
+   * Pretty-print the generated Accurate XML for human-readable previews.
+   * The output remains valid XML with two-space indentation.
+   */
+  function prettyXml(xml, indentUnit) {
+    if (!xml) return '';
+    var indent = indentUnit == null ? '  ' : String(indentUnit);
+    var rawTokens = String(xml).match(/<[^>]+>|[^<]+/g) || [];
+    var tokens = [];
+    for (var t = 0; t < rawTokens.length; t++) {
+      var raw = rawTokens[t];
+      if (raw.charAt(0) !== '<' && !raw.trim()) continue;
+      tokens.push(raw);
+    }
+    var lines = [];
+    var depth = 0;
+    function pad(level) {
+      var out = '';
+      for (var i = 0; i < level; i++) out += indent;
+      return out;
+    }
+    for (var i = 0; i < tokens.length; i++) {
+      var token = tokens[i];
+      if (token.charAt(0) !== '<') {
+        // Mixed-content text: keep it attached to the opening tag line.
+        if (lines.length) lines[lines.length - 1] += token;
+        else lines.push(token);
+        continue;
+      }
+      if (token.indexOf('<?') === 0 || token.indexOf('<!') === 0) {
+        lines.push(pad(depth) + token);
+      } else if (token.indexOf('</') === 0) {
+        depth = Math.max(0, depth - 1);
+        lines.push(pad(depth) + token);
+      } else if (/\/>$/.test(token)) {
+        lines.push(pad(depth) + token);
+      } else {
+        var tagMatch = /^<([A-Za-z0-9_:-]+)/.exec(token);
+        var next = tokens[i + 1];
+        var after = tokens[i + 2];
+        if (tagMatch && next && next.charAt(0) !== '<' && after === '</' + tagMatch[1] + '>') {
+          lines.push(pad(depth) + token + next + after);
+          i += 2;
+        } else {
+          lines.push(pad(depth) + token);
+          depth++;
+        }
+      }
+    }
+    return lines.join('\n');
+  }
+
   return {
     COLUMNS: COLUMNS,
     REQUIRED_COLUMNS: REQUIRED_COLUMNS,
@@ -777,6 +944,10 @@
     XML_DECLARATION: XML_DECLARATION,
     XML_FOOTER: XML_FOOTER,
     normalizeHeader: normalizeHeader,
+    validateTemplateHeaders: validateTemplateHeaders,
+    hasIllegalXmlChars: hasIllegalXmlChars,
+    isBlankRow: isBlankRow,
+    columnLetter: columnLetter,
     mapHeaders: mapHeaders,
     toText: toText,
     escapeXml: escapeXml,
@@ -796,6 +967,7 @@
     buildXmlHeader: buildXmlHeader,
     buildJvXml: buildJvXml,
     buildPreviewXml: buildPreviewXml,
+    prettyXml: prettyXml,
     primeAmountCents: primeAmountCents,
     detectDelimiter: detectDelimiter,
     parseCsv: parseCsv

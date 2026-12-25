@@ -2,7 +2,7 @@
 /*
  * AkuratXML — main-thread UI controller.
  * Heavy work (Excel parsing, validation, XML assembly, ZIP packaging) runs in js/worker.js.
- * This file only handles configuration, summaries, limited previews, logs and downloads.
+ * This file handles configuration, direct input, validation progress, previews, logs and downloads.
  */
 (function () {
   'use strict';
@@ -20,30 +20,48 @@
     branchCode: $('branchCode'), eximId: $('eximId'), startingId: $('startingId'), maxJv: $('maxJv'),
     resetConfigBtn: $('resetConfigBtn'), branchCodeError: $('branchCodeError'), eximIdError: $('eximIdError'),
     startingIdError: $('startingIdError'), rootPreview: $('rootPreview'),
+    newIdentityBtn: $('newIdentityBtn'), identityForm: $('identityForm'), identityCode: $('identityCode'),
+    identityName: $('identityName'), identitySaveBtn: $('identitySaveBtn'), identityCancelBtn: $('identityCancelBtn'),
+    identityError: $('identityError'), identitySelectedMeta: $('identitySelectedMeta'),
 
     stepper: $('stepper'), pageViews: document.querySelectorAll('.page-view'),
     configNextBtn: $('configNextBtn'), uploadPrevBtn: $('uploadPrevBtn'), uploadNextBtn: $('uploadNextBtn'),
-    previewPrevBtn: $('previewPrevBtn'), previewNextBtn: $('previewNextBtn'), exportPrevBtn: $('exportPrevBtn'),
+    exportPrevBtn: $('exportPrevBtn'),
 
     uploadCard: $('uploadCard'), dropzone: $('dropzone'), fileInput: $('fileInput'),
     downloadTemplateBtn: $('downloadTemplateBtn'), fileCard: $('fileCard'), fileTypeIcon: $('fileTypeIcon'),
     fileName: $('fileName'), fileMeta: $('fileMeta'), fileStatus: $('fileStatus'),
     replaceFileBtn: $('replaceFileBtn'), removeFileBtn: $('removeFileBtn'),
-    fatalAlert: $('fatalAlert'), fatalMessage: $('fatalMessage'), uploadFoot: $('uploadFoot'), loadDemoBtn: $('loadDemoBtn'),
+    fatalAlert: $('fatalAlert'), fatalTitle: $('fatalTitle'), fatalMessage: $('fatalMessage'),
+    fatalDebug: $('fatalDebug'), fatalDebugBody: $('fatalDebugBody'),
+    uploadFoot: $('uploadFoot'), loadDemoBtn: $('loadDemoBtn'),
 
-    summaryPill: $('summaryPill'), statRows: $('statRows'), statRowsSub: $('statRowsSub'),
+    sourceExcelTab: $('sourceExcelTab'), sourceDirectTab: $('sourceDirectTab'),
+    sourceExcelPane: $('sourceExcelPane'), sourceDirectPane: $('sourceDirectPane'),
+    directAddRowBtn: $('directAddRowBtn'), directSampleBtn: $('directSampleBtn'), directClearBtn: $('directClearBtn'),
+    directTableBody: $('directTableBody'), directTableWrap: $('directTableWrap'), directFoot: $('directFoot'),
+    sourceStatusPill: $('sourceStatusPill'), sourceStatusText: $('sourceStatusText'), validateBtn: $('validateBtn'),
+
+    validationPanel: $('validationPanel'), validationRing: $('validationRing'),
+    validationPercent: $('validationPercent'), validationTitle: $('validationTitle'),
+    validationLabel: $('validationLabel'), validationFill: $('validationFill'),
+    validationChecklist: $('validationChecklist'),
+
+    summaryCard: $('summaryCard'), summaryPill: $('summaryPill'), statRows: $('statRows'), statRowsSub: $('statRowsSub'),
     statJvs: $('statJvs'), statJvsSub: $('statJvsSub'), statDebit: $('statDebit'), statCredit: $('statCredit'),
     summaryEmpty: $('summaryEmpty'), balanceStrip: $('balanceStrip'), balanceStripTitle: $('balanceStripTitle'),
     balanceStripText: $('balanceStripText'), errorBox: $('errorBox'), errorTitle: $('errorTitle'),
     errorDesc: $('errorDesc'), errorPreview: $('errorPreview'), skipInvalid: $('skipInvalid'),
     skipValidCount: $('skipValidCount'), openErrorsBtn: $('openErrorsBtn'), downloadErrorsBtn: $('downloadErrorsBtn'),
 
-    tabData: $('tabData'), tabXml: $('tabXml'), previewData: $('previewData'), previewXml: $('previewXml'),
+    previewCard: $('previewCard'), tabData: $('tabData'), tabXml: $('tabXml'),
+    previewData: $('previewData'), previewXml: $('previewXml'),
     previewDataEmpty: $('previewDataEmpty'), previewDataWrap: $('previewDataWrap'), previewDataBody: $('previewDataBody'),
     previewPager: $('previewPager'), previewLoadedCount: $('previewLoadedCount'), previewTotalCount: $('previewTotalCount'),
     previewPagerActions: $('previewPagerActions'), loadMoreBtn: $('loadMoreBtn'), loadAllBtn: $('loadAllBtn'),
     previewAllDone: $('previewAllDone'),
-    xmlPreview: $('xmlPreview'), xmlPreviewMeta: $('xmlPreviewMeta'), previewNote: $('previewNote'),
+    xmlPreview: $('xmlPreview'), xmlPreviewMeta: $('xmlPreviewMeta'), xmlPreviewMode: $('xmlPreviewMode'),
+    prettyPrintToggle: $('prettyPrintToggle'), previewNote: $('previewNote'),
 
     outputPlanPill: $('outputPlanPill'), exportPlanTitle: $('exportPlanTitle'), exportPlanDesc: $('exportPlanDesc'),
     exportPlanId: $('exportPlanId'), generateBtn: $('generateBtn'), generateBtnLabel: $('generateBtnLabel'),
@@ -96,6 +114,26 @@
   var DEFAULT_BRANCH_ID = 'branch-default';
   var DEFAULT_BRANCH_CODE = Core ? Core.DEFAULTS.branchCode : '257511105';
 
+  var DIRECT_FIELDS = ['JV_NUMBER', 'TRANS_DATE', 'TRANS_DESCRIPTION', 'GL_ACCOUNT', 'DEBIT', 'CREDIT', 'VENDOR_NO', 'LINE_DESCRIPTION', 'CURRENCY', 'RATE', 'CUSTOMER_NO'];
+
+  var DEMO_ROWS = [
+    ['BM/BCA-713/26/11099', '2026-11-28', '2811/FTSCY/WS95051 43944900.00 2169/INV/SIJM/VIII 2026 PCM KABEL INDONESI', '1000.03.02', 43944900, 0, '', '', 'IDR', 1, ''],
+    ['BM/BCA-713/26/11099', '2026-11-28', '2811/FTSCY/WS95051 43944900.00 2169/INV/SIJM/VIII 2026 PCM KABEL INDONESI', '2000.02', 0, 43944900, '1000', '', 'IDR', 1, ''],
+    ['BM/BCA-713/26/11102', '2026-11-30', 'SETORAN TUNAI', '1000.03.02', 100000000, 0, '', '', 'IDR', 1, ''],
+    ['BM/BCA-713/26/11102', '2026-11-30', 'SETORAN TUNAI', '3000', 0, 100000000, '', '', '', 1, ''],
+    ['BKK/2026/1105', 46357, 'Biaya operasional & internet <Desember> "Kantor"', '6100.01', 1250000, 0, '', 'Tagihan internet & telepon', 'IDR', 1, ''],
+    ['BKK/2026/1105', 46357, 'Biaya operasional & internet <Desember> "Kantor"', '6200.02', 375000, 0, '', 'ATK & perlengkapan kantor', 'IDR', 1, ''],
+    ['BKK/2026/1105', 46357, 'Biaya operasional & internet <Desember> "Kantor"', '1000.01', 0, 1625000, '', '', 'IDR', 1, ''],
+    ['INV/2026/11/0042', '2026-12-01', 'Penjualan jasa konsultasi - PT Nusantara', '1200.01', 25500000, 0, '', 'Piutang usaha PT Nusantara', 'IDR', 1, ''],
+    ['INV/2026/11/0042', '2026-12-01', 'Penjualan jasa konsultasi - PT Nusantara', '4000.01', 0, 25500000, '', '', 'IDR', 1, ''],
+    ['BM/USD/26/0087', '2026-12-02', 'Pembayaran vendor luar negeri (USD)', '2000.03', 201250000, 0, 'VND-007', 'Pelunasan invoice USD', 'USD', 16100, ''],
+    ['BM/USD/26/0087', '2026-12-02', 'Pembayaran vendor luar negeri (USD)', '1000.04', 0, 201250000, '', '', 'USD', 16100, ''],
+    ['BKM/2026/12/0031', '2026-12-03', 'Penerimaan pelunasan piutang', '1000.01', 18750000, 0, '', 'Pelunasan invoice INV/2026/11/0042', 'IDR', 1, ''],
+    ['BKM/2026/12/0031', '2026-12-03', 'Penerimaan pelunasan piutang', '1200.02', 0, 18750000, '', '', 'IDR', 1, ''],
+    ['JV/2026/12/0007', '2026-12-04', 'Reklasifikasi biaya dibayar di muka', '6300.01', 4500000, 0, '', 'Asuransi dibayar di muka', 'IDR', 1, ''],
+    ['JV/2026/12/0007', '2026-12-04', 'Reklasifikasi biaya dibayar di muka', '1100.05', 0, 4500000, '', '', 'IDR', 1, '']
+  ];
+
   function makeDefaultBranch() {
     return { id: DEFAULT_BRANCH_ID, code: DEFAULT_BRANCH_CODE, name: '' };
   }
@@ -118,7 +156,7 @@
 
   var state = {
     worker: null,
-    phase: 'idle', // idle | parsing | ready | generating | done
+    phase: 'idle', // idle | parsing | staged | validating | ready | generating | done
     busy: false,
     summary: null,
     meta: null,
@@ -140,8 +178,13 @@
     previewLoaded: 0,
     previewLoading: false,
     previewRowsReqId: 0,
-
     previewPagerVisible: false,
+
+    source: 'excel',
+    stagedFile: null,
+    validationRunId: 0,
+    directRows: [],
+    statAnim: {},
 
     unreadLogs: 0,
     logRingingTimer: null,
@@ -246,7 +289,6 @@
   function ringBell() {
     if (!dom.logBtn) return;
     dom.logBtn.classList.remove('is-ringing');
-    // Force a reflow so repeated notifications restart the short shake animation.
     void dom.logBtn.offsetWidth;
     dom.logBtn.classList.add('is-ringing');
     clearTimeout(state.logRingingTimer);
@@ -311,7 +353,7 @@
     if (withWelcome) {
       var logOpts = { quiet: true, persist: opts.persist !== false };
       addLog('SISTEM', 'Aplikasi siap. Semua pemrosesan berjalan lokal di browser.', 'info', logOpts);
-      addLog('SISTEM', 'Unggah file XLSX/CSV atau muat data contoh untuk memulai.', 'info', logOpts);
+      addLog('SISTEM', 'Unggah file Excel template (.xlsx) atau gunakan input langsung untuk memulai.', 'info', logOpts);
     }
   }
 
@@ -402,8 +444,7 @@
   /* ------------------------------------------------------------------ */
   function createWorker() {
     if (typeof Worker === 'undefined') {
-      dom.fatalAlert.hidden = false;
-      dom.fatalMessage.textContent = 'Browser ini tidak mendukung Web Worker. Gunakan versi terbaru Chrome, Edge, Firefox, atau Safari.';
+      showFatalError('Browser tidak mendukung Web Worker', 'Gunakan versi terbaru Chrome, Edge, Firefox, atau Safari.', null);
       dom.dropzone.classList.add('is-disabled');
       return;
     }
@@ -411,8 +452,7 @@
     try {
       worker = new Worker('js/worker.js');
     } catch (error) {
-      dom.fatalAlert.hidden = false;
-      dom.fatalMessage.textContent = 'Worker tidak dapat dijalankan: ' + (error && error.message ? error.message : String(error));
+      showFatalError('Worker tidak dapat dijalankan', error && error.message ? error.message : String(error), null);
       return;
     }
     worker.onmessage = handleWorkerMessage;
@@ -447,8 +487,12 @@
       if (typeof msg.percent === 'number') {
         setProgress(msg.percent, msg.label || 'Memproses…', msg.percent >= 100 ? 'done' : 'busy');
       }
-    } else if (msg.type === 'parsed') {
-      handleParsed(msg);
+    } else if (msg.type === 'staged') {
+      handleStaged(msg);
+    } else if (msg.type === 'validationProgress') {
+      if (msg.runId === state.validationRunId) updateValidationProgress(msg.percent, msg.label);
+    } else if (msg.type === 'validated') {
+      handleValidated(msg);
     } else if (msg.type === 'preview') {
       if (msg.reqId === state.previewReqId) {
         state.previewXml = msg.xml || '';
@@ -459,7 +503,7 @@
     } else if (msg.type === 'generated') {
       handleGenerated(msg);
     } else if (msg.type === 'cancelled') {
-      handleCancelled();
+      handleCancelled(msg);
     } else if (msg.type === 'error') {
       handleWorkerError(msg);
     }
@@ -468,8 +512,11 @@
   function handleWorkerCrash(message) {
     var phase = state.phase;
     restartWorker();
-    if (phase === 'parsing' || phase === 'generating') {
-      // The worker state is gone after a crash, so the session must be restarted from the file.
+    if (phase === 'generating') {
+      applyGenerateFailure('Terjadi kesalahan pada worker: ' + message + ' Data tetap siap diproses ulang.');
+    } else if (phase === 'validating') {
+      handleValidationError({ runId: state.validationRunId, message: 'Terjadi kesalahan pada worker saat validasi: ' + message });
+    } else if (phase === 'parsing') {
       applyParseFailure('Terjadi kesalahan pada worker: ' + message + ' Muat ulang file untuk melanjutkan.');
     } else {
       showToast('Terjadi kesalahan pada worker. Coba muat ulang halaman.');
@@ -477,18 +524,52 @@
   }
 
   /* ------------------------------------------------------------------ */
-  /* Config                                                              */
+  /* Config + branch identities                                          */
   /* ------------------------------------------------------------------ */
   function setFieldError(input, errorEl, message) {
+    if (!errorEl) return;
     errorEl.hidden = !message;
     errorEl.textContent = message || '';
-    input.setAttribute('aria-invalid', message ? 'true' : 'false');
+    if (input) input.setAttribute('aria-invalid', message ? 'true' : 'false');
+  }
+
+  function updateIdentityMeta() {
+    if (!dom.identitySelectedMeta) return;
+    var branches = (state.settings && state.settings.branches) || [];
+    var code = dom.branchCode ? dom.branchCode.value.trim() : '';
+    var active = branches.filter(function (b) { return b.code === code; })[0];
+    if (!active) {
+      dom.identitySelectedMeta.textContent = '';
+      return;
+    }
+    dom.identitySelectedMeta.textContent = active.name ? active.name + ' · ' + active.code : 'Kode cabang ' + active.code;
+  }
+
+  function populateBranchSelect(preferredCode) {
+    if (!dom.branchCode) return;
+    var branches = (state.settings && state.settings.branches) || [];
+    if (!branches.length) branches = [makeDefaultBranch()];
+    var current = preferredCode || dom.branchCode.value || state.settings.branchCode || branches[0].code;
+    dom.branchCode.innerHTML = '';
+    branches.forEach(function (b) {
+      var opt = document.createElement('option');
+      opt.value = b.code;
+      opt.textContent = b.code + (b.name ? ' — ' + b.name : '');
+      dom.branchCode.appendChild(opt);
+    });
+    var exists = branches.some(function (b) { return b.code === current; });
+    if (!exists) current = branches[0].code;
+    dom.branchCode.value = current;
+    var active = branches.filter(function (b) { return b.code === current; })[0] || branches[0];
+    state.settings.branchCode = active.code;
+    state.settings.branchName = active.name || '';
+    updateIdentityMeta();
   }
 
   function validateConfig() {
     var errors = {};
     var branch = dom.branchCode.value.trim();
-    if (!branch) errors.branch = 'BranchCode wajib diisi.';
+    if (!branch) errors.branch = 'Pilih atau daftarkan identitas Accurate terlebih dahulu.';
     else if (branch.length > 40) errors.branch = 'Maksimal 40 karakter.';
     else if (!/^[A-Za-z0-9._-]+$/.test(branch)) errors.branch = 'Gunakan huruf, angka, titik, _ atau -.';
 
@@ -507,6 +588,7 @@
 
     state.configValid = Object.keys(errors).length === 0;
     dom.rootPreview.textContent = '<NMEXML EximID="' + (exim || '…') + '" BranchCode="' + (branch || '…') + '" ACCOUNTANTCOPYID="">';
+    updateIdentityMeta();
     return state.configValid;
   }
 
@@ -537,7 +619,7 @@
   }
 
   function requestPreview() {
-    if (!state.summary || !state.worker || state.phase === 'parsing' || state.phase === 'generating') return;
+    if (!state.summary || !state.worker || state.phase === 'parsing' || state.phase === 'validating' || state.phase === 'generating') return;
     var reqId = ++state.previewReqId;
     state.worker.postMessage({ type: 'preview', reqId: reqId, config: previewConfig() });
   }
@@ -553,15 +635,83 @@
     schedulePreview();
   }
 
+  function handleBranchSelectChange() {
+    var code = dom.branchCode.value.trim();
+    var branches = (state.settings && state.settings.branches) || [];
+    var active = branches.filter(function (b) { return b.code === code; })[0];
+    if (active) {
+      state.settings.branchCode = active.code;
+      state.settings.branchName = active.name || '';
+      state.settings.defaultBranchId = active.id;
+      persistSettingsSilently(state.settings);
+    }
+    updateIdentityMeta();
+    onConfigChanged();
+  }
+
+  function toggleIdentityForm(show) {
+    if (!dom.identityForm) return;
+    var next = show === undefined ? dom.identityForm.hidden : !!show;
+    dom.identityForm.hidden = !next;
+    if (dom.identityError) dom.identityError.hidden = true;
+    if (dom.identityCode) dom.identityCode.removeAttribute('aria-invalid');
+    if (next && dom.identityCode) dom.identityCode.focus();
+  }
+
+  function handleIdentityFormSubmit(event) {
+    if (event) event.preventDefault();
+    var code = dom.identityCode ? dom.identityCode.value.trim() : '';
+    var name = dom.identityName ? dom.identityName.value.trim() : '';
+    function showErr(msg) {
+      if (dom.identityError) {
+        dom.identityError.hidden = !msg;
+        dom.identityError.textContent = msg || '';
+      }
+      if (dom.identityCode) dom.identityCode.setAttribute('aria-invalid', msg ? 'true' : 'false');
+    }
+    if (!code) { showErr('BranchCode wajib diisi.'); if (dom.identityCode) dom.identityCode.focus(); return; }
+    if (code.length > 40) { showErr('BranchCode maksimal 40 karakter.'); return; }
+    if (!/^[A-Za-z0-9._-]+$/.test(code)) { showErr('Gunakan huruf, angka, titik, _ atau -.'); return; }
+    if (name.length > 80) { showErr('Nama perusahaan cabang maksimal 80 karakter.'); return; }
+    var branches = state.settings.branches || [];
+    if (branches.some(function (b) { return b.code.toLowerCase() === code.toLowerCase(); })) {
+      showErr('BranchCode sudah ada dalam daftar identitas.');
+      return;
+    }
+    var id = 'br-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7);
+    branches.push({ id: id, code: code, name: name });
+    state.settings.branches = branches;
+    state.settings.branchCode = code;
+    state.settings.branchName = name;
+    state.settings.defaultBranchId = id;
+    state.savedSettings = cloneSettings(state.settings);
+    persistSettingsSilently(state.settings);
+    populateBranchSelect(code);
+    dom.identityForm.hidden = true;
+    if (dom.identityCode) dom.identityCode.value = '';
+    if (dom.identityName) dom.identityName.value = '';
+    showErr('');
+    onConfigChanged();
+    addLog('IDENTITAS', 'Identitas Accurate baru ditambahkan: [' + code + ', ' + (name || '-') + '].', 'ok', { quiet: true });
+    showToast('Identitas ' + code + ' ditambahkan dan dipilih.');
+  }
+
   function resetConfig() {
     var saved = state.settings || DEFAULT_SETTINGS;
-    dom.branchCode.value = saved.branchCode || Core.DEFAULTS.branchCode;
+    var branches = saved.branches || [];
+    var def = branches.filter(function (b) { return b.id === saved.defaultBranchId; })[0] || branches[0];
+    if (def) dom.branchCode.value = def.code;
     dom.eximId.value = Core.DEFAULTS.eximId;
     dom.startingId.value = String(Core.DEFAULTS.startingId);
     dom.maxJv.value = String(Core.DEFAULTS.maxJv);
+    if (def) {
+      state.settings.branchCode = def.code;
+      state.settings.branchName = def.name || '';
+      persistSettingsSilently(state.settings);
+    }
     onConfigChanged();
-    showToast('Konfigurasi dikembalikan ke nilai default' + (saved.branchCode ? ' (BranchCode: ' + saved.branchCode + ')' : '') + '.');
-    addLog('KONFIG', 'Konfigurasi dikembalikan ke default' + (saved.branchCode ? ' dengan BranchCode ' + saved.branchCode : '') + '.', 'info', { quiet: true });
+    showToast('Konfigurasi dikembalikan ke nilai default' + (def ? ' (BranchCode: ' + def.code + ')' : '') + '.');
+    addLog('KONFIG', 'Konfigurasi dikembalikan ke default' + (def ? ' dengan BranchCode ' + def.code : '') + '.', 'info', { quiet: true });
   }
 
   /* ------------------------------------------------------------------ */
@@ -573,9 +723,45 @@
     else if (text.length > 17) el.classList.add('is-medium');
   }
 
+  function cancelStatAnimations() {
+    if (!state.statAnim) return;
+    Object.keys(state.statAnim).forEach(function (key) {
+      try { cancelAnimationFrame(state.statAnim[key]); } catch (error) { /* ignore */ }
+    });
+    state.statAnim = {};
+  }
+
+  function animateStat(el, target, formatter, duration) {
+    if (!el) return;
+    var key = el.id;
+    if (state.statAnim && state.statAnim[key]) {
+      try { cancelAnimationFrame(state.statAnim[key]); } catch (error) { /* ignore */ }
+    }
+    state.statAnim = state.statAnim || {};
+    var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduce || !duration) {
+      el.textContent = formatter(target);
+      return;
+    }
+    var start = (window.performance && performance.now) ? performance.now() : Date.now();
+    function frame(now) {
+      var t = Math.min(1, (now - start) / duration);
+      var eased = 1 - Math.pow(1 - t, 3);
+      el.textContent = formatter(target * eased);
+      if (t < 1) {
+        state.statAnim[key] = requestAnimationFrame(frame);
+      } else {
+        el.textContent = formatter(target);
+        delete state.statAnim[key];
+      }
+    }
+    state.statAnim[key] = requestAnimationFrame(frame);
+  }
+
   function resetSummaryUI() {
+    cancelStatAnimations();
     dom.summaryPill.className = 'pill pill--muted';
-    dom.summaryPill.textContent = 'Menunggu data';
+    dom.summaryPill.textContent = 'Menunggu validasi';
     dom.statRows.textContent = '—';
     dom.statJvs.textContent = '—';
     dom.statDebit.textContent = '—';
@@ -627,7 +813,7 @@
     }
   }
 
-  function renderSummary() {
+  function renderSummary(animate) {
     var s = state.summary;
     if (!s) {
       resetSummaryUI();
@@ -641,39 +827,40 @@
     var validCount = Core.formatInteger(s.validJvs);
     var invalidCount = Core.formatInteger(s.invalidJvs);
 
-    dom.statRows.textContent = rowCount;
+    var duration = animate ? 720 : 0;
+    animateStat(dom.statRows, s.totalRows, function (v) { return Core.formatInteger(Math.round(v)); }, duration);
+    animateStat(dom.statJvs, s.totalJvs, function (v) { return Core.formatInteger(Math.round(v)); }, duration);
+    animateStat(dom.statDebit, s.totalDebit, function (v) { return Core.formatMoneyIdr(Math.round(v)); }, duration);
+    animateStat(dom.statCredit, s.totalCredit, function (v) { return Core.formatMoneyIdr(Math.round(v)); }, duration);
+
     dom.statRowsSub.textContent = s.skippedRows > 0
       ? Core.formatInteger(s.skippedRows) + ' baris kosong dilewati'
       : 'baris akun non-kosong';
 
-    dom.statJvs.textContent = jvCount;
     dom.statJvsSub.textContent = s.errorCount === 0
       ? validCount + ' valid · semua seimbang'
       : validCount + ' valid · ' + invalidCount + ' bermasalah';
 
     var debitText = Core.formatMoneyIdr(s.totalDebit);
     var creditText = Core.formatMoneyIdr(s.totalCredit);
-    dom.statDebit.textContent = debitText;
-    dom.statCredit.textContent = creditText;
     setMoneyClass(dom.statDebit, debitText);
     setMoneyClass(dom.statCredit, creditText);
     dom.statDebit.title = debitText;
     dom.statCredit.title = creditText;
 
-    // Error box
     if (s.errorCount > 0) {
       dom.errorBox.hidden = false;
       dom.errorTitle.textContent = Core.formatInteger(s.errorCount) + ' error pada ' + invalidCount + ' JV';
       dom.errorDesc.textContent = s.validJvs === 0
-        ? 'Tidak ada JV valid yang dapat diekspor. Perbaiki file lalu unggah ulang.'
-        : 'Perbaiki file lalu unggah ulang, atau lewati JV bermasalah untuk tetap mengekspor ' + validCount + ' JV valid.';
+        ? 'Tidak ada JV valid yang dapat diekspor. Perbaiki data lalu validasi ulang.'
+        : 'Perbaiki data lalu validasi ulang, atau lewati JV bermasalah untuk tetap mengekspor ' + validCount + ' JV valid.';
       dom.errorPreview.innerHTML = '';
       var previewErrors = state.errors.slice(0, 2);
       previewErrors.forEach(function (err) {
         var li = document.createElement('li');
         var meta = document.createElement('span');
         meta.className = 'err-meta';
-        meta.textContent = 'Baris ' + err.row + (err.jv ? ' · ' + err.jv : '');
+        meta.textContent = 'Baris ' + err.row + (err.jv ? ' · ' + err.jv : '') + (err.cell ? ' · ' + err.cell : '');
         li.appendChild(meta);
         li.appendChild(document.createTextNode(' — ' + err.message));
         dom.errorPreview.appendChild(li);
@@ -702,7 +889,7 @@
     if (!s) {
       pill.textContent = 'Belum ada data';
       dom.exportPlanTitle.textContent = 'Arsip ZIP berisi batch XML';
-      dom.exportPlanDesc.textContent = 'Unggah data untuk melihat rencana batch dan penomoran.';
+      dom.exportPlanDesc.textContent = 'Validasi data untuk melihat rencana batch dan penomoran.';
       dom.exportPlanId.hidden = true;
       return;
     }
@@ -723,7 +910,7 @@
       pill.className = 'pill pill--danger';
       pill.textContent = 'Tidak ada JV valid';
       dom.exportPlanTitle.textContent = 'Tidak ada JV yang bisa diekspor';
-      dom.exportPlanDesc.textContent = 'Perbaiki error pada file lalu unggah ulang.';
+      dom.exportPlanDesc.textContent = 'Perbaiki error pada data lalu validasi ulang.';
       dom.exportPlanId.hidden = true;
       return;
     }
@@ -761,14 +948,14 @@
     var tone = '';
 
     if (!s) {
-      hint = 'Unggah file untuk mengaktifkan tombol ekspor.';
+      hint = 'Validasi data untuk mengaktifkan tombol ekspor.';
     } else if (!state.configValid) {
       hint = 'Perbaiki konfigurasi yang ditandai sebelum mengekspor.';
       tone = 'warn';
     } else if (state.phase === 'generating') {
       hint = 'Menyusun XML dan mengompresi arsip di background worker…';
     } else if (s.validJvs === 0) {
-      hint = 'Tidak ada JV valid. Perbaiki error pada file lalu unggah ulang.';
+      hint = 'Tidak ada JV valid. Perbaiki error pada data lalu validasi ulang.';
       tone = 'warn';
     } else if (s.errorCount > 0 && !state.skipInvalid) {
       hint = 'Selesaikan ' + Core.formatInteger(s.errorCount) + ' error, atau centang “Lewati JV bermasalah” untuk mengekspor ' + Core.formatInteger(s.validJvs) + ' JV valid.';
@@ -797,13 +984,288 @@
   }
 
   /* ------------------------------------------------------------------ */
-  /* File card / upload state                                            */
+  /* Validation progress panel                                           */
   /* ------------------------------------------------------------------ */
+  function resetValidationPanel() {
+    if (!dom.validationPanel) return;
+    dom.validationPanel.hidden = true;
+    dom.validationPanel.classList.remove('is-error', 'is-done');
+    dom.validationPanel.dataset.state = 'idle';
+    if (dom.validationPercent) dom.validationPercent.textContent = '0%';
+    if (dom.validationFill) dom.validationFill.style.width = '0%';
+    if (dom.validationTitle) dom.validationTitle.textContent = 'Memvalidasi data…';
+    if (dom.validationLabel) dom.validationLabel.textContent = 'Menyiapkan pemeriksaan…';
+    var track = dom.validationPanel.querySelector('.validation-track');
+    if (track) track.setAttribute('aria-valuenow', '0');
+    var items = dom.validationChecklist ? dom.validationChecklist.querySelectorAll('li') : [];
+    for (var i = 0; i < items.length; i++) {
+      items[i].classList.remove('is-done', 'is-error');
+      if (items[i].getAttribute('data-check') === 'ready') {
+        var span = items[i].querySelector('span:last-child');
+        if (span) span.textContent = 'Siap diekspor ke XML Accurate 5';
+      }
+    }
+  }
+
+  function showValidationPanel() {
+    resetValidationPanel();
+    if (!dom.validationPanel) return;
+    dom.validationPanel.hidden = false;
+    dom.validationPanel.dataset.state = 'busy';
+    dom.validationTitle.textContent = 'Memvalidasi data…';
+    dom.validationLabel.textContent = 'Menyiapkan pemeriksaan…';
+  }
+
+  function updateValidationProgress(percent, label) {
+    if (!dom.validationPanel) return;
+    var pct = Math.max(0, Math.min(100, Number(percent) || 0));
+    var rounded = Math.round(pct);
+    if (dom.validationPercent) dom.validationPercent.textContent = rounded + '%';
+    if (dom.validationFill) dom.validationFill.style.width = pct + '%';
+    var track = dom.validationPanel.querySelector('.validation-track');
+    if (track) track.setAttribute('aria-valuenow', String(rounded));
+    if (label && dom.validationLabel) dom.validationLabel.textContent = label;
+    var thresholds = { template: 6, rows: 22, format: 50, balance: 82, ready: 100 };
+    var items = dom.validationChecklist ? dom.validationChecklist.querySelectorAll('li') : [];
+    for (var i = 0; i < items.length; i++) {
+      var key = items[i].getAttribute('data-check');
+      if (pct >= (thresholds[key] || 100)) items[i].classList.add('is-done');
+    }
+  }
+
+  function finishValidationPanel(summary) {
+    if (!dom.validationPanel) return;
+    updateValidationProgress(100, summary.errorCount === 0 ? 'Semua pemeriksaan lolos.' : 'Validasi selesai dengan catatan.');
+    dom.validationPanel.dataset.state = summary.errorCount === 0 ? 'done' : 'warn';
+    dom.validationTitle.textContent = summary.errorCount === 0 ? 'Validasi selesai' : 'Validasi selesai · perlu perbaikan';
+    var errors = state.errors || [];
+    var hasFormatError = errors.some(function (err) { return err.field !== 'JV'; });
+    var hasBalanceError = errors.some(function (err) { return err.field === 'JV'; });
+    var items = dom.validationChecklist ? dom.validationChecklist.querySelectorAll('li') : [];
+    for (var i = 0; i < items.length; i++) {
+      var key = items[i].getAttribute('data-check');
+      var failed = (key === 'format' && hasFormatError) ||
+        (key === 'balance' && hasBalanceError) ||
+        (key === 'ready' && summary.errorCount > 0);
+      items[i].classList.toggle('is-error', failed);
+      items[i].classList.toggle('is-done', !failed);
+      if (key === 'ready') {
+        var span = items[i].querySelector('span:last-child');
+        if (span) span.textContent = summary.errorCount > 0 ? 'Perbaiki error sebelum ekspor' : 'Siap diekspor ke XML Accurate 5';
+      }
+    }
+  }
+
+  function failValidationPanel(message) {
+    if (!dom.validationPanel) return;
+    dom.validationPanel.hidden = false;
+    dom.validationPanel.dataset.state = 'error';
+    dom.validationPanel.classList.add('is-error');
+    if (dom.validationTitle) dom.validationTitle.textContent = 'Validasi gagal';
+    if (dom.validationLabel) dom.validationLabel.textContent = message || 'Terjadi kesalahan saat validasi.';
+    var items = dom.validationChecklist ? dom.validationChecklist.querySelectorAll('li') : [];
+    for (var i = 0; i < items.length; i++) items[i].classList.remove('is-done');
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Source tabs, upload state, direct input                             */
+  /* ------------------------------------------------------------------ */
+  function emptyDirectRow() { return ['', '', '', '', '', '', '', '', '', '', '']; }
+
+  function countDirectRows() {
+    var n = 0;
+    for (var i = 0; i < state.directRows.length; i++) {
+      if (!Core.isBlankRow(state.directRows[i])) n++;
+    }
+    return n;
+  }
+
+  function hasDirectData() { return countDirectRows() > 0; }
+
+  function updateDirectFoot() {
+    if (!dom.directFoot) return;
+    var n = countDirectRows();
+    dom.directFoot.textContent = n + ' baris siap divalidasi. Tip: tempel data TSV dari Excel langsung ke sel tabel.';
+  }
+
+  function createDirectRow(index) {
+    var tr = document.createElement('tr');
+    tr.setAttribute('data-row-index', String(index));
+    var tdNum = document.createElement('td');
+    tdNum.className = 'direct-col-num mono';
+    tdNum.textContent = String(index + 1);
+    tr.appendChild(tdNum);
+    for (var c = 0; c < DIRECT_FIELDS.length; c++) {
+      var field = DIRECT_FIELDS[c];
+      var td = document.createElement('td');
+      var input = document.createElement('input');
+      input.type = 'text';
+      input.className = 'direct-input' + (field === 'DEBIT' || field === 'CREDIT' || field === 'RATE' ? ' num' : '');
+      input.setAttribute('data-field', field);
+      input.setAttribute('data-col', String(c));
+      input.setAttribute('aria-label', field + ' baris ' + (index + 1));
+      input.autocomplete = 'off';
+      input.spellcheck = false;
+      input.value = state.directRows[index][c] == null ? '' : String(state.directRows[index][c]);
+      if (state.busy) input.disabled = true;
+      td.appendChild(input);
+      tr.appendChild(td);
+    }
+    var tdAct = document.createElement('td');
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'icon-btn direct-remove-btn';
+    btn.setAttribute('data-action', 'remove-direct-row');
+    btn.setAttribute('aria-label', 'Hapus baris ' + (index + 1));
+    btn.title = 'Hapus baris';
+    btn.innerHTML = '<svg class="icon icon--sm" aria-hidden="true"><use href="#i-x"/></svg>';
+    tdAct.appendChild(btn);
+    tr.appendChild(tdAct);
+    return tr;
+  }
+
+  function renderDirectTable() {
+    if (!dom.directTableBody) return;
+    dom.directTableBody.innerHTML = '';
+    var frag = document.createDocumentFragment();
+    for (var i = 0; i < state.directRows.length; i++) frag.appendChild(createDirectRow(i));
+    dom.directTableBody.appendChild(frag);
+    updateDirectFoot();
+    updateValidateState();
+  }
+
+  function clearDirectMarks() {
+    if (!dom.directTableBody) return;
+    var rows = dom.directTableBody.querySelectorAll('tr');
+    for (var i = 0; i < rows.length; i++) rows[i].classList.remove('is-invalid');
+    var inputs = dom.directTableBody.querySelectorAll('input');
+    for (var j = 0; j < inputs.length; j++) {
+      inputs[j].classList.remove('is-invalid');
+      inputs[j].removeAttribute('title');
+      inputs[j].removeAttribute('aria-invalid');
+    }
+    var headers = document.querySelectorAll('.direct-table thead th[data-field]');
+    for (var k = 0; k < headers.length; k++) headers[k].classList.remove('is-invalid-col');
+  }
+
+  function markDirectErrors() {
+    clearDirectMarks();
+    if (!dom.directTableBody || !state.errors.length) return;
+    var headers = document.querySelectorAll('.direct-table thead th[data-field]');
+    state.errors.forEach(function (err) {
+      var rowNums = (err.rows && err.rows.length) ? err.rows : [err.row];
+      var cols = (err.columns && err.columns.length) ? err.columns.slice() : [];
+      if (err.field === 'JV') {
+        cols = ['JV_NUMBER', 'DEBIT', 'CREDIT'];
+      }
+      rowNums.forEach(function (rowNum) {
+        var idx = Number(rowNum) - 1;
+        var tr = dom.directTableBody.querySelector('tr[data-row-index="' + idx + '"]');
+        if (!tr) return;
+        tr.classList.add('is-invalid');
+        cols.forEach(function (col) {
+          var input = tr.querySelector('input[data-field="' + col + '"]');
+          if (input) {
+            input.classList.add('is-invalid');
+            input.setAttribute('aria-invalid', 'true');
+            input.title = err.message || '';
+          }
+        });
+      });
+      cols.forEach(function (col) {
+        for (var h = 0; h < headers.length; h++) {
+          if (headers[h].getAttribute('data-field') === col) headers[h].classList.add('is-invalid-col');
+        }
+      });
+    });
+  }
+
+  function updateSourceStatus() {
+    var pill = dom.sourceStatusPill;
+    var text = dom.sourceStatusText;
+    if (!pill || !text) return;
+    var s = state.summary;
+    if (s) {
+      if (s.errorCount === 0) {
+        pill.className = 'pill pill--ok';
+        pill.textContent = 'Valid';
+        text.textContent = Core.formatInteger(s.validJvs) + ' JV valid · siap diekspor.';
+      } else if (s.validJvs > 0) {
+        pill.className = 'pill pill--warn';
+        pill.textContent = Core.formatInteger(s.errorCount) + ' error';
+        text.textContent = Core.formatInteger(s.validJvs) + ' JV valid · ' + Core.formatInteger(s.invalidJvs) + ' JV bermasalah.';
+      } else {
+        pill.className = 'pill pill--danger';
+        pill.textContent = 'Tidak valid';
+        text.textContent = Core.formatInteger(s.errorCount) + ' error · tidak ada JV valid.';
+      }
+      return;
+    }
+    if (state.source === 'direct') {
+      var n = countDirectRows();
+      if (n > 0) {
+        pill.className = 'pill pill--teal';
+        pill.textContent = Core.formatInteger(n) + ' baris';
+        text.textContent = 'Data input langsung siap divalidasi. Tekan Validasi Data.';
+      } else {
+        pill.className = 'pill pill--muted';
+        pill.textContent = 'Belum ada data';
+        text.textContent = 'Isi tabel input langsung lalu tekan Validasi Data.';
+      }
+      return;
+    }
+    if (state.stagedFile) {
+      pill.className = 'pill pill--teal';
+      pill.textContent = 'Siap divalidasi';
+      text.textContent = 'File siap divalidasi (' + Core.formatInteger(state.stagedFile.rowCount) + ' baris). Tekan Validasi Data.';
+      return;
+    }
+    pill.className = 'pill pill--muted';
+    pill.textContent = 'Belum ada data';
+    text.textContent = 'Unggah file Excel template atau isi input langsung.';
+  }
+
+  function updateValidateState() {
+    if (!dom.validateBtn) return;
+    var busy = state.busy || state.phase === 'parsing' || state.phase === 'validating' || state.phase === 'generating';
+    var ready = state.source === 'direct' ? hasDirectData() : !!state.stagedFile;
+    dom.validateBtn.disabled = busy || !ready;
+    dom.validateBtn.setAttribute('aria-busy', state.phase === 'validating' ? 'true' : 'false');
+    var label = dom.validateBtn.querySelector('span');
+    if (label) label.textContent = state.phase === 'validating' ? 'Memvalidasi…' : 'Validasi Data';
+    updateSourceStatus();
+  }
+
+  function setSource(source, silent) {
+    var next = source === 'direct' ? 'direct' : 'excel';
+    if (state.busy && !silent) return;
+    var changed = state.source !== next;
+    state.source = next;
+    var isExcel = next === 'excel';
+    if (dom.sourceExcelTab) {
+      dom.sourceExcelTab.classList.toggle('is-active', isExcel);
+      dom.sourceExcelTab.setAttribute('aria-selected', isExcel ? 'true' : 'false');
+      dom.sourceExcelTab.tabIndex = isExcel ? 0 : -1;
+    }
+    if (dom.sourceDirectTab) {
+      dom.sourceDirectTab.classList.toggle('is-active', !isExcel);
+      dom.sourceDirectTab.setAttribute('aria-selected', !isExcel ? 'true' : 'false');
+      dom.sourceDirectTab.tabIndex = isExcel ? -1 : 0;
+    }
+    if (dom.sourceExcelPane) dom.sourceExcelPane.hidden = !isExcel;
+    if (dom.sourceDirectPane) dom.sourceDirectPane.hidden = isExcel;
+    if (changed && !silent && state.summary) {
+      invalidateValidatedForEdit();
+    }
+    if (changed && !silent) clearDirectMarks();
+    updateValidateState();
+  }
+
   function fileKind(name) {
-    if (/\.(csv|tsv|txt)$/i.test(name || '')) return 'CSV';
     if (/\.xlsx$/i.test(name || '')) return 'XLSX';
     if (/\.xlsm$/i.test(name || '')) return 'XLSM';
     if (/\.xls$/i.test(name || '')) return 'XLS';
+    if (/\.(csv|tsv|txt)$/i.test(name || '')) return 'CSV';
     return 'XLS';
   }
 
@@ -812,11 +1274,34 @@
     dom.fileCard.hidden = false;
     dom.uploadFoot.hidden = true;
     dom.fatalAlert.hidden = true;
+    dom.fatalDebug.hidden = true;
     dom.fileTypeIcon.textContent = kind || fileKind(name);
     dom.fileName.textContent = name || 'File';
-    dom.fileMeta.textContent = size > 0 ? formatBytes(size) + ' · membaca & memvalidasi…' : 'Menyiapkan data contoh…';
+    dom.fileMeta.textContent = size > 0 ? formatBytes(size) + ' · membaca template…' : 'Menyiapkan data contoh…';
     dom.fileStatus.className = 'pill pill--muted';
-    dom.fileStatus.innerHTML = '<span class="spinner" aria-hidden="true"></span>Memproses…';
+    dom.fileStatus.innerHTML = '<span class="spinner" aria-hidden="true"></span>Membaca…';
+  }
+
+  function showFileStaged(msg) {
+    var meta = msg.meta || {};
+    dom.dropzone.hidden = true;
+    dom.fileCard.hidden = false;
+    dom.uploadFoot.hidden = true;
+    dom.fatalAlert.hidden = true;
+    dom.fatalDebug.hidden = true;
+    dom.fileTypeIcon.textContent = meta.type === 'demo' ? 'DEMO' : fileKind(meta.name);
+    dom.fileName.textContent = meta.type === 'demo' ? 'Contoh data AkuratXML' : (meta.name || 'File');
+    var parts = [];
+    if (meta.type === 'demo') parts.push('Data contoh');
+    else {
+      if (meta.sheetName) parts.push('Sheet "' + meta.sheetName + '"');
+      if (meta.size > 0) parts.push(formatBytes(meta.size));
+    }
+    parts.push(Core.formatInteger(msg.rowCount || 0) + ' baris');
+    if (msg.skippedRows > 0) parts.push(Core.formatInteger(msg.skippedRows) + ' baris kosong dilewati');
+    dom.fileMeta.textContent = parts.join(' · ');
+    dom.fileStatus.className = 'pill pill--teal';
+    dom.fileStatus.textContent = 'Siap divalidasi';
   }
 
   function showFileReady() {
@@ -827,11 +1312,10 @@
     dom.uploadFoot.hidden = true;
     dom.fatalAlert.hidden = true;
     dom.fileTypeIcon.textContent = src.type === 'demo' ? 'DEMO' : fileKind(src.name);
-    dom.fileName.textContent = src.type === 'demo' ? 'contoh_jurnal_2026.csv' : (src.name || 'File');
+    dom.fileName.textContent = src.type === 'demo' ? 'Contoh data AkuratXML' : (src.name || 'File');
     var parts = [];
-    if (src.type === 'demo') {
-      parts.push('Data contoh');
-    } else {
+    if (src.type === 'demo') parts.push('Data contoh');
+    else {
       if (src.type === 'excel' && src.sheetName) parts.push('Sheet "' + src.sheetName + '"');
       if (src.size > 0) parts.push(formatBytes(src.size));
     }
@@ -855,33 +1339,182 @@
     dom.dropzone.hidden = false;
     dom.fileCard.hidden = true;
     dom.uploadFoot.hidden = false;
+    dom.fatalAlert.hidden = true;
+    dom.fatalDebug.hidden = true;
     dom.fileStatus.className = 'pill pill--muted';
     dom.fileStatus.textContent = 'Menunggu file';
     dom.fileInput.value = '';
   }
 
+  function showFatalError(title, message, debug) {
+    if (!dom.fatalAlert) return;
+    dom.fatalAlert.hidden = false;
+    if (dom.fatalTitle) dom.fatalTitle.textContent = title || 'File Excel tidak dapat diproses';
+    if (dom.fatalMessage) dom.fatalMessage.textContent = message || '';
+    if (debug && dom.fatalDebug && dom.fatalDebugBody) {
+      dom.fatalDebug.hidden = false;
+      dom.fatalDebugBody.textContent = formatDebug(debug);
+    } else if (dom.fatalDebug) {
+      dom.fatalDebug.hidden = true;
+      if (dom.fatalDebugBody) dom.fatalDebugBody.textContent = '';
+    }
+  }
+
+  function formatDebug(debug) {
+    if (!debug) return '';
+    var lines = [];
+    function add(label, value) {
+      if (value === undefined || value === null || value === '') return;
+      lines.push(label + ': ' + value);
+    }
+    add('File', debug.fileName);
+    if (debug.size !== undefined && debug.size !== null) add('Ukuran', formatBytes(debug.size) + ' (' + debug.size + ' byte)');
+    add('Tahap', debug.stage);
+    add('Sheet ditemukan', Array.isArray(debug.sheetNames) ? debug.sheetNames.join(', ') : debug.sheetNames);
+    add('Sheet target', debug.sheetName);
+    add('Header terbaca', Array.isArray(debug.headers) ? debug.headers.join(' | ') : debug.headers);
+    add('Kolom hilang', Array.isArray(debug.missing) ? debug.missing.join(', ') : debug.missing);
+    add('Kolom tidak dikenal', Array.isArray(debug.unknown) ? debug.unknown.join(', ') : debug.unknown);
+    add('Kolom ganda', Array.isArray(debug.duplicates) ? debug.duplicates.join(', ') : debug.duplicates);
+    add('Kolom diharapkan', Array.isArray(debug.expected) ? debug.expected.join(', ') : debug.expected);
+    add('Ekstensi', debug.extension);
+    add('Signature', Array.isArray(debug.signature) ? debug.signature.join(' ') : debug.signature);
+    add('Alasan teknis', debug.reason);
+    return lines.join('\n');
+  }
+
   function setBusy(busy) {
     state.busy = busy;
     var controls = [dom.branchCode, dom.eximId, dom.startingId, dom.maxJv, dom.resetConfigBtn, dom.skipInvalid,
-      dom.downloadTemplateBtn, dom.loadDemoBtn, dom.replaceFileBtn, dom.removeFileBtn, dom.fileInput];
-    controls.forEach(function (el) { el.disabled = busy; });
+      dom.downloadTemplateBtn, dom.loadDemoBtn, dom.replaceFileBtn, dom.removeFileBtn, dom.fileInput,
+      dom.validateBtn, dom.directAddRowBtn, dom.directSampleBtn, dom.directClearBtn,
+      dom.newIdentityBtn, dom.identityCode, dom.identityName, dom.identitySaveBtn, dom.identityCancelBtn,
+      dom.sourceExcelTab, dom.sourceDirectTab];
+    controls.forEach(function (el) { if (el) el.disabled = busy; });
+    if (!busy) {
+      if (!state.summary || state.summary.validJvs === 0) {
+        dom.skipInvalid.disabled = true;
+        dom.skipInvalid.checked = false;
+        state.skipInvalid = false;
+      } else {
+        dom.skipInvalid.disabled = false;
+      }
+    }
+    var directInputs = dom.directTableBody ? dom.directTableBody.querySelectorAll('input, button') : [];
+    for (var i = 0; i < directInputs.length; i++) directInputs[i].disabled = busy;
     dom.dropzone.classList.toggle('is-disabled', busy);
     dom.dropzone.setAttribute('aria-disabled', busy ? 'true' : 'false');
     dom.dropzone.tabIndex = busy ? -1 : 0;
-    dom.cancelBtn.hidden = !busy;
-    dom.cancelBtn.disabled = false;
-    dom.cancelBtn.textContent = 'Batalkan';
+    if (dom.cancelBtn) {
+      dom.cancelBtn.hidden = !busy;
+      dom.cancelBtn.disabled = false;
+      dom.cancelBtn.textContent = 'Batalkan';
+    }
     if (busy) {
       dom.generateBtn.disabled = true;
       updatePageNav();
     } else {
       updateGenerateState();
     }
+    updateValidateState();
+  }
+
+  function handleDirectInput(event) {
+    var input = event.target;
+    if (!input || !input.matches || !input.matches('input[data-field]')) return;
+    var tr = input.closest('tr[data-row-index]');
+    if (!tr) return;
+    var rowIdx = Number(tr.getAttribute('data-row-index'));
+    var colIdx = Number(input.getAttribute('data-col'));
+    if (!state.directRows[rowIdx]) return;
+    state.directRows[rowIdx][colIdx] = input.value;
+    input.classList.remove('is-invalid');
+    input.removeAttribute('aria-invalid');
+    input.removeAttribute('title');
+    if (state.summary && state.source === 'direct') invalidateValidatedForEdit();
+    updateDirectFoot();
+    updateValidateState();
+  }
+
+  function handleDirectClick(event) {
+    var btn = event.target.closest ? event.target.closest('button[data-action="remove-direct-row"]') : null;
+    if (!btn) return;
+    var tr = btn.closest('tr[data-row-index]');
+    if (!tr) return;
+    var idx = Number(tr.getAttribute('data-row-index'));
+    state.directRows.splice(idx, 1);
+    if (!state.directRows.length) state.directRows.push(emptyDirectRow());
+    if (state.summary && state.source === 'direct') invalidateValidatedForEdit();
+    renderDirectTable();
+  }
+
+  function handleDirectPaste(event) {
+    var text = event.clipboardData ? event.clipboardData.getData('text/plain') : '';
+    if (!text || (!/\t/.test(text) && !/\r?\n/.test(text))) return;
+    var input = event.target;
+    if (!input || !input.matches || !input.matches('input[data-field]')) return;
+    var tr = input.closest('tr[data-row-index]');
+    if (!tr) return;
+    event.preventDefault();
+    var startRow = Number(tr.getAttribute('data-row-index'));
+    var startCol = Number(input.getAttribute('data-col'));
+    var lines = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+    if (lines.length && lines[lines.length - 1] === '') lines.pop();
+    for (var r = 0; r < lines.length; r++) {
+      var cells = lines[r].split('\t');
+      var targetRow = startRow + r;
+      while (state.directRows.length <= targetRow) state.directRows.push(emptyDirectRow());
+      for (var c = 0; c < cells.length; c++) {
+        var targetCol = startCol + c;
+        if (targetCol >= DIRECT_FIELDS.length) break;
+        state.directRows[targetRow][targetCol] = cells[c];
+      }
+    }
+    if (state.summary && state.source === 'direct') invalidateValidatedForEdit();
+    renderDirectTable();
+    showToast('Data ditempel ke tabel input langsung.');
+  }
+
+  function addDirectRow() {
+    if (state.busy) return;
+    state.directRows.push(emptyDirectRow());
+    renderDirectTable();
+    var rows = dom.directTableBody.querySelectorAll('tr');
+    var last = rows[rows.length - 1];
+    if (last) {
+      var firstInput = last.querySelector('input');
+      if (firstInput) firstInput.focus();
+    }
+  }
+
+  function fillDirectSample() {
+    if (state.busy) return;
+    state.directRows = DEMO_ROWS.map(function (row) { return row.slice(); });
+    if (state.summary && state.source === 'direct') invalidateValidatedForEdit();
+    renderDirectTable();
+    addLog('DEMO', 'Contoh data diisi ke input langsung (7 JV / 15 baris). Tekan "Validasi Data" untuk memeriksa.', 'info', { quiet: true });
+    showToast('Contoh data diisi. Tekan Validasi Data.');
+  }
+
+  function clearDirectInput() {
+    if (state.busy) return;
+    state.directRows = [emptyDirectRow(), emptyDirectRow(), emptyDirectRow()];
+    if (state.summary && state.source === 'direct') invalidateValidatedForEdit();
+    renderDirectTable();
+    showToast('Input langsung dikosongkan.');
   }
 
   /* ------------------------------------------------------------------ */
   /* Preview rendering                                                   */
   /* ------------------------------------------------------------------ */
+  function hidePreviewCard() {
+    if (dom.previewCard) dom.previewCard.hidden = true;
+  }
+
+  function showPreviewCard() {
+    if (dom.previewCard) dom.previewCard.hidden = false;
+  }
+
   function resetPreviewIdle() {
     state.previewRows = [];
     state.previewXml = '';
@@ -889,9 +1522,9 @@
     state.previewLoaded = 0;
     state.previewLoading = false;
     state.previewRowsReqId++;
-    dom.previewDataBody.innerHTML = '';
-    dom.previewDataWrap.hidden = true;
-    dom.previewDataEmpty.hidden = false;
+    if (dom.previewDataBody) dom.previewDataBody.innerHTML = '';
+    if (dom.previewDataWrap) dom.previewDataWrap.hidden = true;
+    if (dom.previewDataEmpty) dom.previewDataEmpty.hidden = false;
     if (dom.previewPager) dom.previewPager.hidden = true;
     renderXmlPreview();
     updatePreviewNote();
@@ -968,7 +1601,7 @@
 
   function requestPreviewRows(loadAll) {
     if (state.previewLoading || !state.summary || !state.worker) return;
-    if (state.phase === 'parsing' || state.phase === 'generating') return;
+    if (state.phase === 'parsing' || state.phase === 'validating' || state.phase === 'generating') return;
     var remaining = state.previewTotal - state.previewLoaded;
     if (remaining <= 0) return;
     var limit = loadAll ? remaining : Math.min(PREVIEW_PAGE_SIZE, remaining);
@@ -992,7 +1625,6 @@
       state.previewTotal = msg.total;
     }
     var offset = Number(msg.offset) || 0;
-    // Guard against stale offsets if the file changed while a batch was in flight.
     if (offset === state.previewLoaded && rows.length) {
       state.previewRows = state.previewRows.concat(rows);
       state.previewLoaded = Math.min(state.previewTotal, offset + rows.length);
@@ -1006,6 +1638,16 @@
       announce('Menampilkan ' + state.previewLoaded + ' dari ' + state.previewTotal + ' baris pratinjau.');
     } else if (rows.length) {
       announce('Semua ' + state.previewTotal + ' baris pratinjau ditampilkan.');
+    }
+  }
+
+  function onPreviewScroll() {
+    if (!dom.previewDataWrap || dom.previewDataWrap.hidden) return;
+    if (state.previewLoading || !state.summary) return;
+    if (state.previewLoaded >= state.previewTotal) return;
+    var el = dom.previewDataWrap;
+    if (el.scrollTop + el.clientHeight >= el.scrollHeight - 90) {
+      requestPreviewRows(false);
     }
   }
 
@@ -1043,30 +1685,34 @@
   }
 
   function renderXmlPreview() {
+    if (!dom.xmlPreview) return;
+    var pretty = !dom.prettyPrintToggle || dom.prettyPrintToggle.checked;
+    if (dom.xmlPreviewMode) dom.xmlPreviewMode.textContent = pretty ? 'pretty print' : 'minified';
     if (!state.previewXml) {
       dom.xmlPreview.innerHTML = '';
       var span = document.createElement('span');
       span.className = 'code-placeholder';
       span.textContent = state.summary
         ? 'Tidak ada JV valid untuk dipratinjau.'
-        : 'Unggah data untuk melihat contoh XML yang akan dihasilkan.';
+        : 'Validasi data untuk melihat contoh XML yang akan dihasilkan.';
       dom.xmlPreview.appendChild(span);
-      dom.xmlPreviewMeta.textContent = '—';
+      if (dom.xmlPreviewMeta) dom.xmlPreviewMeta.textContent = '—';
       updatePreviewNote();
       return;
     }
+    var display = pretty ? Core.prettyXml(state.previewXml) : state.previewXml;
     var jvCount = (state.previewXml.match(/<JV operation="Add"/g) || []).length;
-    dom.xmlPreview.innerHTML = highlightXml(state.previewXml);
-    dom.xmlPreviewMeta.textContent = jvCount + ' JV pertama';
+    dom.xmlPreview.innerHTML = highlightXml(display);
+    if (dom.xmlPreviewMeta) dom.xmlPreviewMeta.textContent = jvCount + ' JV pertama';
     updatePreviewNote();
   }
 
   function updatePreviewNote() {
-    if (!state.previewNote) return;
+    if (!dom.previewNote) return;
     var span = dom.previewNote.querySelector('span');
     if (!span) return;
     if (!state.summary) {
-      span.textContent = 'Awalnya hanya 8 baris pertama yang dirender. Data lengkap tetap diproses di memori worker dan dapat dimuat bertahap.';
+      span.textContent = 'Pratinjau 8 baris pertama tampil otomatis setelah validasi. Scroll tabel untuk memuat baris berikutnya.';
     } else if (state.previewTab === 'data') {
       var total = state.previewTotal;
       var loaded = Math.min(state.previewLoaded, total);
@@ -1078,11 +1724,11 @@
         span.textContent = 'Semua ' + Core.formatInteger(total) + ' baris ditampilkan. Data lengkap tetap diproses di memori worker.';
       } else {
         span.textContent = 'Menampilkan ' + Core.formatInteger(loaded) + ' dari ' + Core.formatInteger(total) +
-          ' baris. Gunakan “Muat ' + PREVIEW_PAGE_SIZE + ' baris lagi” untuk memuat bertahap atau “Muat semua baris” untuk merender semuanya sekaligus.';
+          ' baris. Scroll tabel untuk memuat otomatis, atau gunakan tombol muat bertahap / muat semua.';
       }
     } else {
       span.textContent = 'Contoh ' + ((state.previewXml.match(/<JV operation="Add"/g) || []).length || 0) +
-        ' JV valid pertama. File batch final ditulis minified dengan urutan tag yang sama.';
+        ' JV valid pertama. Toggle Pretty Print untuk format berindentasi; file batch final ditulis minified.';
     }
   }
 
@@ -1105,21 +1751,21 @@
   /* Paged navigation + stepper                                          */
   /* ------------------------------------------------------------------ */
   function canOpenPage(page) {
-    if (page < 1 || page > 4) return false;
+    if (page < 1 || page > 3) return false;
     if (page >= 3 && !state.summary) return false;
     return true;
   }
 
   function goToPage(page, opts) {
     opts = opts || {};
-    page = Math.max(1, Math.min(4, Number(page) || 1));
+    page = Math.max(1, Math.min(3, Number(page) || 1));
     if (!opts.force) {
-      if (state.phase === 'generating' && page !== 4) {
+      if (state.phase === 'generating' && page !== 3) {
         showToast('Proses ekspor sedang berjalan. Tunggu selesai atau batalkan terlebih dahulu.');
         return false;
       }
-      if (state.phase === 'parsing' && page !== 2) {
-        showToast('File sedang dibaca dan divalidasi. Tunggu proses selesai.');
+      if ((state.phase === 'parsing' || state.phase === 'validating') && page !== 2) {
+        showToast('Data sedang diproses. Tunggu proses selesai.');
         return false;
       }
       if (page === 2 && !validateConfig()) {
@@ -1129,7 +1775,7 @@
         return false;
       }
       if (!canOpenPage(page)) {
-        showToast('Unggah dan validasi file terlebih dahulu untuk membuka halaman ini.');
+        showToast('Validasi data terlebih dahulu untuk membuka halaman Ekspor.');
         return false;
       }
     }
@@ -1141,30 +1787,32 @@
     });
     updateStepper();
     updatePageNav();
-    if (page === 3) {
+    if (page === 2) {
       updatePreviewPager();
       updatePreviewNote();
-      if (state.summary) schedulePreview();
+      updateValidateState();
+    }
+    if (page === 3) {
+      updatePlan();
+      updateGenerateState();
     }
     if (!opts.noScroll) {
       var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       var top = dom.stepper ? dom.stepper.getBoundingClientRect().top + window.scrollY - 76 : 0;
       window.scrollTo({ top: Math.max(0, top), behavior: reduce ? 'auto' : 'smooth' });
     }
-    announce('Halaman ' + page + ' dari 4: ' + ['Konfigurasi', 'Unggah dan Validasi', 'Pratinjau', 'Ekspor'][page - 1] + '.');
+    announce('Halaman ' + page + ' dari 3: ' + ['Konfigurasi', 'Unggah dan Validasi', 'Ekspor'][page - 1] + '.');
     return true;
   }
 
   function updatePageNav() {
-    var busyLock = state.busy || state.phase === 'generating' || state.phase === 'parsing';
-    if (dom.configNextBtn) dom.configNextBtn.disabled = state.busy || state.phase === 'generating';
-    if (dom.uploadPrevBtn) dom.uploadPrevBtn.disabled = busyLock && state.phase === 'parsing' ? true : state.phase === 'generating';
+    var busyLock = state.busy || state.phase === 'generating' || state.phase === 'parsing' || state.phase === 'validating';
+    if (dom.configNextBtn) dom.configNextBtn.disabled = busyLock;
+    if (dom.uploadPrevBtn) dom.uploadPrevBtn.disabled = busyLock;
     if (dom.uploadNextBtn) {
-      dom.uploadNextBtn.disabled = !state.summary || state.busy || state.phase === 'generating';
-      dom.uploadNextBtn.title = !state.summary ? 'Unggah file terlebih dahulu' : '';
+      dom.uploadNextBtn.disabled = !state.summary || busyLock;
+      dom.uploadNextBtn.title = !state.summary ? 'Validasi data terlebih dahulu' : '';
     }
-    if (dom.previewPrevBtn) dom.previewPrevBtn.disabled = state.phase === 'generating';
-    if (dom.previewNextBtn) dom.previewNextBtn.disabled = !state.summary || state.phase === 'generating';
     if (dom.exportPrevBtn) dom.exportPrevBtn.disabled = state.phase === 'generating';
   }
 
@@ -1173,8 +1821,7 @@
     var done = {};
     if (active > 1) done[1] = true;
     if (state.summary && active > 2) done[2] = true;
-    if (state.summary && active > 3) done[3] = true;
-    if (state.phase === 'done' && active === 4) done[4] = true;
+    if (state.phase === 'done' && active === 3) done[3] = true;
 
     var items = document.querySelectorAll('#stepper .step');
     for (var i = 0; i < items.length; i++) {
@@ -1218,9 +1865,32 @@
     state.previewReqId++;
     state.previewRowsReqId++;
     resetSummaryUI();
-    renderPreviewData();
-    renderXmlPreview();
-    updatePreviewNote();
+    resetPreviewIdle();
+    hidePreviewCard();
+  }
+
+  function invalidateValidatedForEdit() {
+    if (!state.summary) return;
+    clearTimeout(state.previewTimer);
+    clearResult();
+    resetSummaryState();
+    resetValidationPanel();
+    if (state.phase === 'ready' || state.phase === 'done') {
+      state.phase = (state.source === 'direct' ? hasDirectData() : !!state.stagedFile) ? 'staged' : 'idle';
+    }
+    if (state.source === 'excel' && state.stagedFile) {
+      showFileStaged({
+        meta: state.stagedFile.meta,
+        rowCount: state.stagedFile.rowCount,
+        skippedRows: state.stagedFile.skippedRows
+      });
+    }
+    if (state.source === 'direct') clearDirectMarks();
+    updatePlan();
+    updateGenerateState();
+    updatePageNav();
+    updateStepper();
+    updateValidateState();
   }
 
   function resetSession(opts) {
@@ -1231,16 +1901,22 @@
       try { state.worker.postMessage({ type: 'clear' }); } catch (error) { /* ignore */ }
     }
     state.phase = 'idle';
+    state.stagedFile = null;
     resetSummaryState();
-    showUploadIdle();
-    dom.fatalAlert.hidden = true;
-    dom.fatalMessage.textContent = '';
+    resetValidationPanel();
+    if (state.source === 'excel') showUploadIdle();
+    if (opts.clearDirect) {
+      state.directRows = [emptyDirectRow(), emptyDirectRow(), emptyDirectRow()];
+      renderDirectTable();
+    }
+    clearDirectMarks();
     resetProgress('Siap', 'idle');
     setBusy(false);
     updatePlan();
     updateGenerateState();
     updatePageNav();
     updateStepper();
+    updateValidateState();
     if (opts.message) addLog('SESI', opts.message, 'info');
   }
 
@@ -1257,70 +1933,113 @@
 
     clearTimeout(state.previewTimer);
     clearResult();
-    state.summary = null;
-    state.errors = [];
-    state.previewRows = [];
-    state.previewXml = '';
-    state.previewTotal = 0;
-    state.previewLoaded = 0;
-    state.previewLoading = false;
-    state.previewRowsReqId++;
-    state.skipInvalid = false;
-    dom.skipInvalid.checked = false;
-    resetSummaryUI();
-    renderPreviewData();
-    renderXmlPreview();
-    updatePreviewNote();
+    state.stagedFile = null;
+    resetSummaryState();
+    resetValidationPanel();
 
     state.phase = 'parsing';
     showFilePending(file.name, file.size, fileKind(file.name));
     setBusy(true);
-    addLog('SESI', 'Mulai membaca dan memvalidasi "' + file.name + '".', 'info');
+    addLog('SESI', 'Mulai membaca file template "' + file.name + '".', 'info');
     resetProgress(0, 'Membaca file…', 'busy');
     updatePlan();
     updateGenerateState();
     updateStepper();
+    updateValidateState();
     dom.fileInput.value = '';
 
     var sent = postToWorker({ type: 'parseFile', file: file });
-    if (!sent) {
-      applyParseFailure('Worker tidak tersedia.');
-    }
+    if (!sent) applyParseFailure('Worker tidak tersedia.', null);
   }
 
   function loadDemo() {
     if (state.busy) return;
     clearTimeout(state.previewTimer);
     clearResult();
-    state.summary = null;
-    state.errors = [];
-    state.previewRows = [];
-    state.previewXml = '';
-    state.previewTotal = 0;
-    state.previewLoaded = 0;
-    state.previewLoading = false;
-    state.previewRowsReqId++;
-    state.skipInvalid = false;
-    dom.skipInvalid.checked = false;
-    resetSummaryUI();
-    renderPreviewData();
-    renderXmlPreview();
-    updatePreviewNote();
+    state.stagedFile = null;
+    resetSummaryState();
+    resetValidationPanel();
 
     state.phase = 'parsing';
-    showFilePending('contoh_jurnal_2026.csv', 0, 'DEMO');
+    showFilePending('Contoh data AkuratXML', 0, 'DEMO');
     setBusy(true);
     addLog('SESI', 'Memuat data contoh jurnal (7 JV / 15 baris akun).', 'info');
     resetProgress(0, 'Menyiapkan data contoh…', 'busy');
     updatePlan();
     updateGenerateState();
     updateStepper();
+    updateValidateState();
 
     var sent = postToWorker({ type: 'loadDemo' });
-    if (!sent) applyParseFailure('Worker tidak tersedia.');
+    if (!sent) applyParseFailure('Worker tidak tersedia.', null);
   }
 
-  function handleParsed(msg) {
+  function handleStaged(msg) {
+    state.stagedFile = {
+      meta: msg.meta || {},
+      rowCount: msg.rowCount || 0,
+      skippedRows: msg.skippedRows || 0
+    };
+    state.phase = 'staged';
+    setBusy(false);
+    showFileStaged(msg);
+    updatePlan();
+    updateGenerateState();
+    updateStepper();
+    updatePageNav();
+    updateValidateState();
+    showToast('File siap divalidasi. Tekan Validasi Data.');
+    announce('File siap divalidasi. Tekan tombol Validasi Data.');
+  }
+
+  function startValidation() {
+    if (state.busy) return;
+    if (!validateConfig()) {
+      showToast('Perbaiki konfigurasi yang ditandai sebelum memvalidasi.');
+      goToPage(1);
+      return;
+    }
+    var runId = ++state.validationRunId;
+    clearTimeout(state.previewTimer);
+    clearResult();
+    resetSummaryState();
+    showValidationPanel();
+    state.phase = 'validating';
+    setBusy(true);
+    updatePlan();
+    updateGenerateState();
+    updatePageNav();
+    updateStepper();
+    updateValidateState();
+
+    var sent;
+    if (state.source === 'direct') {
+      var rows = state.directRows.map(function (row) { return row.slice(); });
+      var rowNumbers = [];
+      for (var i = 0; i < rows.length; i++) rowNumbers.push(i + 1);
+      addLog('VALIDASI', 'Memvalidasi ' + Core.formatInteger(countDirectRows()) + ' baris input langsung...', 'info');
+      sent = postToWorker({
+        type: 'validateDirect',
+        runId: runId,
+        rows: rows,
+        rowNumbers: rowNumbers,
+        meta: { name: 'Input langsung', type: 'direct', size: 0, sheetName: '' }
+      });
+    } else {
+      if (!state.stagedFile) {
+        showToast('Unggah file Excel template terlebih dahulu.');
+        return;
+      }
+      addLog('VALIDASI', 'Memvalidasi file template "' + (state.stagedFile.meta.name || '') + '"...', 'info');
+      sent = postToWorker({ type: 'validateFile', runId: runId });
+    }
+    if (!sent) {
+      handleValidationError({ runId: runId, message: 'Worker tidak tersedia.' });
+    }
+  }
+
+  function handleValidated(msg) {
+    if (msg.runId !== state.validationRunId) return;
     clearTimeout(state.previewTimer);
     state.summary = msg.summary;
     state.meta = msg.summary.source || null;
@@ -1335,18 +2054,43 @@
     state.phase = 'ready';
     state.previewXml = '';
     state.previewReqId++;
-    showFileReady();
     setBusy(false);
-    renderSummary();
+    finishValidationPanel(msg.summary);
+    renderSummary(true);
     renderPreviewData();
+    showPreviewCard();
     renderXmlPreview();
     updatePlan();
     updateGenerateState();
     updateStepper();
+    updatePageNav();
+    updateValidateState();
+    if (state.source === 'excel') showFileReady();
+    else markDirectErrors();
     requestPreview();
     saveSessionMeta();
-    if (state.meta && state.meta.type === 'demo') showToast('Data contoh dimuat: 7 JV valid siap diekspor.');
-    announce('Validasi selesai. ' + state.summary.validJvs + ' JV valid, ' + state.summary.errorCount + ' error.');
+    if (msg.log) addLog(msg.log.tag, msg.log.message, msg.log.tone);
+    if (msg.summary.errorCount === 0) {
+      showToast('Validasi selesai: ' + Core.formatInteger(msg.summary.validJvs) + ' JV valid.');
+    } else {
+      showToast('Validasi selesai: ' + Core.formatInteger(msg.summary.errorCount) + ' error ditemukan.');
+    }
+    announce('Validasi selesai. ' + msg.summary.validJvs + ' JV valid, ' + msg.summary.errorCount + ' error.');
+  }
+
+  function handleValidationError(msg) {
+    if (msg.runId && msg.runId !== state.validationRunId) return;
+    state.phase = (state.source === 'direct' ? hasDirectData() : !!state.stagedFile) ? 'staged' : 'idle';
+    setBusy(false);
+    failValidationPanel(msg.message || 'Validasi gagal.');
+    if (state.source === 'excel') showFatalError('Validasi gagal', msg.message || 'Validasi gagal.', msg.debug || null);
+    addLog('ERROR', msg.message || 'Validasi gagal.', 'error');
+    updatePlan();
+    updateGenerateState();
+    updatePageNav();
+    updateStepper();
+    updateValidateState();
+    showToast('Validasi gagal. Periksa pesan error.');
   }
 
   function saveSessionMeta() {
@@ -1369,19 +2113,22 @@
     }).catch(function () { /* ignore */ });
   }
 
-  function applyParseFailure(message) {
+  function applyParseFailure(message, debug) {
     state.phase = 'idle';
+    state.stagedFile = null;
     clearResult();
     resetSummaryState();
+    resetValidationPanel();
     showUploadIdle();
-    dom.fatalAlert.hidden = false;
-    dom.fatalMessage.textContent = message;
+    showFatalError('File Excel tidak dapat diproses', message, debug || null);
     setBusy(false);
     addLog('ERROR', message, 'error');
     setProgress(state.lastPercent, 'Gagal memproses file', 'error');
     updatePlan();
     updateGenerateState();
+    updatePageNav();
     updateStepper();
+    updateValidateState();
     showToast('File gagal diproses. Periksa pesan error.');
   }
 
@@ -1398,12 +2145,18 @@
 
   function handleWorkerError(msg) {
     if (msg.phase === 'generate') applyGenerateFailure(msg.message || 'Ekspor gagal.');
-    else applyParseFailure(msg.message || 'File gagal diproses.');
+    else if (msg.phase === 'validate') handleValidationError(msg);
+    else applyParseFailure(msg.message || 'File gagal diproses.', msg.debug || null);
   }
 
   function startGenerate() {
     if (state.busy) return;
-    validateConfig();
+    if (!validateConfig()) {
+      updateGenerateState();
+      showToast('Perbaiki konfigurasi yang ditandai sebelum mengekspor.');
+      goToPage(1);
+      return;
+    }
     if (dom.generateBtn.disabled) return;
     if (!state.summary || state.summary.validJvs === 0) return;
 
@@ -1436,7 +2189,6 @@
     updateStepper();
     saveResultMeta(msg);
 
-    // Auto-download. If the browser blocks it, the result box keeps a manual button available.
     triggerDownload(state.zip.url, state.zip.filename);
     showToast('ZIP berhasil dibuat: ' + Core.formatInteger(msg.batchCount) + ' file XML, ' + formatBytes(msg.zipBytes) + '.');
     announce('Arsip ZIP siap diunduh.');
@@ -1467,42 +2219,75 @@
     }).catch(function () { /* ignore */ });
   }
 
-  function handleCancelled() {
-    if (state.phase !== 'generating') return;
-    state.phase = 'ready';
-    clearResult();
-    setBusy(false);
-    addLog('BATAL', 'Ekspor dibatalkan oleh pengguna. Tidak ada arsip yang dibuat; data tetap siap diproses ulang.', 'warn');
-    setProgress(state.lastPercent, 'Dibatalkan', 'error');
-    updatePlan();
-    updateGenerateState();
-    updateStepper();
-    showToast('Ekspor dibatalkan. Data tetap tersimpan di memori sesi.');
+  function handleCancelled(msg) {
+    if (state.phase === 'generating') {
+      state.phase = 'ready';
+      clearResult();
+      setBusy(false);
+      addLog('BATAL', 'Ekspor dibatalkan oleh pengguna. Tidak ada arsip yang dibuat; data tetap siap diproses ulang.', 'warn');
+      setProgress(state.lastPercent, 'Dibatalkan', 'error');
+      updatePlan();
+      updateGenerateState();
+      updateStepper();
+      showToast('Ekspor dibatalkan. Data tetap tersimpan di memori sesi.');
+      return;
+    }
+    if (state.phase === 'validating') {
+      if (msg && msg.runId && msg.runId !== state.validationRunId) return;
+      state.phase = (state.source === 'direct' ? hasDirectData() : !!state.stagedFile) ? 'staged' : 'idle';
+      setBusy(false);
+      failValidationPanel('Validasi dibatalkan oleh pengguna.');
+      addLog('BATAL', 'Validasi dibatalkan oleh pengguna.', 'warn');
+      updatePlan();
+      updateGenerateState();
+      updatePageNav();
+      updateStepper();
+      updateValidateState();
+      showToast('Validasi dibatalkan.');
+      return;
+    }
+    if (state.phase === 'parsing') {
+      state.phase = 'idle';
+      state.stagedFile = null;
+      resetSummaryState();
+      resetValidationPanel();
+      showUploadIdle();
+      setBusy(false);
+      resetProgress(0, 'Dibatalkan', 'error');
+      addLog('BATAL', 'Pembacaan file dibatalkan oleh pengguna.', 'warn');
+      updatePlan();
+      updateGenerateState();
+      updateStepper();
+      updateValidateState();
+      showToast('Pembacaan file dibatalkan.');
+    }
   }
 
   function cancelOperation() {
     if (!state.busy) return;
-    if (state.phase === 'generating') {
+    if (state.phase === 'generating' || state.phase === 'validating') {
       dom.cancelBtn.disabled = true;
       dom.cancelBtn.textContent = 'Membatalkan…';
-      dom.progressLabel.textContent = 'Membatalkan…';
+      if (state.phase === 'generating') dom.progressLabel.textContent = 'Membatalkan…';
       postToWorker({ type: 'cancel' });
       return;
     }
-    // Parsing happens synchronously inside the worker, so terminate and recreate it.
-    restartWorker();
-    state.phase = 'idle';
-    resetSummaryState();
-    showUploadIdle();
-    dom.fatalAlert.hidden = true;
-    dom.fatalMessage.textContent = '';
-    setBusy(false);
-    resetProgress(0, 'Dibatalkan', 'error');
-    addLog('BATAL', 'Pembacaan file dibatalkan oleh pengguna. Tidak ada data yang disimpan.', 'warn');
-    updatePlan();
-    updateGenerateState();
-    updateStepper();
-    showToast('Pembacaan file dibatalkan.');
+    if (state.phase === 'parsing') {
+      restartWorker();
+      state.phase = 'idle';
+      state.stagedFile = null;
+      resetSummaryState();
+      resetValidationPanel();
+      showUploadIdle();
+      setBusy(false);
+      resetProgress(0, 'Dibatalkan', 'error');
+      addLog('BATAL', 'Pembacaan file dibatalkan oleh pengguna. Tidak ada data yang disimpan.', 'warn');
+      updatePlan();
+      updateGenerateState();
+      updateStepper();
+      updateValidateState();
+      showToast('Pembacaan file dibatalkan.');
+    }
   }
 
   /* ------------------------------------------------------------------ */
@@ -1516,7 +2301,6 @@
       { wch: 14 }, { wch: 36 }, { wch: 12 }, { wch: 10 }
     ];
     ws['!autofilter'] = { ref: 'A1:J1' };
-    // Mark the visible header row as text so codes/numbers are less likely to be coerced.
     for (var c = 0; c < headers.length; c++) {
       var addr = XLSX.utils.encode_cell({ r: 0, c: c });
       if (ws[addr]) ws[addr].z = '@';
@@ -1535,12 +2319,12 @@
       ['CREDIT', 'Wajib jika sisi kredit', 'Angka', '43944900 — isi angka positif; akan menjadi GLAMOUNT negatif di XML.'],
       ['VENDOR_NO', 'Opsional', 'Teks', '1000 — jika terisi, <VENDORNO> dicetak tepat setelah <GLAMOUNT>.'],
       ['LINE_DESCRIPTION', 'Opsional', 'Teks', 'Keterangan khusus per baris akun. Jika kosong, dicetak <DESCRIPTION/>.'],
-      ['CURRENCY', 'Opsional', 'Teks', 'IDR (default), USD, SGD, dll.'],
+      ['CURRENCY', 'Opsional', 'Teks', 'IDR, USD, dll (3 huruf kapital). Kosongkan untuk <CURRENCYNAME/>.'],
       ['RATE', 'Opsional', 'Angka', '1 (default). Valas: PRIMEAMOUNT = GLAMOUNT / RATE.'],
+      ['CUSTOMER_NO', 'Opsional', 'Teks', 'Boleh ditambahkan manual di kolom K; jika terisi dicetak <CUSTOMERNO>.'],
       [],
       ['Aturan wajib', '', '', 'Total DEBIT = total CREDIT untuk setiap JV_NUMBER, minimal 2 baris akun (1 debit dan 1 kredit).'],
-      ['Kolom opsional', '', '', 'CUSTOMER_NO boleh ditambahkan manual di kolom K; jika terisi, dicetak sebagai <CUSTOMERNO> setelah <GLAMOUNT>/<VENDORNO>.'],
-      ['Data contoh', '', '', 'Gunakan tombol "Muat data contoh" di aplikasi untuk melihat 7 JV yang valid dan contoh XML-nya.']
+      ['Data contoh', '', '', 'Gunakan tombol "Muat data contoh (7 JV)" di aplikasi untuk melihat contoh XML yang valid.']
     ];
     var wsGuide = XLSX.utils.aoa_to_sheet(guide);
     wsGuide['!cols'] = [{ wch: 25 }, { wch: 21 }, { wch: 12 }, { wch: 92 }];
@@ -1592,7 +2376,8 @@
     for (var i = start; i < end; i++) {
       var err = errors[i];
       var tr = document.createElement('tr');
-      var cells = [err.row, err.jv || '—', err.field || '—', err.message];
+      var affectedRows = (err.rows && err.rows.length > 1) ? err.rows.join(', ') : err.row;
+      var cells = [affectedRows, err.jv || '—', err.field || '—', err.cell || '—', err.message];
       for (var c = 0; c < cells.length; c++) {
         var td = document.createElement('td');
         td.textContent = cells[c];
@@ -1631,9 +2416,10 @@
 
   function downloadErrorsCsv() {
     if (!state.summary || !state.errors.length) return;
-    var lines = ['Baris,JV_NUMBER,Kolom,Pesan'];
+    var lines = ['Baris,JV_NUMBER,Kolom,Sel,Pesan'];
     state.errors.forEach(function (err) {
-      lines.push([err.row, err.jv || '', err.field || '', err.message || ''].map(csvCell).join(','));
+      var affectedRows = (err.rows && err.rows.length > 1) ? err.rows.join('|') : err.row;
+      lines.push([affectedRows, err.jv || '', err.field || '', err.cell || '', err.message || ''].map(csvCell).join(','));
     });
     var blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
     var url = URL.createObjectURL(blob);
@@ -1644,7 +2430,6 @@
       (state.summary.errorCount > state.errors.length ? ' dari total ' + Core.formatInteger(state.summary.errorCount) + ' error' : '') + ').', 'info');
     showToast('Laporan error diunduh (CSV).');
   }
-
   /* ------------------------------------------------------------------ */
   /* Theme engine (accent shuffle, sky clock, palette, dark/light/auto)  */
   /* ------------------------------------------------------------------ */
@@ -2370,10 +3155,17 @@
     state.settings = cloneSettings(next);
     state.savedSettings = cloneSettings(next);
     applyTheme(state.settings);
-    if (next.branchCode !== previous.branchCode || !dom.branchCode.value.trim()) {
-      dom.branchCode.value = next.branchCode;
-      onConfigChanged();
+    var currentCode = dom.branchCode.value.trim();
+    var defaultChanged = next.defaultBranchId !== previous.defaultBranchId || next.branchCode !== previous.branchCode;
+    var currentBranch = next.branches.filter(function (b) { return b.code === currentCode; })[0];
+    if (defaultChanged || !currentBranch) {
+      populateBranchSelect(next.branchCode);
+    } else {
+      state.settings.branchCode = currentBranch.code;
+      state.settings.branchName = currentBranch.name || '';
+      updateIdentityMeta();
     }
+    onConfigChanged();
     addLog('PENGATURAN',
       'Pengaturan disimpan: ' + next.branches.length + ' identitas cabang (default [' + next.branchCode + ', ' + (next.branchName || '-') + ']), tema ' + next.themeMode +
       (next.skyAccent ? ' (aksen langit)' : ' (aksen ' + next.accent + ')') + '.',
@@ -2424,13 +3216,13 @@
     state.skyPrevMode = 'auto';
     state.editingBranchId = null;
     applyTheme(state.settings);
-    dom.branchCode.value = state.settings.branchCode;
+    populateBranchSelect(state.settings.branchCode);
     dom.eximId.value = Core.DEFAULTS.eximId;
     dom.startingId.value = String(Core.DEFAULTS.startingId);
     dom.maxJv.value = String(Core.DEFAULTS.maxJv);
     onConfigChanged();
     if (state.busy) restartWorker();
-    resetSession({ keepLogs: true });
+    resetSession({ keepLogs: true, clearDirect: true });
     resetLogs(true, { persist: false });
     addLog('RESET', 'Seluruh pengaturan dan data lokal berhasil direset.', 'warn', { quiet: true, persist: false });
     hideSettingsLoading();
@@ -2733,10 +3525,8 @@
         state.storageReady = true;
         state.storageError = '';
         applyTheme(state.settings);
-        if (state.settings.branchCode && state.settings.branchCode !== dom.branchCode.value.trim()) {
-          dom.branchCode.value = state.settings.branchCode;
-          onConfigChanged();
-        }
+        populateBranchSelect(state.settings.branchCode);
+        onConfigChanged();
         try {
           await Storage.saveSettings(state.settings);
         } catch (saveErr) {
@@ -2750,10 +3540,8 @@
         state.settings = applyShuffledAccentOnOpen(state.settings);
         state.savedSettings = cloneSettings(state.settings);
         applyTheme(state.settings);
-        if (state.settings.branchCode && state.settings.branchCode !== dom.branchCode.value.trim()) {
-          dom.branchCode.value = state.settings.branchCode;
-          onConfigChanged();
-        }
+        populateBranchSelect(state.settings.branchCode);
+        onConfigChanged();
         restoreLogs([]);
       }
     } else {
@@ -2761,10 +3549,8 @@
       state.settings = applyShuffledAccentOnOpen(state.settings);
       state.savedSettings = cloneSettings(state.settings);
       applyTheme(state.settings);
-      if (state.settings.branchCode && state.settings.branchCode !== dom.branchCode.value.trim()) {
-        dom.branchCode.value = state.settings.branchCode;
-        onConfigChanged();
-      }
+      populateBranchSelect(state.settings.branchCode);
+      onConfigChanged();
       restoreLogs([]);
     }
     setLoader(88, 'Menyiapkan antarmuka…');
@@ -2812,9 +3598,7 @@
     if (dom.configNextBtn) dom.configNextBtn.addEventListener('click', function () { goToPage(2); });
     if (dom.uploadPrevBtn) dom.uploadPrevBtn.addEventListener('click', function () { goToPage(1); });
     if (dom.uploadNextBtn) dom.uploadNextBtn.addEventListener('click', function () { goToPage(3); });
-    if (dom.previewPrevBtn) dom.previewPrevBtn.addEventListener('click', function () { goToPage(2); });
-    if (dom.previewNextBtn) dom.previewNextBtn.addEventListener('click', function () { goToPage(4); });
-    if (dom.exportPrevBtn) dom.exportPrevBtn.addEventListener('click', function () { goToPage(3); });
+    if (dom.exportPrevBtn) dom.exportPrevBtn.addEventListener('click', function () { goToPage(2); });
 
     // Log notification widget.
     dom.logBtn.addEventListener('click', function (event) {
@@ -2899,7 +3683,7 @@
       });
     });
 
-    // Branch identity table + add/edit form.
+    // Branch identity table + add/edit form (settings dialog).
     if (dom.branchTableBody) {
       dom.branchTableBody.addEventListener('click', function (event) {
         var btn = event.target.closest ? event.target.closest('button[data-action]') : null;
@@ -2939,12 +3723,40 @@
       closeResetConfirm();
     });
 
-    // Config inputs.
-    [dom.branchCode, dom.eximId, dom.startingId, dom.maxJv].forEach(function (input) {
+    // Config inputs + identity form.
+    if (dom.branchCode) dom.branchCode.addEventListener('change', handleBranchSelectChange);
+    [dom.eximId, dom.startingId, dom.maxJv].forEach(function (input) {
       input.addEventListener('input', onConfigChanged);
       input.addEventListener('change', onConfigChanged);
     });
     dom.resetConfigBtn.addEventListener('click', resetConfig);
+    if (dom.newIdentityBtn) dom.newIdentityBtn.addEventListener('click', function () { toggleIdentityForm(); });
+    if (dom.identityCancelBtn) dom.identityCancelBtn.addEventListener('click', function () { toggleIdentityForm(false); });
+    if (dom.identityForm) dom.identityForm.addEventListener('submit', handleIdentityFormSubmit);
+    if (dom.identityCode) {
+      dom.identityCode.addEventListener('input', function () {
+        dom.identityCode.removeAttribute('aria-invalid');
+        if (dom.identityError) dom.identityError.hidden = true;
+      });
+    }
+    if (dom.identityName) {
+      dom.identityName.addEventListener('input', function () { if (dom.identityError) dom.identityError.hidden = true; });
+    }
+
+    // Source tabs.
+    if (dom.sourceExcelTab) dom.sourceExcelTab.addEventListener('click', function () { setSource('excel'); });
+    if (dom.sourceDirectTab) dom.sourceDirectTab.addEventListener('click', function () { setSource('direct'); });
+    [dom.sourceExcelTab, dom.sourceDirectTab].forEach(function (tab) {
+      if (!tab) return;
+      tab.addEventListener('keydown', function (event) {
+        if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+          event.preventDefault();
+          var next = state.source === 'excel' ? 'direct' : 'excel';
+          setSource(next);
+          (next === 'excel' ? dom.sourceExcelTab : dom.sourceDirectTab).focus();
+        }
+      });
+    });
 
     // Upload interactions.
     dom.dropzone.addEventListener('click', function () { if (!state.busy) dom.fileInput.click(); });
@@ -2962,7 +3774,18 @@
     dom.loadDemoBtn.addEventListener('click', loadDemo);
     dom.downloadTemplateBtn.addEventListener('click', downloadTemplate);
 
-    // Drag & drop over the entire upload card (works for the dropzone and the file card).
+    // Direct input toolbar + table.
+    if (dom.directAddRowBtn) dom.directAddRowBtn.addEventListener('click', addDirectRow);
+    if (dom.directSampleBtn) dom.directSampleBtn.addEventListener('click', fillDirectSample);
+    if (dom.directClearBtn) dom.directClearBtn.addEventListener('click', clearDirectInput);
+    if (dom.directTableBody) {
+      dom.directTableBody.addEventListener('input', handleDirectInput);
+      dom.directTableBody.addEventListener('click', handleDirectClick);
+      dom.directTableBody.addEventListener('paste', handleDirectPaste);
+    }
+    if (dom.validateBtn) dom.validateBtn.addEventListener('click', startValidation);
+
+    // Drag & drop over the entire upload card.
     var dragDepth = 0;
     function hasFiles(event) {
       if (!event.dataTransfer) return false;
@@ -3022,11 +3845,13 @@
     dom.errorPrevBtn.addEventListener('click', function () { state.errorPage--; renderErrorPage(); });
     dom.errorNextBtn.addEventListener('click', function () { state.errorPage++; renderErrorPage(); });
 
-    // Preview tabs + lazy loading controls.
+    // Preview tabs + pretty print + lazy loading controls.
     dom.tabData.addEventListener('click', function () { setPreviewTab('data'); });
     dom.tabXml.addEventListener('click', function () { setPreviewTab('xml'); });
+    if (dom.prettyPrintToggle) dom.prettyPrintToggle.addEventListener('change', renderXmlPreview);
     if (dom.loadMoreBtn) dom.loadMoreBtn.addEventListener('click', function () { requestPreviewRows(false); });
     if (dom.loadAllBtn) dom.loadAllBtn.addEventListener('click', function () { requestPreviewRows(true); });
+    if (dom.previewDataWrap) dom.previewDataWrap.addEventListener('scroll', onPreviewScroll, { passive: true });
     [dom.tabData, dom.tabXml].forEach(function (tab) {
       tab.addEventListener('keydown', function (event) {
         if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
@@ -3047,7 +3872,6 @@
     });
     dom.clearLogBtn.addEventListener('click', clearLogView);
 
-    // Global shortcuts: Escape closes native dialogs automatically.
     window.addEventListener('beforeunload', function () {
       clearTimeout(state.skyTimer);
       clearTimeout(state.idbRefreshTimer);
@@ -3065,23 +3889,28 @@
   /* ------------------------------------------------------------------ */
   function init() {
     if (!Core) {
-      dom.fatalAlert.hidden = false;
-      dom.fatalMessage.textContent = 'Modul inti (js/core.js) gagal dimuat. Muat ulang halaman.';
+      showFatalError('Modul inti gagal dimuat', 'Modul inti (js/core.js) gagal dimuat. Muat ulang halaman.', null);
       finishLoader();
       return;
     }
     state.loaderStartedAt = Date.now();
+    state.directRows = [emptyDirectRow(), emptyDirectRow(), emptyDirectRow()];
     wireEvents();
     renderAccentSwatches();
     applyTheme(state.settings);
+    populateBranchSelect(state.settings.branchCode);
     resetSummaryUI();
     resetPreviewIdle();
+    resetValidationPanel();
     resetProgress('Siap', 'idle');
+    renderDirectTable();
+    setSource('excel', true);
     validateConfig();
     updatePlan();
     updateGenerateState();
     updatePageNav();
     updateStepper();
+    updateValidateState();
     setPreviewTab('data');
     setLoader(18, 'Memuat modul aplikasi…');
     createWorker();
