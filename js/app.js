@@ -515,7 +515,7 @@
     if (phase === 'generating') {
       applyGenerateFailure('Terjadi kesalahan pada worker: ' + message + ' Data tetap siap diproses ulang.');
     } else if (phase === 'validating') {
-      handleValidationError({ runId: state.validationRunId, message: 'Terjadi kesalahan pada worker saat validasi: ' + message });
+      handleValidationError({ runId: state.validationRunId, message: 'Terjadi kesalahan pada worker saat verifikasi: ' + message });
     } else if (phase === 'parsing') {
       applyParseFailure('Terjadi kesalahan pada worker: ' + message + ' Muat ulang file untuk melanjutkan.');
     } else {
@@ -761,7 +761,7 @@
   function resetSummaryUI() {
     cancelStatAnimations();
     dom.summaryPill.className = 'pill pill--muted';
-    dom.summaryPill.textContent = 'Menunggu validasi';
+    dom.summaryPill.textContent = 'Menunggu verifikasi';
     dom.statRows.textContent = '—';
     dom.statJvs.textContent = '—';
     dom.statDebit.textContent = '—';
@@ -852,8 +852,8 @@
       dom.errorBox.hidden = false;
       dom.errorTitle.textContent = Core.formatInteger(s.errorCount) + ' error pada ' + invalidCount + ' JV';
       dom.errorDesc.textContent = s.validJvs === 0
-        ? 'Tidak ada JV valid yang dapat diekspor. Perbaiki data lalu validasi ulang.'
-        : 'Perbaiki data lalu validasi ulang, atau lewati JV bermasalah untuk tetap mengekspor ' + validCount + ' JV valid.';
+        ? 'Tidak ada JV valid yang dapat diekspor. Perbaiki data lalu verifikasi ulang.'
+        : 'Perbaiki data lalu verifikasi ulang, atau lewati JV bermasalah untuk tetap mengekspor ' + validCount + ' JV valid.';
       dom.errorPreview.innerHTML = '';
       var previewErrors = state.errors.slice(0, 2);
       previewErrors.forEach(function (err) {
@@ -889,7 +889,7 @@
     if (!s) {
       pill.textContent = 'Belum ada data';
       dom.exportPlanTitle.textContent = 'Arsip ZIP berisi batch XML';
-      dom.exportPlanDesc.textContent = 'Validasi data untuk melihat rencana batch dan penomoran.';
+      dom.exportPlanDesc.textContent = 'Verifikasi data untuk melihat rencana batch dan penomoran.';
       dom.exportPlanId.hidden = true;
       return;
     }
@@ -910,7 +910,7 @@
       pill.className = 'pill pill--danger';
       pill.textContent = 'Tidak ada JV valid';
       dom.exportPlanTitle.textContent = 'Tidak ada JV yang bisa diekspor';
-      dom.exportPlanDesc.textContent = 'Perbaiki error pada data lalu validasi ulang.';
+      dom.exportPlanDesc.textContent = 'Perbaiki error pada data lalu verifikasi ulang.';
       dom.exportPlanId.hidden = true;
       return;
     }
@@ -948,14 +948,14 @@
     var tone = '';
 
     if (!s) {
-      hint = 'Validasi data untuk mengaktifkan tombol ekspor.';
+      hint = 'Verifikasi data untuk mengaktifkan tombol ekspor.';
     } else if (!state.configValid) {
       hint = 'Perbaiki konfigurasi yang ditandai sebelum mengekspor.';
       tone = 'warn';
     } else if (state.phase === 'generating') {
       hint = 'Menyusun XML dan mengompresi arsip di background worker…';
     } else if (s.validJvs === 0) {
-      hint = 'Tidak ada JV valid. Perbaiki error pada data lalu validasi ulang.';
+      hint = 'Tidak ada JV valid. Perbaiki error pada data lalu verifikasi ulang.';
       tone = 'warn';
     } else if (s.errorCount > 0 && !state.skipInvalid) {
       hint = 'Selesaikan ' + Core.formatInteger(s.errorCount) + ' error, atau centang “Lewati JV bermasalah” untuk mengekspor ' + Core.formatInteger(s.validJvs) + ' JV valid.';
@@ -993,7 +993,7 @@
     dom.validationPanel.dataset.state = 'idle';
     if (dom.validationPercent) dom.validationPercent.textContent = '0%';
     if (dom.validationFill) dom.validationFill.style.width = '0%';
-    if (dom.validationTitle) dom.validationTitle.textContent = 'Memvalidasi data…';
+    if (dom.validationTitle) dom.validationTitle.textContent = 'Memverifikasi data…';
     if (dom.validationLabel) dom.validationLabel.textContent = 'Menyiapkan pemeriksaan…';
     var track = dom.validationPanel.querySelector('.validation-track');
     if (track) track.setAttribute('aria-valuenow', '0');
@@ -1012,7 +1012,7 @@
     if (!dom.validationPanel) return;
     dom.validationPanel.hidden = false;
     dom.validationPanel.dataset.state = 'busy';
-    dom.validationTitle.textContent = 'Memvalidasi data…';
+    dom.validationTitle.textContent = 'Memverifikasi data…';
     dom.validationLabel.textContent = 'Menyiapkan pemeriksaan…';
   }
 
@@ -1035,9 +1035,9 @@
 
   function finishValidationPanel(summary) {
     if (!dom.validationPanel) return;
-    updateValidationProgress(100, summary.errorCount === 0 ? 'Semua pemeriksaan lolos.' : 'Validasi selesai dengan catatan.');
+    updateValidationProgress(100, summary.errorCount === 0 ? 'Semua pemeriksaan lolos.' : 'Verifikasi selesai dengan catatan.');
     dom.validationPanel.dataset.state = summary.errorCount === 0 ? 'done' : 'warn';
-    dom.validationTitle.textContent = summary.errorCount === 0 ? 'Validasi selesai' : 'Validasi selesai · perlu perbaikan';
+    dom.validationTitle.textContent = summary.errorCount === 0 ? 'Verifikasi selesai' : 'Verifikasi selesai · perlu perbaikan';
     var errors = state.errors || [];
     var hasFormatError = errors.some(function (err) { return err.field !== 'JV'; });
     var hasBalanceError = errors.some(function (err) { return err.field === 'JV'; });
@@ -1061,8 +1061,8 @@
     dom.validationPanel.hidden = false;
     dom.validationPanel.dataset.state = 'error';
     dom.validationPanel.classList.add('is-error');
-    if (dom.validationTitle) dom.validationTitle.textContent = 'Validasi gagal';
-    if (dom.validationLabel) dom.validationLabel.textContent = message || 'Terjadi kesalahan saat validasi.';
+    if (dom.validationTitle) dom.validationTitle.textContent = 'Verifikasi gagal';
+    if (dom.validationLabel) dom.validationLabel.textContent = message || 'Terjadi kesalahan saat verifikasi.';
     var items = dom.validationChecklist ? dom.validationChecklist.querySelectorAll('li') : [];
     for (var i = 0; i < items.length; i++) items[i].classList.remove('is-done');
   }
@@ -1085,7 +1085,7 @@
   function updateDirectFoot() {
     if (!dom.directFoot) return;
     var n = countDirectRows();
-    dom.directFoot.textContent = n + ' baris siap divalidasi. Tip: tempel data TSV dari Excel langsung ke sel tabel.';
+    dom.directFoot.textContent = n + ' baris siap diverifikasi. Tip: tempel data TSV dari Excel langsung ke sel tabel.';
   }
 
   function createDirectRow(index) {
@@ -1206,18 +1206,18 @@
       if (n > 0) {
         pill.className = 'pill pill--teal';
         pill.textContent = Core.formatInteger(n) + ' baris';
-        text.textContent = 'Data input langsung siap divalidasi. Tekan Validasi Data.';
+        text.textContent = 'Data input langsung siap diverifikasi. Tekan Verifikasi Data.';
       } else {
         pill.className = 'pill pill--muted';
         pill.textContent = 'Belum ada data';
-        text.textContent = 'Isi tabel input langsung lalu tekan Validasi Data.';
+        text.textContent = 'Isi tabel input langsung lalu tekan Verifikasi Data.';
       }
       return;
     }
     if (state.stagedFile) {
       pill.className = 'pill pill--teal';
-      pill.textContent = 'Siap divalidasi';
-      text.textContent = 'File siap divalidasi (' + Core.formatInteger(state.stagedFile.rowCount) + ' baris). Tekan Validasi Data.';
+      pill.textContent = 'Siap diverifikasi';
+      text.textContent = 'File siap diverifikasi (' + Core.formatInteger(state.stagedFile.rowCount) + ' baris). Tekan Verifikasi Data.';
       return;
     }
     pill.className = 'pill pill--muted';
@@ -1232,7 +1232,7 @@
     dom.validateBtn.disabled = busy || !ready;
     dom.validateBtn.setAttribute('aria-busy', state.phase === 'validating' ? 'true' : 'false');
     var label = dom.validateBtn.querySelector('span');
-    if (label) label.textContent = state.phase === 'validating' ? 'Memvalidasi…' : 'Validasi Data';
+    if (label) label.textContent = state.phase === 'validating' ? 'Memverifikasi…' : 'Verifikasi Data';
     updateSourceStatus();
   }
 
@@ -1301,7 +1301,7 @@
     if (msg.skippedRows > 0) parts.push(Core.formatInteger(msg.skippedRows) + ' baris kosong dilewati');
     dom.fileMeta.textContent = parts.join(' · ');
     dom.fileStatus.className = 'pill pill--teal';
-    dom.fileStatus.textContent = 'Siap divalidasi';
+    dom.fileStatus.textContent = 'Siap diverifikasi';
   }
 
   function showFileReady() {
@@ -1492,8 +1492,8 @@
     state.directRows = DEMO_ROWS.map(function (row) { return row.slice(); });
     if (state.summary && state.source === 'direct') invalidateValidatedForEdit();
     renderDirectTable();
-    addLog('DEMO', 'Contoh data diisi ke input langsung (7 JV / 15 baris). Tekan "Validasi Data" untuk memeriksa.', 'info', { quiet: true });
-    showToast('Contoh data diisi. Tekan Validasi Data.');
+    addLog('DEMO', 'Contoh data diisi ke input langsung (7 JV / 15 baris). Tekan "Verifikasi Data" untuk memeriksa.', 'info', { quiet: true });
+    showToast('Contoh data diisi. Tekan Verifikasi Data.');
   }
 
   function clearDirectInput() {
@@ -1694,7 +1694,7 @@
       span.className = 'code-placeholder';
       span.textContent = state.summary
         ? 'Tidak ada JV valid untuk dipratinjau.'
-        : 'Validasi data untuk melihat contoh XML yang akan dihasilkan.';
+        : 'Verifikasi data untuk melihat contoh XML yang akan dihasilkan.';
       dom.xmlPreview.appendChild(span);
       if (dom.xmlPreviewMeta) dom.xmlPreviewMeta.textContent = '—';
       updatePreviewNote();
@@ -1712,7 +1712,7 @@
     var span = dom.previewNote.querySelector('span');
     if (!span) return;
     if (!state.summary) {
-      span.textContent = 'Pratinjau 8 baris pertama tampil otomatis setelah validasi. Scroll tabel untuk memuat baris berikutnya.';
+      span.textContent = 'Pratinjau 8 baris pertama tampil otomatis setelah verifikasi. Scroll tabel untuk memuat baris berikutnya.';
     } else if (state.previewTab === 'data') {
       var total = state.previewTotal;
       var loaded = Math.min(state.previewLoaded, total);
@@ -1775,7 +1775,7 @@
         return false;
       }
       if (!canOpenPage(page)) {
-        showToast('Validasi data terlebih dahulu untuk membuka halaman Ekspor.');
+        showToast('Verifikasi data terlebih dahulu untuk membuka halaman Ekspor.');
         return false;
       }
     }
@@ -1801,7 +1801,7 @@
       var top = dom.stepper ? dom.stepper.getBoundingClientRect().top + window.scrollY - 76 : 0;
       window.scrollTo({ top: Math.max(0, top), behavior: reduce ? 'auto' : 'smooth' });
     }
-    announce('Halaman ' + page + ' dari 3: ' + ['Konfigurasi', 'Unggah dan Validasi', 'Ekspor'][page - 1] + '.');
+    announce('Halaman ' + page + ' dari 3: ' + ['Konfigurasi', 'Unggah dan Verifikasi', 'Ekspor'][page - 1] + '.');
     return true;
   }
 
@@ -1811,7 +1811,7 @@
     if (dom.uploadPrevBtn) dom.uploadPrevBtn.disabled = busyLock;
     if (dom.uploadNextBtn) {
       dom.uploadNextBtn.disabled = !state.summary || busyLock;
-      dom.uploadNextBtn.title = !state.summary ? 'Validasi data terlebih dahulu' : '';
+      dom.uploadNextBtn.title = !state.summary ? 'Verifikasi data terlebih dahulu' : '';
     }
     if (dom.exportPrevBtn) dom.exportPrevBtn.disabled = state.phase === 'generating';
   }
@@ -1988,14 +1988,14 @@
     updateStepper();
     updatePageNav();
     updateValidateState();
-    showToast('File siap divalidasi. Tekan Validasi Data.');
-    announce('File siap divalidasi. Tekan tombol Validasi Data.');
+    showToast('File siap diverifikasi. Tekan Verifikasi Data.');
+    announce('File siap diverifikasi. Tekan tombol Verifikasi Data.');
   }
 
   function startValidation() {
     if (state.busy) return;
     if (!validateConfig()) {
-      showToast('Perbaiki konfigurasi yang ditandai sebelum memvalidasi.');
+      showToast('Perbaiki konfigurasi yang ditandai sebelum memverifikasi.');
       goToPage(1);
       return;
     }
@@ -2017,7 +2017,7 @@
       var rows = state.directRows.map(function (row) { return row.slice(); });
       var rowNumbers = [];
       for (var i = 0; i < rows.length; i++) rowNumbers.push(i + 1);
-      addLog('VALIDASI', 'Memvalidasi ' + Core.formatInteger(countDirectRows()) + ' baris input langsung...', 'info');
+      addLog('VERIFIKASI', 'Memverifikasi ' + Core.formatInteger(countDirectRows()) + ' baris input langsung...', 'info');
       sent = postToWorker({
         type: 'validateDirect',
         runId: runId,
@@ -2030,7 +2030,7 @@
         showToast('Unggah file Excel template terlebih dahulu.');
         return;
       }
-      addLog('VALIDASI', 'Memvalidasi file template "' + (state.stagedFile.meta.name || '') + '"...', 'info');
+      addLog('VERIFIKASI', 'Memverifikasi file template "' + (state.stagedFile.meta.name || '') + '"...', 'info');
       sent = postToWorker({ type: 'validateFile', runId: runId });
     }
     if (!sent) {
@@ -2071,26 +2071,26 @@
     saveSessionMeta();
     if (msg.log) addLog(msg.log.tag, msg.log.message, msg.log.tone);
     if (msg.summary.errorCount === 0) {
-      showToast('Validasi selesai: ' + Core.formatInteger(msg.summary.validJvs) + ' JV valid.');
+      showToast('Verifikasi selesai: ' + Core.formatInteger(msg.summary.validJvs) + ' JV valid.');
     } else {
-      showToast('Validasi selesai: ' + Core.formatInteger(msg.summary.errorCount) + ' error ditemukan.');
+      showToast('Verifikasi selesai: ' + Core.formatInteger(msg.summary.errorCount) + ' error ditemukan.');
     }
-    announce('Validasi selesai. ' + msg.summary.validJvs + ' JV valid, ' + msg.summary.errorCount + ' error.');
+    announce('Verifikasi selesai. ' + msg.summary.validJvs + ' JV valid, ' + msg.summary.errorCount + ' error.');
   }
 
   function handleValidationError(msg) {
     if (msg.runId && msg.runId !== state.validationRunId) return;
     state.phase = (state.source === 'direct' ? hasDirectData() : !!state.stagedFile) ? 'staged' : 'idle';
     setBusy(false);
-    failValidationPanel(msg.message || 'Validasi gagal.');
-    if (state.source === 'excel') showFatalError('Validasi gagal', msg.message || 'Validasi gagal.', msg.debug || null);
-    addLog('ERROR', msg.message || 'Validasi gagal.', 'error');
+    failValidationPanel(msg.message || 'Verifikasi gagal.');
+    if (state.source === 'excel') showFatalError('Verifikasi gagal', msg.message || 'Verifikasi gagal.', msg.debug || null);
+    addLog('ERROR', msg.message || 'Verifikasi gagal.', 'error');
     updatePlan();
     updateGenerateState();
     updatePageNav();
     updateStepper();
     updateValidateState();
-    showToast('Validasi gagal. Periksa pesan error.');
+    showToast('Verifikasi gagal. Periksa pesan error.');
   }
 
   function saveSessionMeta() {
@@ -2236,14 +2236,14 @@
       if (msg && msg.runId && msg.runId !== state.validationRunId) return;
       state.phase = (state.source === 'direct' ? hasDirectData() : !!state.stagedFile) ? 'staged' : 'idle';
       setBusy(false);
-      failValidationPanel('Validasi dibatalkan oleh pengguna.');
-      addLog('BATAL', 'Validasi dibatalkan oleh pengguna.', 'warn');
+      failValidationPanel('Verifikasi dibatalkan oleh pengguna.');
+      addLog('BATAL', 'Verifikasi dibatalkan oleh pengguna.', 'warn');
       updatePlan();
       updateGenerateState();
       updatePageNav();
       updateStepper();
       updateValidateState();
-      showToast('Validasi dibatalkan.');
+      showToast('Verifikasi dibatalkan.');
       return;
     }
     if (state.phase === 'parsing') {
