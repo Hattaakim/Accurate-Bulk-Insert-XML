@@ -103,25 +103,25 @@
     <section class="hero" aria-labelledby="pageTitle">
       <p class="eyebrow"><span class="eyebrow__line" aria-hidden="true"></span>Journal Voucher · Accurate 5 Exim</p>
       <h1 id="pageTitle">Dari Excel jurnal ke <span>XML siap impor.</span></h1>
-      <p class="hero__lead">Unggah template Excel atau isi langsung, validasi saat Anda siap, lalu periksa pratinjau data dan XML sebelum mengekspor batch ZIP. Semuanya diproses di perangkat Anda.</p>
+      <p class="hero__lead">Unggah template Excel atau isi langsung, verifikasi saat Anda siap, lalu periksa pratinjau data dan XML sebelum mengekspor batch ZIP. Semuanya diproses di perangkat Anda.</p>
     </section>
 
-    <nav class="stepper-wrap" aria-label="Navigasi halaman proses">
+    <nav class="stepper-wrap" aria-label="Navigasi bagian proses">
       <ol class="stepper" id="stepper">
         <li class="stepper__item">
-          <button class="step is-active" type="button" data-step="1" aria-current="step">
+          <button class="step is-active" type="button" data-step="1" data-target="page-1" aria-current="step">
             <span class="step__marker"><span class="step__digit">01</span><svg class="icon step__check" aria-hidden="true"><use href="#i-check"/></svg></span>
             <span class="step__text"><span class="step__name">Konfigurasi</span><span class="step__desc">Identitas &amp; batch</span></span>
           </button>
         </li>
         <li class="stepper__item">
-          <button class="step" type="button" data-step="2">
+          <button class="step" type="button" data-step="2" data-target="page-2">
             <span class="step__marker"><span class="step__digit">02</span><svg class="icon step__check" aria-hidden="true"><use href="#i-check"/></svg></span>
-            <span class="step__text"><span class="step__name">Unggah &amp; Validasi</span><span class="step__desc">Excel / input langsung</span></span>
+            <span class="step__text"><span class="step__name">Unggah &amp; Verifikasi</span><span class="step__desc">Excel / input langsung</span></span>
           </button>
         </li>
         <li class="stepper__item">
-          <button class="step" type="button" data-step="3">
+          <button class="step" type="button" data-step="3" data-target="page-3">
             <span class="step__marker"><span class="step__digit">03</span><svg class="icon step__check" aria-hidden="true"><use href="#i-check"/></svg></span>
             <span class="step__text"><span class="step__name">Ekspor</span><span class="step__desc">Batch XML dalam ZIP</span></span>
           </button>
@@ -131,8 +131,8 @@
 
     <div class="workspace" id="workspace">
 
-      <!-- ======================= PAGE 1 · KONFIGURASI ======================= -->
-      <section class="page-view" data-page="1" id="page-1" aria-labelledby="configTitle">
+      <!-- ======================= SECTION 1 · KONFIGURASI ======================= -->
+      <section class="flow-section" data-section="1" id="page-1" aria-labelledby="configTitle">
         <div class="card config-card">
           <div class="card__head">
             <div>
@@ -225,20 +225,16 @@
             </div>
           </div>
         </div>
-        <div class="page-nav">
-          <p class="page-nav__hint">Konfigurasi tersimpan otomatis di perangkat ini.</p>
-          <button class="btn btn--primary" id="configNextBtn" type="button"><span>Lanjut ke Unggah &amp; Validasi</span><svg class="icon" aria-hidden="true"><use href="#i-arrow-right"/></svg></button>
-        </div>
       </section>
 
-      <!-- ======================= PAGE 2 · UNGGAH, VALIDASI & PRATINJAU ======================= -->
-      <section class="page-view" data-page="2" id="page-2" aria-labelledby="uploadTitle" hidden>
+      <!-- ======================= SECTION 2 · UNGGAH, VERIFIKASI & PRATINJAU ======================= -->
+      <section class="flow-section" data-section="2" id="page-2" aria-labelledby="uploadTitle">
         <div class="page-stack">
           <section class="card upload-card" id="uploadCard" aria-labelledby="uploadTitle">
             <div class="card__head">
               <div>
                 <p class="card__kicker">02 · Sumber data</p>
-                <h2 id="uploadTitle">Unggah &amp; Validasi</h2>
+                <h2 id="uploadTitle">Unggah &amp; Verifikasi</h2>
               </div>
               <button class="btn btn--secondary btn--sm" id="downloadTemplateBtn" type="button">
                 <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>Unduh Template Excel</span>
@@ -305,7 +301,7 @@
                 <div class="direct-toolbar">
                   <div class="direct-toolbar__copy">
                     <strong>Input langsung</strong>
-                    <span>Isi tabel seperti spreadsheet. Baris dan kolom bermasalah akan ditandai setelah validasi.</span>
+                    <span>Isi tabel seperti spreadsheet. Baris dan kolom bermasalah akan ditandai setelah verifikasi.</span>
                   </div>
                   <div class="direct-toolbar__actions">
                     <button class="btn btn--secondary btn--sm" id="directAddRowBtn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span>Tambah baris</span></button>
@@ -335,7 +331,7 @@
                     <tbody id="directTableBody"></tbody>
                   </table>
                 </div>
-                <p class="direct-foot" id="directFoot">0 baris siap divalidasi. Tip: tempel data TSV dari Excel langsung ke sel tabel.</p>
+                <p class="direct-foot" id="directFoot">0 baris siap diverifikasi. Tip: tempel data TSV dari Excel langsung ke sel tabel.</p>
               </div>
 
               <div class="validate-bar">
@@ -344,7 +340,7 @@
                   <span id="sourceStatusText">Unggah file Excel template atau isi input langsung.</span>
                 </div>
                 <button class="btn btn--primary btn--lg" id="validateBtn" type="button" disabled>
-                  <svg class="icon" aria-hidden="true"><use href="#i-check-circle"/></svg><span>Validasi Data</span>
+                  <svg class="icon" aria-hidden="true"><use href="#i-check-circle"/></svg><span>Verifikasi Data</span>
                 </button>
               </div>
 
@@ -352,11 +348,11 @@
                 <div class="validation-panel__head">
                   <div class="validation-ring" id="validationRing" aria-hidden="true"><span id="validationPercent">0%</span></div>
                   <div class="validation-panel__copy">
-                    <strong id="validationTitle">Memvalidasi data…</strong>
+                    <strong id="validationTitle">Memverifikasi data…</strong>
                     <span id="validationLabel">Menyiapkan pemeriksaan…</span>
                   </div>
                 </div>
-                <div class="progress-track validation-track" role="progressbar" aria-label="Progres validasi" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                <div class="progress-track validation-track" role="progressbar" aria-label="Progres verifikasi" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
                   <div class="progress-fill" id="validationFill"></div>
                 </div>
                 <ul class="checklist" id="validationChecklist">
@@ -374,9 +370,9 @@
             <div class="card__head">
               <div>
                 <p class="card__kicker">Pre-flight check</p>
-                <h2 id="summaryTitle">Ringkasan Validasi</h2>
+                <h2 id="summaryTitle">Ringkasan Verifikasi</h2>
               </div>
-              <span class="pill pill--muted" id="summaryPill">Menunggu validasi</span>
+              <span class="pill pill--muted" id="summaryPill">Menunggu verifikasi</span>
             </div>
             <div class="card__body">
               <div class="stats-grid" id="statsGrid" aria-live="polite">
@@ -403,7 +399,7 @@
               </div>
 
               <div class="summary-empty" id="summaryEmpty">
-                <p class="summary-empty__title">Validasi hanya berjalan setelah Anda menekan <strong>Validasi Data</strong></p>
+                <p class="summary-empty__title">Verifikasi hanya berjalan setelah Anda menekan <strong>Verifikasi Data</strong></p>
                 <ul class="check-list">
                   <li><svg class="icon icon--sm" aria-hidden="true"><use href="#i-check-circle"/></svg><span><strong>Keseimbangan per JV</strong> — total DEBIT harus sama dengan total KREDIT untuk setiap <span class="mono">JV_NUMBER</span>.</span></li>
                   <li><svg class="icon icon--sm" aria-hidden="true"><use href="#i-check-circle"/></svg><span><strong>Tanggal &amp; angka</strong> — serial date Excel seperti <span class="mono">46354</span> dikonversi ke <span class="mono">YYYY-MM-DD</span>; nominal dibaca hingga 2 desimal.</span></li>
@@ -421,17 +417,13 @@
                   <span class="error-box__icon" aria-hidden="true"><svg class="icon"><use href="#i-alert-triangle"/></svg></span>
                   <div class="error-box__content">
                     <p class="error-box__title" id="errorTitle">Ditemukan error pada data</p>
-                    <p class="error-box__desc" id="errorDesc">Perbaiki data lalu validasi ulang, atau lewati JV yang bermasalah.</p>
+                    <p class="error-box__desc" id="errorDesc">Perbaiki data lalu jalankan verifikasi ulang. Ekspor dikunci sampai tidak ada error.</p>
                     <ul class="error-preview" id="errorPreview"></ul>
-                    <label class="checkbox" for="skipInvalid">
-                      <input type="checkbox" id="skipInvalid">
-                      <span>Lewati JV bermasalah dan tetap ekspor <strong id="skipValidCount">0 JV valid</strong></span>
-                    </label>
                   </div>
                 </div>
                 <div class="error-box__actions">
                   <button class="btn btn--secondary btn--sm" id="openErrorsBtn" type="button">Lihat laporan</button>
-                  <button class="btn btn--ghost btn--sm" id="downloadErrorsBtn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>CSV</span></button>
+                  <button class="btn btn--ghost btn--sm" id="downloadErrorsBtn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>Unduh PDF</span></button>
                 </div>
               </div>
             </div>
@@ -452,7 +444,7 @@
               <div class="preview-pane" id="previewData" role="tabpanel" aria-labelledby="tabData">
                 <div class="preview-empty" id="previewDataEmpty">
                   <svg class="icon" aria-hidden="true"><use href="#i-sheet"/></svg>
-                  <p>Pratinjau <strong>8 baris pertama</strong> tampil otomatis setelah validasi. Scroll tabel untuk memuat baris berikutnya.</p>
+                  <p>Pratinjau <strong>8 baris pertama</strong> tampil otomatis setelah verifikasi. Scroll tabel untuk memuat baris berikutnya.</p>
                 </div>
                 <div class="table-scroll" id="previewDataWrap" hidden>
                   <table class="data-table preview-table">
@@ -481,25 +473,29 @@
                       <span>Pretty Print</span>
                     </label>
                   </div>
-                  <pre class="code-panel__body" id="xmlPreview" tabindex="0"><span class="code-placeholder">Validasi data untuk melihat contoh XML yang akan dihasilkan.</span></pre>
+                  <pre class="code-panel__body" id="xmlPreview" tabindex="0"><span class="code-placeholder">Verifikasi data untuk melihat pratinjau XML yang akan dihasilkan.</span></pre>
                 </div>
                 <div class="xml-meta-row">
                   <span id="xmlPreviewMeta">—</span>
                   <span class="xml-meta-note">File batch final ditulis minified dengan urutan tag identik.</span>
                 </div>
+                <div class="preview-pager" id="xmlPager" hidden>
+                  <p class="preview-pager__info">Menampilkan <strong class="mono" id="xmlLoadedCount">0</strong> dari <strong class="mono" id="xmlTotalCount">0</strong> JV</p>
+                  <div class="preview-pager__actions" id="xmlPagerActions">
+                    <button class="btn btn--secondary btn--sm" id="xmlLoadMoreBtn" type="button">Muat 8 JV lagi</button>
+                    <button class="btn btn--ghost btn--sm" id="xmlLoadAllBtn" type="button">Muat semua XML</button>
+                  </div>
+                  <p class="preview-pager__done" id="xmlAllDone" hidden><svg class="icon icon--sm" aria-hidden="true"><use href="#i-check"/></svg>Semua JV ditampilkan</p>
+                </div>
               </div>
-              <p class="preview-note" id="previewNote"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-info"/></svg><span>Pratinjau data dimuat bertahap otomatis saat tabel discroll. Contoh XML menampilkan 2 JV valid pertama.</span></p>
+              <p class="preview-note" id="previewNote"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-info"/></svg><span>Pratinjau data dan XML dimuat bertahap otomatis saat area pratinjau digulir.</span></p>
             </div>
           </section>
         </div>
-        <div class="page-nav page-nav--split">
-          <button class="btn btn--secondary" id="uploadPrevBtn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-chevron-left"/></svg><span>Konfigurasi</span></button>
-          <button class="btn btn--primary" id="uploadNextBtn" type="button" disabled><span>Lanjut ke Ekspor</span><svg class="icon" aria-hidden="true"><use href="#i-arrow-right"/></svg></button>
-        </div>
       </section>
 
-      <!-- ======================= PAGE 3 · EKSPOR ======================= -->
-      <section class="page-view" data-page="3" id="page-3" aria-labelledby="exportTitle" hidden>
+      <!-- ======================= SECTION 3 · EKSPOR ======================= -->
+      <section class="flow-section" data-section="3" id="page-3" aria-labelledby="exportTitle">
         <section class="card export-card" id="exportCard" aria-labelledby="exportTitle">
           <div class="card__head">
             <div>
@@ -513,7 +509,7 @@
               <span class="export-plan__icon" aria-hidden="true"><svg class="icon"><use href="#i-zip"/></svg></span>
               <div class="export-plan__text">
                 <strong id="exportPlanTitle">Arsip ZIP berisi batch XML</strong>
-                <span id="exportPlanDesc">Validasi data untuk melihat rencana batch dan penomoran.</span>
+                <span id="exportPlanDesc">Verifikasi data untuk melihat rencana batch dan penomoran.</span>
               </div>
               <code class="export-plan__id" id="exportPlanId" hidden>ID 1 – 7</code>
             </div>
@@ -528,7 +524,7 @@
               </button>
               <button class="btn btn--secondary btn--lg" id="cancelBtn" type="button" hidden>Batalkan</button>
             </div>
-            <p class="export-hint" id="exportHint">Validasi data untuk mengaktifkan tombol ekspor.</p>
+            <p class="export-hint" id="exportHint">Verifikasi data untuk mengaktifkan tombol ekspor.</p>
 
             <div class="progress-wrap" id="progressWrap" data-state="idle">
               <div class="progress-head">
@@ -550,11 +546,7 @@
             </div>
           </div>
         </section>
-        <div class="page-nav page-nav--split">
-          <button class="btn btn--secondary" id="exportPrevBtn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-chevron-left"/></svg><span>Unggah &amp; Validasi</span></button>
-          <p class="page-nav__hint page-nav__hint--right">Log proses real-time tersedia pada ikon lonceng di kanan atas.</p>
-        </div>
-        <p class="disclaimer"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-info"/></svg><span>AkuratXML adalah alat bantu independen dan tidak berafiliasi dengan Accurate. Uji impor pada salinan database sebelum digunakan di lingkungan produksi.</span></p>
+        <p class="disclaimer"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-info"/></svg><span>AkuratXML adalah alat bantu independen dan tidak berafiliasi dengan Accurate. Uji impor pada salinan database sebelum digunakan di lingkungan produksi. Log proses real-time tersedia pada ikon lonceng di kanan atas.</span></p>
       </section>
     </div>
   </main>
@@ -740,8 +732,8 @@
     </div>
     <div class="modal__body guide">
       <section class="guide__section">
-        <h3>1. Alur 3 halaman</h3>
-        <p><strong>Konfigurasi</strong> → <strong>Unggah &amp; Validasi</strong> → <strong>Ekspor</strong>. Pilih identitas Accurate tersimpan atau daftarkan identitas baru, lalu unggah file Excel template resmi atau gunakan input langsung. Validasi hanya berjalan setelah tombol <strong>Validasi Data</strong> ditekan; pratinjau data dan XML tampil otomatis setelah validasi selesai.</p>
+        <h3>1. Alur kerja terpadu</h3>
+        <p>Seluruh proses tersusun dalam satu halaman yang dapat digulir: <strong>Konfigurasi</strong> → <strong>Unggah &amp; Verifikasi</strong> → <strong>Ekspor</strong>. Gunakan navigasi bagian di atas untuk melompat ke tiap bagian. Pilih identitas Accurate tersimpan atau daftarkan identitas baru, lalu unggah file Excel template resmi atau gunakan input langsung. Verifikasi hanya berjalan setelah tombol <strong>Verifikasi Data</strong> ditekan; pratinjau data dan XML tampil otomatis setelah verifikasi selesai.</p>
       </section>
 
       <section class="guide__section">
@@ -768,11 +760,11 @@
       </section>
 
       <section class="guide__section">
-        <h3>3. Aturan validasi</h3>
+        <h3>3. Aturan verifikasi</h3>
         <div class="guide-grid">
           <div class="guide-card"><strong>Keseimbangan per JV</strong><p>Setiap <span class="mono">JV_NUMBER</span> wajib memiliki minimal 2 baris akun (debit dan kredit) dengan total debit = total kredit, hingga ketelitian 2 desimal.</p></div>
           <div class="guide-card"><strong>Nilai &amp; mata uang</strong><p>DEBIT dan CREDIT harus ≥ 0 dan hanya salah satu yang bernilai &gt; 0. Format <span class="mono">43.944.900</span>, <span class="mono">43,944,900.00</span>, dan <span class="mono">43944900</span> dikenali.</p></div>
-          <div class="guide-card"><strong>Jika ada error</strong><p>Ekspor dihentikan secara default. Setelah meninjau laporan, Anda dapat mencentang “Lewati JV bermasalah” untuk mengekspor JV yang valid saja.</p></div>
+          <div class="guide-card"><strong>Jika ada error</strong><p>Ekspor dikunci total selama masih ada error. Tidak ada opsi untuk melewati JV bermasalah; perbaiki semua error lalu jalankan verifikasi ulang.</p></div>
           <div class="guide-card"><strong>Pemecahan batch</strong><p>XML dipecah setiap <em>Maks. JV per File</em> dengan nama <span class="mono">batch_001.xml</span>, <span class="mono">batch_002.xml</span>, dst., lalu dikemas ke satu arsip ZIP.</p></div>
         </div>
       </section>
@@ -810,7 +802,7 @@
           <li>Untuk 200.000–500.000+ baris, biarkan tab tetap terbuka sampai proses selesai. Pekerjaan berat berjalan di Web Worker sehingga antarmuka tetap responsif.</li>
           <li>Batch 1.000–2.500 JV per file biasanya aman untuk impor Accurate 5 Desktop. Mulai dari batch kecil untuk uji coba pertama.</li>
           <li>Simpan kode akun dan <span class="mono">JV_NUMBER</span> sebagai teks agar nol di depan atau karakter khusus tidak berubah.</li>
-          <li>Pratinjau data dimuat bertahap otomatis saat tabel discroll; tombol “Muat semua baris” tetap tersedia bila diperlukan.</li>
+          <li>Pratinjau data dan XML dimuat bertahap otomatis saat area pratinjau digulir; tombol “Muat semua baris” / “Muat semua XML” tetap tersedia bila diperlukan.</li>
         </ul>
       </section>
     </div>
@@ -824,7 +816,7 @@
   <dialog class="modal modal--wide" id="errorDialog" aria-labelledby="errorDialogTitle">
     <div class="modal__head">
       <div>
-        <p class="modal__kicker">Laporan validasi</p>
+        <p class="modal__kicker">Laporan verifikasi</p>
         <h2 id="errorDialogTitle">Daftar Error</h2>
       </div>
       <button class="icon-btn" type="button" data-close-dialog aria-label="Tutup laporan"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
@@ -849,9 +841,9 @@
       </div>
     </div>
     <div class="modal__foot">
-      <span class="modal__foot-note">Perbaiki baris terkait di file Excel atau input langsung, lalu validasi ulang.</span>
+      <span class="modal__foot-note">Perbaiki baris terkait di file Excel atau input langsung, lalu verifikasi ulang.</span>
       <div class="modal__foot-actions">
-        <button class="btn btn--secondary" id="downloadErrorsDialogBtn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>Unduh CSV</span></button>
+        <button class="btn btn--secondary" id="downloadErrorsDialogBtn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>Unduh PDF</span></button>
         <button class="btn btn--primary" type="button" data-close-dialog>Tutup</button>
       </div>
     </div>

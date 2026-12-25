@@ -1,7 +1,7 @@
 /*
  * AkuratXML Web Worker
  * - Reads the official AkuratXML Excel template (.xlsx) entirely in the browser.
- * - Stages parsed rows and validates them only when the user presses "Validasi Data".
+ * - Stages parsed rows and validates them only when the user presses "Verifikasi Data".
  * - Generates batched Accurate 5 XML and packages it into a ZIP with built-in streams.
  * The main thread only receives small status messages, preview rows, and the finished Blob.
  */
@@ -78,7 +78,7 @@ function validationProgress(runId, percent, label) {
     type: 'validationProgress',
     runId: runId,
     percent: Math.max(0, Math.min(100, percent)),
-    label: label || 'Memvalidasi data…'
+    label: label || 'Memverifikasi data…'
   });
 }
 
@@ -263,7 +263,7 @@ async function parseTemplateWorkbook(bytes, meta) {
       fileName: meta.name, size: meta.size, stage: 'read-data', sheetName: sheetName, headers: rawHeaders
     });
   }
-  progress('parse', 30, 'Template valid · ' + Core.formatInteger(dataRows.length) + ' baris siap divalidasi.', log('EXCEL', 'Template valid: sheet "' + sheetName + '" · ' + Core.formatInteger(dataRows.length) + ' baris data ditemukan.', 'ok'));
+  progress('parse', 30, 'Template valid · ' + Core.formatInteger(dataRows.length) + ' baris siap diverifikasi.', log('EXCEL', 'Template valid: sheet "' + sheetName + '" · ' + Core.formatInteger(dataRows.length) + ' baris data ditemukan.', 'ok'));
   return {
     rows: dataRows,
     rowNumbers: rowNumbers,
@@ -341,16 +341,16 @@ async function handleLoadDemo() {
     meta: meta
   };
   sourceMeta = meta;
-  progress('parse', 30, 'Data contoh siap divalidasi.', log('DEMO', 'Data contoh dimuat: 7 JV / 15 baris. Tekan "Validasi Data" untuk memeriksa.', 'info'));
+  progress('parse', 30, 'Data contoh siap diverifikasi.', log('DEMO', 'Data contoh dimuat: 7 JV / 15 baris. Tekan "Verifikasi Data" untuk memeriksa.', 'info'));
   post({ type: 'staged', meta: meta, rowCount: DEMO_ROWS.length, skippedRows: 0 });
 }
 
 /* ------------------------------------------------------------------ */
-/* Validation (runs only after the user presses "Validasi Data")       */
+/* Validation (runs only after the user presses "Verifikasi Data")       */
 /* ------------------------------------------------------------------ */
 async function validateRows(rows, rowNumbers, meta, date1904, runId) {
   cancelRequested = false;
-  if (!rows || !rows.length) throw new Error('Belum ada data untuk divalidasi.');
+  if (!rows || !rows.length) throw new Error('Belum ada data untuk diverifikasi.');
   var startedAt = Date.now();
   validationProgress(runId, 4, 'Menyiapkan pemeriksaan...');
   var ds = Core.createDataset({ date1904: !!date1904 });
@@ -372,7 +372,7 @@ async function validateRows(rows, rowNumbers, meta, date1904, runId) {
     }
   }
 
-  if (ds.totalRows === 0) throw new Error('Tidak ada baris berisi data yang dapat divalidasi. Isi minimal satu baris jurnal.');
+  if (ds.totalRows === 0) throw new Error('Tidak ada baris berisi data yang dapat diverifikasi. Isi minimal satu baris jurnal.');
 
   validationProgress(runId, 96, 'Memeriksa keseimbangan debit–kredit...');
   var summary = Core.finalizeDataset(ds);
@@ -389,19 +389,19 @@ async function validateRows(rows, rowNumbers, meta, date1904, runId) {
     (summary.errorCount === 0
       ? 'semua JV seimbang dan valid.'
       : Core.formatInteger(summary.errorCount) + ' error ditemukan' + (summary.validJvs > 0 ? ' (' + Core.formatInteger(summary.validJvs) + ' JV tetap valid).' : '.'));
-  validationProgress(runId, 100, 'Validasi selesai.');
+  validationProgress(runId, 100, 'Verifikasi selesai.');
   post({
     type: 'validated',
     runId: runId,
     summary: summary,
     previewRows: ds.sampleRows,
     errors: ds.errors,
-    log: log('VALIDASI', message + ' (' + elapsed + ' dtk)', tone)
+    log: log('VERIFIKASI', message + ' (' + elapsed + ' dtk)', tone)
   });
 }
 
 async function handleValidateFile(msg) {
-  if (!pendingFile) throw new Error('File belum siap divalidasi. Unggah ulang file template.');
+  if (!pendingFile) throw new Error('File belum siap diverifikasi. Unggah ulang file template.');
   return validateRows(pendingFile.rows, pendingFile.rowNumbers, pendingFile.meta, pendingFile.date1904, msg.runId);
 }
 
@@ -413,11 +413,35 @@ async function handleValidateDirect(msg) {
 }
 
 function handlePreview(msg) {
-  var xml = '';
+  var header = '';
+  var footer = Core.XML_FOOTER;
+  var jvs = [];
+  var total = 0;
+  var offset = Number(msg.offset) || 0;
   if (dataset) {
-    try { xml = Core.buildPreviewXml(dataset, msg.config, 2); } catch (error) { xml = ''; }
+    try {
+      var slice = Core.buildPreviewXmlSlice(dataset, msg.config, offset, msg.limit);
+      header = slice.header;
+      footer = slice.footer;
+      jvs = slice.jvs;
+      total = slice.total;
+      offset = slice.offset;
+    } catch (error) {
+      header = '';
+      jvs = [];
+      total = 0;
+      offset = 0;
+    }
   }
-  post({ type: 'preview', reqId: msg.reqId, xml: xml });
+  post({
+    type: 'preview',
+    reqId: msg.reqId,
+    offset: offset,
+    total: total,
+    header: header,
+    footer: footer,
+    jvs: jvs
+  });
 }
 
 function handlePreviewRows(msg) {
@@ -523,12 +547,11 @@ async function handleGenerate(msg) {
   var startedAt = Date.now();
   var cfg = Core.sanitizeConfig(msg.config);
 
-  if (dataset.errorCount > 0 && !cfg.skipInvalid) {
-    throw new Error('Masih ada ' + Core.formatInteger(dataset.errorCount) + ' error. Perbaiki file atau aktifkan opsi "Lewati JV bermasalah" sebelum ekspor.');
+  if (dataset.errorCount > 0) {
+    throw new Error('Masih ada ' + Core.formatInteger(dataset.errorCount) + ' error. Perbaiki seluruh data bermasalah lalu verifikasi ulang sebelum ekspor.');
   }
-  var valid = Core.getValidGroups(dataset, cfg.skipInvalid);
+  var valid = Core.getValidGroups(dataset);
   if (!valid.length) throw new Error('Tidak ada JV valid yang dapat diekspor.');
-  var skipped = dataset.groups.length - valid.length;
   var batchCount = Math.ceil(valid.length / cfg.maxJv);
   if (batchCount > 65535) {
     throw new Error('Jumlah file XML (' + Core.formatInteger(batchCount) + ' batch) melebihi batas arsip ZIP. Naikkan "Maksimal JV per File".');
@@ -538,8 +561,7 @@ async function handleGenerate(msg) {
   var stamp = dosDateTime(now);
   var headerXml = Core.buildXmlHeader(cfg);
 
-  progress('xml', 1, 'Menyiapkan batch XML...', log('MULAI', 'Mengekspor ' + Core.formatInteger(valid.length) + ' JV ke ' + Core.formatInteger(batchCount) + ' file XML' +
-    (skipped ? ' (' + Core.formatInteger(skipped) + ' JV bermasalah dilewati)' : '') + '.', 'info'));
+  progress('xml', 1, 'Menyiapkan batch XML...', log('MULAI', 'Mengekspor ' + Core.formatInteger(valid.length) + ' JV ke ' + Core.formatInteger(batchCount) + ' file XML.', 'info'));
 
   var zipParts = [];
   var centralParts = [];
@@ -647,7 +669,6 @@ async function handleGenerate(msg) {
     compressedPayloadBytes: totalArchiveBytes,
     batchCount: batchCount,
     jvCount: valid.length,
-    skippedJvs: skipped,
     startingId: cfg.startingId,
     endingId: cfg.startingId + valid.length - 1,
     elapsedMs: elapsedMs,
