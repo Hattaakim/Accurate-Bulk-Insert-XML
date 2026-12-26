@@ -85,7 +85,7 @@
     logWidget: $('logWidget'), logBtn: $('logBtn'), logBadge: $('logBadge'), logPanel: $('logPanel'),
     logCount: $('logCount'), clearLogBtn: $('clearLogBtn'), logBody: $('logBody'),
 
-    settingsBtn: $('settingsBtn'), settingsDialog: $('settingsDialog'),
+    settingsBtn: $('settingsBtn'), settingsDialog: $('mainWindow') || $('settingsDialog'),
     settingsBody: $('settingsBody'), settingsNavBranchCount: $('settingsNavBranchCount'),
     settingsAutoStatus: $('settingsAutoStatus'),
     settingsNavItems: document.querySelectorAll('[data-settings-cat]'),
@@ -2502,6 +2502,7 @@
       blob: msg.blob,
       url: URL.createObjectURL(msg.blob),
       filename: msg.filename,
+      filenameTemplate: 'Accurate5_JV_{tanggal}_{waktu}',
       meta: msg
     };
     setBusy(false);
@@ -2542,7 +2543,10 @@
       dom.zipNamePreview.textContent = result.ok ? 'Nama file: ' + result.filename : 'Nama file belum valid.';
       dom.zipNamePreview.classList.toggle('is-invalid', !result.ok);
     }
-    if (dom.zipDownloadConfirm) dom.zipDownloadConfirm.disabled = !result.ok;
+    if (dom.zipDownloadConfirm) {
+      dom.zipDownloadConfirm.disabled = !result.ok;
+      dom.zipDownloadConfirm.hidden = !result.ok;
+    }
     return result;
   }
 
@@ -2553,7 +2557,7 @@
       return;
     }
     if (dom.zipFileName) {
-      dom.zipFileName.value = stripZipExtension(state.zip.filename || 'Accurate5_JV_{tanggal}_{waktu}');
+      dom.zipFileName.value = state.zip.filenameTemplate || stripZipExtension(state.zip.filename || 'Accurate5_JV_{tanggal}_{waktu}');
     }
     if (dom.zipNameMeta) {
       var msg = state.zip.meta || {};
@@ -2582,6 +2586,7 @@
     var filename = check.filename;
     triggerDownload(state.zip.url, filename);
     state.zip.filename = filename;
+    state.zip.filenameTemplate = stripZipExtension(dom.zipFileName ? dom.zipFileName.value : filename);
     dom.resultMeta.textContent = Core.formatInteger((state.zip.meta && state.zip.meta.jvCount) || 0) + ' JV · ' +
       Core.formatInteger((state.zip.meta && state.zip.meta.batchCount) || 0) + ' file XML · ' +
       formatBytes((state.zip.meta && state.zip.meta.zipBytes) || 0) + ' · diunduh sebagai ' + filename;

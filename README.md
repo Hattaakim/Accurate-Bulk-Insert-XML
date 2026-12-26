@@ -32,7 +32,7 @@ Aplikasi web statis untuk mengonversi tabel jurnal dari template Excel `.xlsx` a
 - **Impor XML transaksi terakhir Accurate 5**: unggah file XML Exim terakhir untuk mengisi otomatis Identitas Tersimpan (`BranchCode`), `EximID`, dan `Starting ID` dari nilai maksimum `TRANSACTIONID + 1`. Struktur divalidasi secara atomik sebelum diterapkan, dengan peringatan untuk ID duplikat atau urutan tidak berurutan. Identitas baru default `PT. Tanpa Nama` disimpan ke IndexedDB.
 - **Rekomendasi `Maks. JV/File`**: rekomendasi interaktif dihitung dari jumlah JV dan baris akun terverifikasi; klik rekomendasi untuk menerapkan batas batch yang disarankan beserta estimasi jumlah file XML.
 - **Pratinjau terpadu**: pratinjau data dan XML tampil otomatis di bagian Unggah & Verifikasi setelah verifikasi selesai. Tersedia tab Data dan XML, opsi **Pretty Print XML**, serta lazy-load bertahap untuk baris data maupun blok JV XML saat area pratinjau digulir (ditambah tombol muat bertahap/semua).
-- **Pemecahan batch & ZIP terpisah**: XML dipecah menjadi `batch_001.xml`, `batch_002.xml`, dst. sesuai *Maks. JV per File*, lalu dikemas ke satu arsip ZIP. Tombol **Proses ZIP XML** berubah menjadi progress bar beranimasi, dan tombol **Download** baru tersedia setelah arsip selesai dibuat. Nama file dapat diatur lewat dialog dengan token `{tanggal}`, `{waktu}`, `{jumlah_jv}`, dan `{jumlah_file}`; validasi Windows memblokir karakter `<>:"/\|?*`, karakter kontrol, spasi/titik di akhir, nama reserved, serta memastikan ekstensi `.zip`. Arsip yang sama dapat diunduh ulang dengan nama berbeda tanpa memproses ulang.
+- **Pemecahan batch & ZIP terpisah**: XML dipecah menjadi `batch_001.xml`, `batch_002.xml`, dst. sesuai *Maks. JV per File*, lalu dikemas ke satu arsip ZIP. Tombol **Proses ZIP XML** berubah menjadi progress bar beranimasi, dan tombol **Download** baru tersedia setelah arsip selesai dibuat. Nama file dapat diatur lewat dialog dengan token default `{tanggal}`, `{waktu}`, `{jumlah_jv}`, dan `{jumlah_file}`; tombol **Simpan ke Perangkat** baru muncul setelah nama file valid. Validasi Windows memblokir karakter `<>:"/\|?*`, karakter kontrol, spasi/titik di akhir, nama reserved, serta memastikan ekstensi `.zip`. Arsip yang sama dapat diunduh ulang dengan nama berbeda tanpa memproses ulang.
 - **Log notification widget**: ikon lonceng di samping Pengaturan/Panduan menampilkan log proses terkini, bergetar singkat saat ada log baru, dan menyimpan riwayat di IndexedDB.
 - **Pengaturan aplikasi**: jendela **fullscreen** bergaya Windows 11 dengan kategori Identitas Accurate, Tema Aplikasi, Informasi IndexedDB, dan Reset Data. Perubahan tema/identitas disimpan otomatis ke IndexedDB dan diterapkan saat jendela ditutup. Tersedia warna aksen kustom atau mengikuti warna langit sesuai jam perangkat, serta mode gelap/terang/otomatis.
 - **Template Excel**: tombol unduh template dengan sheet `JURNAL` dan `PETUNJUK`.
@@ -42,21 +42,25 @@ Aplikasi web statis untuk mengonversi tabel jurnal dari template Excel `.xlsx` a
 
 ### Tangkapan layar
 
-| Konfigurasi | Unggah & Verifikasi (pratinjau terpadu) |
-| --- | --- |
-| ![Halaman Konfigurasi](docs/screenshots/01-konfigurasi.png) | ![Unggah & Verifikasi dengan pratinjau](docs/screenshots/02-unggah-verifikasi-preview.png) |
+Perbandingan **sebelum** dan **sesudah** peningkatan fitur, tata letak Pengaturan Windows 11 fullscreen, pemisahan proses ZIP/Download, serta desain glassmorphism dinamis.
 
-| Error verifikasi baris/sel | Lazy-load data | Ekspor ZIP |
+| Halaman utama — sebelum | Halaman utama — sesudah |
+| --- | --- |
+| ![Halaman utama sebelum](docs/screenshots/before/01-main.png) | ![Halaman utama sesudah](docs/screenshots/after/01-main.png) |
+
+| Pengaturan — sebelum | Pengaturan fullscreen — sesudah |
+| --- | --- |
+| ![Pengaturan sebelum](docs/screenshots/before/02-settings.png) | ![Pengaturan sesudah](docs/screenshots/after/02-settings.png) |
+
+| Ekspor & ZIP — sebelum | ZIP siap diunduh — sesudah |
+| --- | --- |
+| ![Ekspor sebelum](docs/screenshots/before/04-export-ready.png) | ![ZIP siap diunduh](docs/screenshots/after/04b-zip-ready.png) |
+
+| Dialog nama ZIP | Validasi nama ilegal | Tampilan mobile |
 | --- | --- | --- |
-| ![Error verifikasi](docs/screenshots/03-error-verifikasi.png) | ![Lazy-load data](docs/screenshots/04-lazy-load-data.png) | ![Halaman ekspor](docs/screenshots/05-ekspor.png) |
+| ![Dialog nama ZIP](docs/screenshots/after/07-zip-dialog.png) | ![Validasi nama ZIP](docs/screenshots/after/07b-zip-invalid.png) | ![Tampilan mobile](docs/screenshots/after/05-mobile.png) |
 
-| Tolak file CSV | Dialog laporan error |
-| --- | --- |
-| ![Pesan penolakan CSV](docs/screenshots/06-tolak-csv.png) | ![Dialog laporan error](docs/screenshots/07-dialog-error.png) |
-
-| Tema gelap | Tampilan mobile |
-| --- | --- |
-| ![Tema gelap](docs/screenshots/08-tema-gelap.png) | ![Tampilan mobile](docs/screenshots/09-mobile.png) |
+Seluruh tangkapan layar sebelum tersimpan di `docs/screenshots/before/` dan sesudah di `docs/screenshots/after/`.
 
 ### Menjalankan
 

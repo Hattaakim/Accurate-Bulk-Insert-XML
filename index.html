@@ -588,7 +588,7 @@
   </footer>
 
   <!-- ============================ SETTINGS DIALOG ============================ -->
-  <dialog class="modal modal--settings settings-win" id="settingsDialog" aria-labelledby="settingsTitle" data-active-category="branch">
+  <dialog class="modal modal--settings settings-win" id="mainWindow" aria-labelledby="settingsTitle" data-active-category="branch">
     <div class="settings-win__shell">
       <aside class="settings-side" aria-label="Navigasi pengaturan">
         <div class="settings-side__profile">
@@ -949,10 +949,10 @@
         </div>
       </div>
       <div class="modal__foot">
-        <span class="modal__foot-note">Karakter <span class="mono">&lt; &gt; : " / \ | ? *</span> tidak diizinkan.</span>
+        <span class="modal__foot-note">Karakter <span class="mono">&lt; &gt; : " / \ | ? *</span> tidak diizinkan. Tombol <strong>Simpan ke Perangkat</strong> muncul setelah nama file valid.</span>
         <div class="modal__foot-actions">
           <button class="btn btn--secondary" type="button" data-close-dialog>Batal</button>
-          <button class="btn btn--primary" id="zipDownloadConfirm" type="submit"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>Download ZIP</span></button>
+          <button class="btn btn--primary" id="zipDownloadConfirm" type="submit"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>Simpan ke Perangkat</span></button>
         </div>
       </div>
     </form>
