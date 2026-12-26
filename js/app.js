@@ -121,14 +121,19 @@
 
     settingsNavHistoryCount: $('settingsNavHistoryCount'), historyRefreshBtn: $('historyRefreshBtn'),
     historyClearBtn: $('historyClearBtn'), historyMetaPills: $('historyMetaPills'),
-    historyTableBody: $('historyTableBody'), historyEmpty: $('historyEmpty'),
+    historySessions: $('historySessions'), historyEmpty: $('historyEmpty'),
     historyDetailDialog: $('historyDetailDialog'), historyDetailTitle: $('historyDetailTitle'),
     historyDetailPills: $('historyDetailPills'), historyDetailLoading: $('historyDetailLoading'),
     historyDetailContent: $('historyDetailContent'), historyDetailStatuses: $('historyDetailStatuses'),
     historyDetailAccurate: $('historyDetailAccurate'), historyDetailInput: $('historyDetailInput'),
     historyDetailRekening: $('historyDetailRekening'), historyDetailVerification: $('historyDetailVerification'),
     historyDetailXml: $('historyDetailXml'), historyDetailNote: $('historyDetailNote'),
-    historyDetailDeleteBtn: $('historyDetailDeleteBtn'), historyDetailRestoreBtn: $('historyDetailRestoreBtn')
+    historyDetailDeleteBtn: $('historyDetailDeleteBtn'), historyDetailRestoreBtn: $('historyDetailRestoreBtn'),
+    historyDeleteDialog: $('historyDeleteDialog'), historyDeleteKicker: $('historyDeleteKicker'),
+    historyDeleteTitle: $('historyDeleteTitle'), historyDeleteObject: $('historyDeleteObject'),
+    historyDeleteObjectSub: $('historyDeleteObjectSub'), historyDeleteDetails: $('historyDeleteDetails'),
+    historyDeleteWarning: $('historyDeleteWarning'), historyDeleteCancel: $('historyDeleteCancel'),
+    historyDeleteOk: $('historyDeleteOk')
   };
 
   // Applied before init finishes; keeps the UI predictable until IndexedDB answers.
@@ -223,6 +228,10 @@
     stagedFile: null,
     validationRunId: 0,
     directRows: [],
+    excelIsSample: false,
+    excelSampleEdited: false,
+    directIsSample: false,
+    directSampleEdited: false,
     statAnim: {},
 
     unreadLogs: 0,
@@ -263,8 +272,12 @@
       lastResult: '',
       currentId: null,
       currentDetail: null,
-      clearArmed: false,
-      clearTimer: null,
+      sessionId: null,
+      sessions: [],
+      snapshots: [],
+      sessionToggles: {},
+      deleteTarget: null,
+      deleteBusy: false,
       listLoading: false
     },
     snapshotReqId: 0,
@@ -1674,6 +1687,22 @@
     updateValidateState();
   }
 
+  function activeSampleState() {
+    if (state.source === 'direct') {
+      return { sample: !!state.directIsSample, edited: !!state.directSampleEdited };
+    }
+    return { sample: !!state.excelIsSample, edited: !!state.excelSampleEdited };
+  }
+
+  function isActiveSampleUnedited() {
+    var sample = activeSampleState();
+    return sample.sample && !sample.edited;
+  }
+
+  function markDirectSampleEditedIfNeeded() {
+    if (state.directIsSample && !state.directSampleEdited) state.directSampleEdited = true;
+  }
+
   function handleDirectInput(event) {
     var input = event.target;
     if (!input || !input.matches || !input.matches('input[data-field]')) return;
@@ -1683,6 +1712,7 @@
     var colIdx = Number(input.getAttribute('data-col'));
     if (!state.directRows[rowIdx]) return;
     state.directRows[rowIdx][colIdx] = input.value;
+    markDirectSampleEditedIfNeeded();
     input.classList.remove('is-invalid');
     input.removeAttribute('aria-invalid');
     input.removeAttribute('title');
@@ -1698,6 +1728,7 @@
     var tr = btn.closest('tr[data-row-index]');
     if (!tr) return;
     var idx = Number(tr.getAttribute('data-row-index'));
+    markDirectSampleEditedIfNeeded();
     state.directRows.splice(idx, 1);
     if (!state.directRows.length) state.directRows.push(emptyDirectRow());
     if (state.summary && state.source === 'direct') invalidateValidatedForEdit();
@@ -1750,6 +1781,7 @@
         }
       }
     }
+    markDirectSampleEditedIfNeeded();
     if (state.summary && state.source === 'direct') invalidateValidatedForEdit();
     updateDirectFoot();
     updateValidateState();
@@ -1759,6 +1791,7 @@
 
   function addDirectRow() {
     if (state.busy) return;
+    markDirectSampleEditedIfNeeded();
     var index = state.directRows.length;
     state.directRows.push(emptyDirectRow());
     var rowEl = appendDirectRowElement(index);
@@ -1773,6 +1806,8 @@
 
   function fillDirectSample() {
     if (state.busy) return;
+    state.directIsSample = true;
+    state.directSampleEdited = false;
     state.directRows = DEMO_ROWS.map(function (row) { return row.slice(); });
     if (state.summary && state.source === 'direct') invalidateValidatedForEdit();
     renderDirectTable();
@@ -1784,6 +1819,7 @@
   function clearDirectInput() {
     if (state.busy) return;
     state.directRows = [emptyDirectRow(), emptyDirectRow(), emptyDirectRow()];
+    markDirectSampleEditedIfNeeded();
     if (state.summary && state.source === 'direct') invalidateValidatedForEdit();
     renderDirectTable();
     scheduleHistorySnapshot('input', 'Input langsung dikosongkan');
@@ -2343,8 +2379,11 @@
 
   function removeFile() {
     if (state.busy) return;
+    var wasUneditedSample = state.excelIsSample && !state.excelSampleEdited;
     resetSession({ message: 'File dihapus dari sesi. Data di memori worker sudah dibersihkan.' });
-    scheduleHistorySnapshot('source', 'Sumber data dihapus dari sesi');
+    state.excelIsSample = false;
+    state.excelSampleEdited = false;
+    if (!wasUneditedSample) scheduleHistorySnapshot('source', 'Sumber data dihapus dari sesi');
     showToast('File dihapus. Sesi siap untuk data baru.');
   }
 
@@ -2352,6 +2391,8 @@
     if (state.busy) return;
     var file = fileList && fileList[0];
     if (!file) return;
+    state.excelIsSample = false;
+    state.excelSampleEdited = false;
 
     clearTimeout(state.previewTimer);
     clearResult();
@@ -2376,6 +2417,8 @@
 
   function loadDemo() {
     if (state.busy) return;
+    state.excelIsSample = true;
+    state.excelSampleEdited = false;
     clearTimeout(state.previewTimer);
     clearResult();
     state.stagedFile = null;
@@ -2534,6 +2577,8 @@
   function applyParseFailure(message, debug) {
     state.phase = 'idle';
     state.stagedFile = null;
+    state.excelIsSample = false;
+    state.excelSampleEdited = false;
     clearResult();
     resetSummaryState();
     resetValidationPanel();
@@ -4142,6 +4187,10 @@
     onConfigChanged();
     if (state.busy) restartWorker();
     resetSession({ keepLogs: true, clearDirect: true });
+    state.excelIsSample = false;
+    state.excelSampleEdited = false;
+    state.directIsSample = false;
+    state.directSampleEdited = false;
     resetLogs(true, { persist: false });
     addLog('RESET', 'Seluruh pengaturan dan data lokal berhasil direset.', 'warn', { quiet: true, persist: false });
     hideSettingsLoading();
@@ -4157,9 +4206,18 @@
     state.history.lastResult = '';
     state.history.currentId = null;
     state.history.currentDetail = null;
-    disarmHistoryClear();
     if (History && History.resetHash) History.resetHash();
-    refreshHistoryList();
+    if (History && History.startSession) {
+      try { await History.startSession(); } catch (sessionError) { /* ignore */ }
+    }
+    if (History && History.seedLastHash) {
+      try { await History.seedLastHash(); } catch (seedError) { /* ignore */ }
+    }
+    state.history.sessionId = History && History.getActiveSessionId ? History.getActiveSessionId() : null;
+    state.history.sessions = [];
+    state.history.snapshots = [];
+    state.history.sessionToggles = {};
+    await refreshHistoryList();
     updateSettingsAutoStatus('Semua data direset', 'saved');
     dom.settingsDialog._saving = true;
     if (dom.settingsDialog.open) dom.settingsDialog.close();
@@ -4626,7 +4684,11 @@
     }
 
     return {
-      schema: 1,
+      schema: 2,
+      dataState: (function () {
+        var sample = activeSampleState();
+        return { sample: sample.sample, sampleEdited: sample.edited };
+      })(),
       accurate: accurate,
       source: {
         type: sourceType,
@@ -4648,8 +4710,13 @@
     };
   }
 
+  function shouldSuppressHistoryTrigger() {
+    return isActiveSampleUnedited();
+  }
+
   async function captureAndSaveSnapshot(trigger, label) {
     if (!History || !Storage || !Storage.supported()) return { saved: false, reason: 'unavailable' };
+    if (shouldSuppressHistoryTrigger(trigger)) return { saved: false, reason: 'sample-unchanged' };
     if (state.phase === 'parsing' || state.phase === 'validating' || state.phase === 'generating') {
       return { saved: false, reason: 'busy' };
     }
@@ -4666,7 +4733,9 @@
           kind: payload.source.kind,
           name: payload.source.name,
           rowCount: payload.source.rowCount,
-          sheetName: payload.source.sheetName
+          sheetName: payload.source.sheetName,
+          sample: !!payload.dataState.sample,
+          sampleEdited: !!payload.dataState.sampleEdited
         },
         summary: payload.verification.summary || {},
         verification: {
@@ -4721,6 +4790,11 @@
 
   function scheduleHistorySnapshot(trigger, label, opts) {
     if (!History || !History.saveSnapshot) return;
+    var effectiveTrigger = trigger || 'auto';
+    if (History.touchSession) {
+      try { History.touchSession(); } catch (error) { /* ignore */ }
+    }
+    if (shouldSuppressHistoryTrigger(effectiveTrigger)) return;
     opts = opts || {};
     state.history.editSeq++;
     state.history.dirty = true;
@@ -4728,7 +4802,7 @@
     var delay = typeof opts.delay === 'number' ? opts.delay : 800;
     state.history.debounceTimer = setTimeout(function () {
       state.history.debounceTimer = null;
-      enqueueHistorySnapshot(trigger || 'auto', label || triggerShortLabel(trigger));
+      enqueueHistorySnapshot(effectiveTrigger, label || triggerShortLabel(effectiveTrigger));
     }, delay);
   }
 
@@ -4747,7 +4821,7 @@
     if (dom.settingsNavHistoryCount) dom.settingsNavHistoryCount.textContent = String(count || 0);
   }
 
-  function renderHistoryMeta(stats, list) {
+  function renderHistoryMeta(stats, list, sessions) {
     if (!dom.historyMetaPills) return;
     dom.historyMetaPills.innerHTML = '';
     function addPill(text, tone) {
@@ -4757,12 +4831,14 @@
       dom.historyMetaPills.appendChild(span);
     }
     var count = stats ? stats.count : (list ? list.length : 0);
+    var sessionCount = stats && typeof stats.sessionCount === 'number' ? stats.sessionCount : (sessions ? sessions.length : 0);
     var bytes = stats ? stats.totalBytes : 0;
     var maxBytes = stats ? stats.maxBytes : 100 * 1024 * 1024;
+    addPill(sessionCount + ' sesi', sessionCount ? 'pill--teal' : 'pill--muted');
     addPill(count + ' / ' + ((stats && stats.limit) || 50) + ' snapshot', count ? 'pill--teal' : 'pill--muted');
     addPill(formatBytes(bytes) + ' / ' + formatBytes(maxBytes) + ' terkompresi', bytes > maxBytes * 0.85 ? 'pill--warn' : 'pill--ok');
     addPill('Auto ±800 ms · berkala 15 dtk', 'pill--muted');
-    addPill('Prune tertua otomatis', 'pill--muted');
+    addPill('Prune tertua 50 snapshot / 100 MB', 'pill--muted');
     if (state.history.lastResult) {
       var status = document.createElement('span');
       status.className = 'history-last-status';
@@ -4781,155 +4857,291 @@
     return btn;
   }
 
-  function renderHistoryTable(list) {
-    if (!dom.historyTableBody) return;
-    dom.historyTableBody.innerHTML = '';
-    var table = dom.historyTableBody.closest('table');
-    if (table) table.hidden = !list.length;
-    if (dom.historyEmpty) dom.historyEmpty.hidden = list.length > 0;
-    if (!list.length) return;
-    var frag = document.createDocumentFragment();
+  function historySessionLabel(session) {
+    if (!session) return 'Sesi';
+    if (session.legacy) return session.label || 'Sesi lama (sebelum pembaruan)';
+    if (History && History.getActiveSessionId && session.id === History.getActiveSessionId()) return 'Sesi aktif saat ini';
+    return 'Sesi aplikasi';
+  }
+
+  function buildHistoryRow(rec) {
+    var tr = document.createElement('tr');
+    tr.setAttribute('data-history-id', rec.id || '');
+
+    var tdTime = document.createElement('td');
+    tdTime.className = 'history-cell-time';
+    tdTime.setAttribute('data-label', 'Waktu backup');
+    var strong = document.createElement('strong');
+    strong.textContent = formatDateTime(rec.createdAt);
+    tdTime.appendChild(strong);
+    var sub = document.createElement('div');
+    sub.className = 'history-cell-sub';
+    sub.textContent = triggerShortLabel(rec.trigger);
+    tdTime.appendChild(sub);
+    var badges = document.createElement('div');
+    badges.className = 'history-cell-badges';
+    var triggerPill = document.createElement('span');
+    triggerPill.className = 'pill pill--xs pill--muted';
+    triggerPill.textContent = rec.triggerLabel || triggerShortLabel(rec.trigger);
+    badges.appendChild(triggerPill);
+    var compressionPill = document.createElement('span');
+    if (rec.compressionFallback) {
+      compressionPill.className = 'pill pill--xs pill--warn';
+      compressionPill.textContent = 'Fallback raw (non-gzip)';
+    } else if (rec.encoding === 'gzip') {
+      compressionPill.className = 'pill pill--xs pill--ok';
+      var pct = rec.originalSize > 0 ? Math.max(0, Math.round((1 - rec.compressedSize / rec.originalSize) * 100)) : 0;
+      compressionPill.textContent = 'gzip · -' + pct + '%';
+    } else {
+      compressionPill.className = 'pill pill--xs pill--muted';
+      compressionPill.textContent = 'raw';
+    }
+    badges.appendChild(compressionPill);
+    tdTime.appendChild(badges);
+    tr.appendChild(tdTime);
+
+    var tdSource = document.createElement('td');
+    tdSource.className = 'cell-wrap history-cell-source';
+    tdSource.setAttribute('data-label', 'Sumber & ringkasan');
+    var srcStrong = document.createElement('strong');
+    srcStrong.textContent = (rec.source && rec.source.name) || 'Tanpa nama';
+    tdSource.appendChild(srcStrong);
+    var srcLine = document.createElement('div');
+    srcLine.className = 'history-cell-sub';
+    var summary = rec.summary || {};
+    var parts = [sourceKindLabel(rec.source && rec.source.kind), Core.formatInteger(rec.source && rec.source.rowCount ? rec.source.rowCount : 0) + ' baris'];
+    if (rec.source && rec.source.sample) parts.push(rec.source.sampleEdited ? 'contoh diedit' : 'data contoh');
+    if (summary.totalJvs) parts.push(Core.formatInteger(summary.totalJvs) + ' JV');
+    srcLine.textContent = parts.join(' · ');
+    tdSource.appendChild(srcLine);
+    var accLine = document.createElement('div');
+    accLine.className = 'history-cell-sub mono';
+    var acc = rec.accurate || {};
+    accLine.textContent = 'Cabang ' + (acc.branchCode || '—') + ' · EximID ' + (acc.eximId || '—') + ' · Start ' + (acc.startingId || '—');
+    tdSource.appendChild(accLine);
+    var sizeLine = document.createElement('div');
+    sizeLine.className = 'history-cell-sub';
+    sizeLine.textContent = formatBytes(rec.compressedSize || 0) + ' dari ' + formatBytes(rec.originalSize || 0) + ' (' + (rec.encoding || 'raw') + ')';
+    tdSource.appendChild(sizeLine);
+    tr.appendChild(tdSource);
+
+    var tdVer = document.createElement('td');
+    tdVer.setAttribute('data-label', 'Verifikasi');
+    var v = rec.verification || {};
+    if (!v.done) {
+      var pv = document.createElement('span');
+      pv.className = 'pill pill--xs pill--muted';
+      pv.textContent = 'Belum diverifikasi';
+      tdVer.appendChild(pv);
+    } else if ((v.errorCount || 0) > 0) {
+      var pe = document.createElement('span');
+      pe.className = 'pill pill--xs pill--danger';
+      pe.textContent = Core.formatInteger(v.errorCount) + ' error';
+      tdVer.appendChild(pe);
+      var ev = document.createElement('div');
+      ev.className = 'history-cell-sub';
+      ev.textContent = Core.formatInteger(v.validJvs || 0) + ' JV valid dari ' + Core.formatInteger(v.totalJvs || 0);
+      tdVer.appendChild(ev);
+    } else {
+      var po = document.createElement('span');
+      po.className = 'pill pill--xs pill--ok';
+      po.textContent = Core.formatInteger(v.validJvs || 0) + ' JV valid';
+      tdVer.appendChild(po);
+      var vo = document.createElement('div');
+      vo.className = 'history-cell-sub';
+      vo.textContent = 'Keseimbangan & sanitasi lolos';
+      tdVer.appendChild(vo);
+    }
+    tr.appendChild(tdVer);
+
+    var tdXml = document.createElement('td');
+    tdXml.setAttribute('data-label', 'XML');
+    var x = rec.xml || {};
+    if (x.created) {
+      var px = document.createElement('span');
+      px.className = 'pill pill--xs pill--ok';
+      px.textContent = 'ZIP XML dibuat';
+      tdXml.appendChild(px);
+      var xs = document.createElement('div');
+      xs.className = 'history-cell-sub';
+      xs.textContent = (x.batchCount || 0) + ' batch · ' + Core.formatInteger(x.jvCount || 0) + ' JV · ' + formatBytes(x.zipBytes || 0);
+      tdXml.appendChild(xs);
+      if (x.filename) {
+        var xf = document.createElement('div');
+        xf.className = 'history-cell-sub mono';
+        xf.textContent = x.filename;
+        tdXml.appendChild(xf);
+      }
+    } else if (x.previewOnly) {
+      var pp = document.createElement('span');
+      pp.className = 'pill pill--xs pill--teal';
+      pp.textContent = 'Pratinjau XML';
+      tdXml.appendChild(pp);
+      var ps = document.createElement('div');
+      ps.className = 'history-cell-sub';
+      ps.textContent = 'Belum diekspor ke ZIP';
+      tdXml.appendChild(ps);
+    } else {
+      var pn = document.createElement('span');
+      pn.className = 'pill pill--xs pill--muted';
+      pn.textContent = 'Belum ada XML';
+      tdXml.appendChild(pn);
+    }
+    tr.appendChild(tdXml);
+
+    var tdAct = document.createElement('td');
+    tdAct.className = 'history-cell-actions';
+    tdAct.setAttribute('data-label', 'Aksi');
+    var wrap = document.createElement('div');
+    wrap.className = 'history-actions';
+    wrap.appendChild(makeHistoryActionButton('Lihat', 'view', rec.id));
+    wrap.appendChild(makeHistoryActionButton('Pulihkan', 'restore', rec.id));
+    wrap.appendChild(makeHistoryActionButton('Hapus', 'delete', rec.id, 'danger'));
+    tdAct.appendChild(wrap);
+    tr.appendChild(tdAct);
+    return tr;
+  }
+
+  function renderHistorySessions(sessions, list) {
+    if (!dom.historySessions) return;
+    dom.historySessions.innerHTML = '';
+    var grouped = {};
     list.forEach(function (rec) {
-      var tr = document.createElement('tr');
-      tr.setAttribute('data-history-id', rec.id || '');
-
-      var tdTime = document.createElement('td');
-      tdTime.className = 'history-cell-time';
-      tdTime.setAttribute('data-label', 'Waktu backup');
-      var strong = document.createElement('strong');
-      strong.textContent = formatDateTime(rec.createdAt);
-      tdTime.appendChild(strong);
-      var sub = document.createElement('div');
-      sub.className = 'history-cell-sub';
-      sub.textContent = triggerShortLabel(rec.trigger);
-      tdTime.appendChild(sub);
-      var badges = document.createElement('div');
-      badges.className = 'history-cell-badges';
-      var triggerPill = document.createElement('span');
-      triggerPill.className = 'pill pill--xs pill--muted';
-      triggerPill.textContent = rec.triggerLabel || triggerShortLabel(rec.trigger);
-      badges.appendChild(triggerPill);
-      var compressionPill = document.createElement('span');
-      if (rec.compressionFallback) {
-        compressionPill.className = 'pill pill--xs pill--warn';
-        compressionPill.textContent = 'Fallback raw (non-gzip)';
-      } else if (rec.encoding === 'gzip') {
-        compressionPill.className = 'pill pill--xs pill--ok';
-        var pct = rec.originalSize > 0 ? Math.max(0, Math.round((1 - rec.compressedSize / rec.originalSize) * 100)) : 0;
-        compressionPill.textContent = 'gzip · -' + pct + '%';
-      } else {
-        compressionPill.className = 'pill pill--xs pill--muted';
-        compressionPill.textContent = 'raw';
-      }
-      badges.appendChild(compressionPill);
-      tdTime.appendChild(badges);
-      tr.appendChild(tdTime);
-
-      var tdSource = document.createElement('td');
-      tdSource.className = 'cell-wrap history-cell-source';
-      tdSource.setAttribute('data-label', 'Sumber & ringkasan');
-      var srcStrong = document.createElement('strong');
-      srcStrong.textContent = (rec.source && rec.source.name) || 'Tanpa nama';
-      tdSource.appendChild(srcStrong);
-      var srcLine = document.createElement('div');
-      srcLine.className = 'history-cell-sub';
-      var summary = rec.summary || {};
-      var parts = [sourceKindLabel(rec.source && rec.source.kind), Core.formatInteger(rec.source && rec.source.rowCount ? rec.source.rowCount : 0) + ' baris'];
-      if (summary.totalJvs) parts.push(Core.formatInteger(summary.totalJvs) + ' JV');
-      srcLine.textContent = parts.join(' · ');
-      tdSource.appendChild(srcLine);
-      var accLine = document.createElement('div');
-      accLine.className = 'history-cell-sub mono';
-      var acc = rec.accurate || {};
-      accLine.textContent = 'Cabang ' + (acc.branchCode || '—') + ' · EximID ' + (acc.eximId || '—') + ' · Start ' + (acc.startingId || '—');
-      tdSource.appendChild(accLine);
-      var sizeLine = document.createElement('div');
-      sizeLine.className = 'history-cell-sub';
-      sizeLine.textContent = formatBytes(rec.compressedSize || 0) + ' dari ' + formatBytes(rec.originalSize || 0) + ' (' + (rec.encoding || 'raw') + ')';
-      tdSource.appendChild(sizeLine);
-      tr.appendChild(tdSource);
-
-      var tdVer = document.createElement('td');
-      tdVer.setAttribute('data-label', 'Verifikasi');
-      var v = rec.verification || {};
-      if (!v.done) {
-        var pv = document.createElement('span');
-        pv.className = 'pill pill--xs pill--muted';
-        pv.textContent = 'Belum diverifikasi';
-        tdVer.appendChild(pv);
-      } else if ((v.errorCount || 0) > 0) {
-        var pe = document.createElement('span');
-        pe.className = 'pill pill--xs pill--danger';
-        pe.textContent = Core.formatInteger(v.errorCount) + ' error';
-        tdVer.appendChild(pe);
-        var ev = document.createElement('div');
-        ev.className = 'history-cell-sub';
-        ev.textContent = Core.formatInteger(v.validJvs || 0) + ' JV valid dari ' + Core.formatInteger(v.totalJvs || 0);
-        tdVer.appendChild(ev);
-      } else {
-        var po = document.createElement('span');
-        po.className = 'pill pill--xs pill--ok';
-        po.textContent = Core.formatInteger(v.validJvs || 0) + ' JV valid';
-        tdVer.appendChild(po);
-        var vo = document.createElement('div');
-        vo.className = 'history-cell-sub';
-        vo.textContent = 'Keseimbangan & sanitasi lolos';
-        tdVer.appendChild(vo);
-      }
-      tr.appendChild(tdVer);
-
-      var tdXml = document.createElement('td');
-      tdXml.setAttribute('data-label', 'XML');
-      var x = rec.xml || {};
-      if (x.created) {
-        var px = document.createElement('span');
-        px.className = 'pill pill--xs pill--ok';
-        px.textContent = 'ZIP XML dibuat';
-        tdXml.appendChild(px);
-        var xs = document.createElement('div');
-        xs.className = 'history-cell-sub';
-        xs.textContent = (x.batchCount || 0) + ' batch · ' + Core.formatInteger(x.jvCount || 0) + ' JV · ' + formatBytes(x.zipBytes || 0);
-        tdXml.appendChild(xs);
-        if (x.filename) {
-          var xf = document.createElement('div');
-          xf.className = 'history-cell-sub mono';
-          xf.textContent = x.filename;
-          tdXml.appendChild(xf);
-        }
-      } else if (x.previewOnly) {
-        var pp = document.createElement('span');
-        pp.className = 'pill pill--xs pill--teal';
-        pp.textContent = 'Pratinjau XML';
-        tdXml.appendChild(pp);
-        var ps = document.createElement('div');
-        ps.className = 'history-cell-sub';
-        ps.textContent = 'Belum diekspor ke ZIP';
-        tdXml.appendChild(ps);
-      } else {
-        var pn = document.createElement('span');
-        pn.className = 'pill pill--xs pill--muted';
-        pn.textContent = 'Belum ada XML';
-        tdXml.appendChild(pn);
-      }
-      tr.appendChild(tdXml);
-
-      var tdAct = document.createElement('td');
-      tdAct.className = 'history-cell-actions';
-      tdAct.setAttribute('data-label', 'Aksi');
-      var wrap = document.createElement('div');
-      wrap.className = 'history-actions';
-      wrap.appendChild(makeHistoryActionButton('Lihat', 'view', rec.id));
-      wrap.appendChild(makeHistoryActionButton('Pulihkan', 'restore', rec.id));
-      wrap.appendChild(makeHistoryActionButton('Hapus', 'delete', rec.id, 'danger'));
-      tdAct.appendChild(wrap);
-      tr.appendChild(tdAct);
-      frag.appendChild(tr);
+      var sid = rec.sessionId || (Storage && Storage.LEGACY_SESSION_ID) || 'sesi-lama-sebelum-pembaruan';
+      if (!grouped[sid]) grouped[sid] = [];
+      grouped[sid].push(rec);
     });
-    dom.historyTableBody.appendChild(frag);
+    var ordered = (sessions || []).slice();
+    var known = {};
+    ordered.forEach(function (session) { known[session.id] = true; });
+    Object.keys(grouped).forEach(function (sid) {
+      if (known[sid]) return;
+      var records = grouped[sid];
+      var times = records.map(function (rec) { return rec.createdAt || 0; });
+      ordered.push({
+        id: sid,
+        label: sid === ((Storage && Storage.LEGACY_SESSION_ID) || 'sesi-lama-sebelum-pembaruan') ? 'Sesi lama (sebelum pembaruan)' : 'Sesi tidak dikenal',
+        legacy: true,
+        startedAt: Math.min.apply(null, times),
+        endedAt: Math.max.apply(null, times),
+        lastUpdatedAt: Math.max.apply(null, times)
+      });
+    });
+    var hasSessions = ordered.length > 0;
+    if (dom.historyEmpty) dom.historyEmpty.hidden = hasSessions;
+    if (!hasSessions) return;
+
+    var activeId = History && History.getActiveSessionId ? History.getActiveSessionId() : null;
+    ordered.forEach(function (session, index) {
+      var activities = grouped[session.id] || [];
+      var totalSize = 0;
+      activities.forEach(function (rec) { totalSize += Number(rec.compressedSize) || 0; });
+      var expanded = Object.prototype.hasOwnProperty.call(state.history.sessionToggles, session.id)
+        ? !!state.history.sessionToggles[session.id]
+        : (index < 2 || session.id === activeId);
+      var article = document.createElement('article');
+      article.className = 'history-session';
+      article.setAttribute('data-history-session-id', session.id || '');
+
+      var head = document.createElement('div');
+      head.className = 'history-session__head';
+
+      var title = document.createElement('div');
+      title.className = 'history-session__title';
+      var headingRow = document.createElement('div');
+      headingRow.className = 'history-session__heading';
+      var toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'history-session__toggle';
+      toggle.setAttribute('data-history-action', 'toggle-session');
+      toggle.setAttribute('data-history-session-id', session.id || '');
+      toggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+      toggle.setAttribute('aria-controls', 'history-session-body-' + index);
+      toggle.innerHTML = '<svg class="icon icon--sm" aria-hidden="true"><use href="#i-chevron-right"/></svg>';
+      var label = document.createElement('span');
+      label.className = 'history-session__label';
+      label.textContent = historySessionLabel(session);
+      toggle.appendChild(label);
+      headingRow.appendChild(toggle);
+      var kindPill = document.createElement('span');
+      kindPill.className = 'pill pill--xs ' + (session.legacy ? 'pill--muted' : (session.id === activeId ? 'pill--teal' : 'pill--muted'));
+      kindPill.textContent = session.legacy ? 'Arsip lama' : (session.id === activeId ? 'Aktif' : 'Sesi');
+      headingRow.appendChild(kindPill);
+      title.appendChild(headingRow);
+      var idCode = document.createElement('code');
+      idCode.className = 'history-session__id mono';
+      idCode.textContent = 'ID sesi: ' + (session.id || '—');
+      title.appendChild(idCode);
+      head.appendChild(title);
+
+      var times = document.createElement('div');
+      times.className = 'history-session__times';
+      var startWrap = document.createElement('div');
+      startWrap.className = 'history-session__time';
+      var startSmall = document.createElement('small');
+      startSmall.textContent = 'Mulai sesi';
+      var startStrong = document.createElement('strong');
+      startStrong.textContent = formatDateTime(session.startedAt);
+      startWrap.appendChild(startSmall);
+      startWrap.appendChild(startStrong);
+      times.appendChild(startWrap);
+      var endWrap = document.createElement('div');
+      endWrap.className = 'history-session__time';
+      var endSmall = document.createElement('small');
+      endSmall.textContent = 'Berakhir / aktivitas terakhir';
+      var endStrong = document.createElement('strong');
+      endStrong.textContent = formatDateTime(session.endedAt || session.lastUpdatedAt || session.startedAt);
+      endWrap.appendChild(endSmall);
+      endWrap.appendChild(endStrong);
+      times.appendChild(endWrap);
+      head.appendChild(times);
+
+      var side = document.createElement('div');
+      side.className = 'history-session__side';
+      var sideSummary = document.createElement('span');
+      sideSummary.className = 'history-session__summary';
+      sideSummary.textContent = activities.length + ' backup · ' + formatBytes(totalSize);
+      side.appendChild(sideSummary);
+      var delSessionBtn = document.createElement('button');
+      delSessionBtn.type = 'button';
+      delSessionBtn.className = 'btn btn--danger btn--sm history-session__delete';
+      delSessionBtn.setAttribute('data-history-action', 'delete-session');
+      delSessionBtn.setAttribute('data-history-session-id', session.id || '');
+      delSessionBtn.innerHTML = '<svg class="icon icon--sm" aria-hidden="true"><use href="#i-trash"/></svg><span>Hapus Sesi</span>';
+      side.appendChild(delSessionBtn);
+      head.appendChild(side);
+      article.appendChild(head);
+
+      var body = document.createElement('div');
+      body.className = 'history-session__body';
+      body.id = 'history-session-body-' + index;
+      body.hidden = !expanded;
+      if (activities.length) {
+        var tableWrap = document.createElement('div');
+        tableWrap.className = 'history-table-wrap table-scroll';
+        var table = document.createElement('table');
+        table.className = 'data-table history-table';
+        var thead = document.createElement('thead');
+        thead.innerHTML = '<tr><th>Waktu Backup</th><th>Sumber &amp; Ringkasan</th><th>Verifikasi</th><th>XML</th><th class="num">Aksi</th></tr>';
+        table.appendChild(thead);
+        var tbody = document.createElement('tbody');
+        activities.forEach(function (rec) { tbody.appendChild(buildHistoryRow(rec)); });
+        table.appendChild(tbody);
+        tableWrap.appendChild(table);
+        body.appendChild(tableWrap);
+      } else {
+        var empty = document.createElement('p');
+        empty.className = 'history-session__empty';
+        empty.textContent = 'Belum ada backup pada sesi ini. Perubahan data yang nyata akan tercatat otomatis di sini.';
+        body.appendChild(empty);
+      }
+      article.appendChild(body);
+      dom.historySessions.appendChild(article);
+    });
   }
 
   async function refreshHistoryList() {
-    if (!dom.historyTableBody) return;
+    if (!dom.historySessions) return;
     if (!History || !Storage || !Storage.supported()) {
       updateHistoryNavCount(0);
       if (dom.historyMetaPills) {
@@ -4939,19 +5151,21 @@
         dom.historyEmpty.hidden = false;
         dom.historyEmpty.textContent = 'IndexedDB tidak tersedia di browser ini, sehingga snapshot histori tidak dapat disimpan.';
       }
-      dom.historyTableBody.innerHTML = '';
-      var unavailableTable = dom.historyTableBody.closest('table');
-      if (unavailableTable) unavailableTable.hidden = true;
+      dom.historySessions.innerHTML = '';
       return;
     }
     if (state.history.listLoading) return;
     state.history.listLoading = true;
     try {
       var list = await History.listSnapshots();
+      var sessions = History.listSessions ? await History.listSessions() : [];
       var stats = await History.stats();
+      state.history.snapshots = list;
+      state.history.sessions = sessions;
+      state.history.sessionId = History.getActiveSessionId ? History.getActiveSessionId() : state.history.sessionId;
       updateHistoryNavCount(list.length);
-      renderHistoryMeta(stats, list);
-      renderHistoryTable(list);
+      renderHistoryMeta(stats, list, sessions);
+      renderHistorySessions(sessions, list);
     } catch (error) {
       if (dom.historyMetaPills) {
         dom.historyMetaPills.innerHTML = '';
@@ -4999,6 +5213,7 @@
       }
       pill(triggerShortLabel(meta.trigger), 'pill--teal');
       pill(meta.triggerLabel || triggerShortLabel(meta.trigger), 'pill--muted');
+      pill('Sesi: ' + (meta.sessionId || '—'), 'pill--muted');
       if (meta.compressionFallback) pill('Fallback raw — CompressionStream tidak tersedia', 'pill--warn');
       else if (meta.encoding === 'gzip') {
         var ratio = meta.originalSize > 0 ? Math.max(0, Math.round((1 - meta.compressedSize / meta.originalSize) * 100)) : 0;
@@ -5369,6 +5584,10 @@
       if (isSettingsOpen()) closeSettingsSafely();
 
       resetSession({ keepLogs: true });
+      state.excelIsSample = false;
+      state.excelSampleEdited = false;
+      state.directIsSample = false;
+      state.directSampleEdited = false;
       var restoredRows = [];
       var srcRows = payload.source && Array.isArray(payload.source.rows) ? payload.source.rows : [];
       for (var i = 0; i < srcRows.length; i++) {
@@ -5401,8 +5620,164 @@
     }
   }
 
+  function findHistorySnapshot(id) {
+    var list = state.history.snapshots || [];
+    for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i];
+    if (state.history.currentDetail && state.history.currentDetail.meta && state.history.currentDetail.meta.id === id) {
+      return state.history.currentDetail.meta;
+    }
+    return null;
+  }
+
+  function findHistorySession(id) {
+    var list = state.history.sessions || [];
+    for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i];
+    return null;
+  }
+
+  function summarizeSnapshotTriggers(records) {
+    var counts = {};
+    (records || []).forEach(function (rec) {
+      var label = rec.triggerLabel || triggerShortLabel(rec.trigger);
+      counts[label] = (counts[label] || 0) + 1;
+    });
+    var entries = Object.keys(counts).map(function (label) { return label + ' (' + counts[label] + ')'; });
+    return entries.slice(0, 6).join(', ') + (entries.length > 6 ? ', …' : '');
+  }
+
+  function latestSnapshotSource(records) {
+    if (!records || !records.length) return '';
+    var rec = records[0];
+    var src = rec.source || {};
+    return sourceKindLabel(src.kind) + (src.name ? ' — ' + src.name : '') + ' · ' + Core.formatInteger(src.rowCount || 0) + ' baris';
+  }
+
+  function resetHistoryDeleteDialogState() {
+    state.history.deleteTarget = null;
+    state.history.deleteBusy = false;
+    if (dom.historyDeleteCancel) dom.historyDeleteCancel.disabled = false;
+    if (dom.historyDeleteOk) {
+      dom.historyDeleteOk.disabled = false;
+      var label = dom.historyDeleteOk.querySelector('span');
+      if (label) label.textContent = 'Hapus';
+    }
+  }
+
+  function latestSnapshotTime(records) {
+    var max = 0;
+    (records || []).forEach(function (rec) { if ((rec.createdAt || 0) > max) max = rec.createdAt || 0; });
+    return max;
+  }
+
+  function earliestSnapshotTime(records) {
+    var min = 0;
+    (records || []).forEach(function (rec) {
+      var ts = rec.createdAt || 0;
+      if (ts && (!min || ts < min)) min = ts;
+    });
+    return min;
+  }
+
+  function renderHistoryDeleteDialog(target) {
+    if (!target || !dom.historyDeleteDetails) return;
+    dom.historyDeleteDetails.innerHTML = '';
+    if (dom.historyDeleteKicker) dom.historyDeleteKicker.textContent = 'Konfirmasi hapus permanen';
+    if (target.type === 'snapshot') {
+      var meta = target.meta || {};
+      var src = meta.source || {};
+      var ver = meta.verification || {};
+      var xml = meta.xml || {};
+      if (dom.historyDeleteKicker) dom.historyDeleteKicker.textContent = 'Konfirmasi hapus snapshot';
+      if (dom.historyDeleteTitle) dom.historyDeleteTitle.textContent = 'Hapus snapshot backup?';
+      if (dom.historyDeleteObject) dom.historyDeleteObject.textContent = 'Snapshot · ' + (meta.triggerLabel || triggerShortLabel(meta.trigger));
+      if (dom.historyDeleteObjectSub) dom.historyDeleteObjectSub.textContent = 'ID snapshot: ' + (meta.id || target.id) + ' · Sesi: ' + (meta.sessionId || '—');
+      appendKv(dom.historyDeleteDetails, 'Waktu backup', formatDateTime(meta.createdAt));
+      appendKv(dom.historyDeleteDetails, 'Sumber data', sourceKindLabel(src.kind) + (src.name ? ' — ' + src.name : '') + ' · ' + Core.formatInteger(src.rowCount || 0) + ' baris' +
+        ((meta.summary && meta.summary.totalJvs) ? ' · ' + Core.formatInteger(meta.summary.totalJvs) + ' JV' : ''));
+      var verificationText = ver.done ? ((ver.errorCount || 0) > 0 ? Core.formatInteger(ver.errorCount) + ' error' : Core.formatInteger(ver.validJvs || 0) + ' JV valid') : 'Belum diverifikasi';
+      var xmlText = xml.created ? 'ZIP XML dibuat' : (xml.previewOnly ? 'Pratinjau XML' : 'Belum ada XML');
+      appendKv(dom.historyDeleteDetails, 'Status', verificationText + ' · ' + xmlText);
+      appendKv(dom.historyDeleteDetails, 'Ukuran snapshot', formatBytes(meta.compressedSize || 0) + ' terkompresi dari ' + formatBytes(meta.originalSize || 0));
+      appendKv(dom.historyDeleteDetails, 'Dampak', '1 snapshot dihapus permanen. Snapshot lain di sesi ini tidak terpengaruh.');
+      return;
+    }
+    if (target.type === 'session') {
+      var session = target.session || {};
+      var activities = target.activities || [];
+      var totalSize = 0;
+      activities.forEach(function (rec) { totalSize += Number(rec.compressedSize) || 0; });
+      if (dom.historyDeleteKicker) dom.historyDeleteKicker.textContent = 'Konfirmasi hapus sesi';
+      if (dom.historyDeleteTitle) dom.historyDeleteTitle.textContent = 'Hapus seluruh sesi backup?';
+      if (dom.historyDeleteObject) dom.historyDeleteObject.textContent = 'Sesi · ' + historySessionLabel(session);
+      if (dom.historyDeleteObjectSub) dom.historyDeleteObjectSub.textContent = 'ID sesi: ' + (session.id || target.id || '—');
+      appendKv(dom.historyDeleteDetails, 'Waktu mulai sesi', formatDateTime(session.startedAt));
+      appendKv(dom.historyDeleteDetails, 'Berakhir / aktivitas terakhir', formatDateTime(session.endedAt || session.lastUpdatedAt || session.startedAt));
+      appendKv(dom.historyDeleteDetails, 'Jumlah backup terdampak', activities.length + ' snapshot');
+      appendKv(dom.historyDeleteDetails, 'Ringkasan isi', summarizeSnapshotTriggers(activities) || 'Tidak ada snapshot di sesi ini');
+      appendKv(dom.historyDeleteDetails, 'Sumber data terakhir', latestSnapshotSource(activities) || '—');
+      appendKv(dom.historyDeleteDetails, 'Total ukuran terkompresi', formatBytes(totalSize));
+      appendKv(dom.historyDeleteDetails, 'Dampak', activities.length
+        ? activities.length + ' snapshot pada sesi ini dihapus permanen. Sesi lain tidak terpengaruh.'
+        : 'Sesi kosong ini dihapus permanen. Tidak ada snapshot yang terdampak.');
+      return;
+    }
+    var snapshots = state.history.snapshots || [];
+    var sessions = state.history.sessions || [];
+    var totalAll = 0;
+    snapshots.forEach(function (rec) { totalAll += Number(rec.compressedSize) || 0; });
+    if (dom.historyDeleteTitle) dom.historyDeleteTitle.textContent = 'Hapus seluruh histori backup?';
+    if (dom.historyDeleteObject) dom.historyDeleteObject.textContent = 'Seluruh histori backup';
+    if (dom.historyDeleteObjectSub) dom.historyDeleteObjectSub.textContent = sessions.length + ' sesi · ' + snapshots.length + ' snapshot';
+    var firstAt = earliestSnapshotTime(snapshots);
+    var lastAt = latestSnapshotTime(snapshots);
+    appendKv(dom.historyDeleteDetails, 'Rentang waktu backup', snapshots.length ? formatDateTime(firstAt) + ' — ' + formatDateTime(lastAt) : 'Belum ada snapshot');
+    appendKv(dom.historyDeleteDetails, 'Sesi terdampak', sessions.length + ' sesi');
+    appendKv(dom.historyDeleteDetails, 'Snapshot terdampak', snapshots.length + ' snapshot');
+    appendKv(dom.historyDeleteDetails, 'Ringkasan isi', summarizeSnapshotTriggers(snapshots) || 'Belum ada snapshot backup');
+    appendKv(dom.historyDeleteDetails, 'Sumber data terakhir', latestSnapshotSource(snapshots) || '—');
+    appendKv(dom.historyDeleteDetails, 'Total ukuran terkompresi', formatBytes(totalAll));
+    appendKv(dom.historyDeleteDetails, 'Dampak', sessions.length + ' sesi dan ' + snapshots.length + ' snapshot dihapus permanen. Sesi aktif dipertahankan sebagai sesi kosong.');
+  }
+
+  function openHistoryDeleteDialog(target) {
+    if (!dom.historyDeleteDialog || !target) return;
+    state.history.deleteTarget = target;
+    state.history.deleteBusy = false;
+    if (dom.historyDeleteCancel) dom.historyDeleteCancel.disabled = false;
+    if (dom.historyDeleteOk) {
+      dom.historyDeleteOk.disabled = false;
+      var label = dom.historyDeleteOk.querySelector('span');
+      if (label) label.textContent = 'Hapus';
+    }
+    renderHistoryDeleteDialog(target);
+    openDialog(dom.historyDeleteDialog);
+    setTimeout(function () {
+      if (dom.historyDeleteDialog && dom.historyDeleteDialog.open && dom.historyDeleteCancel) dom.historyDeleteCancel.focus();
+    }, 30);
+  }
+
+  function openHistoryDeleteForSnapshot(id) {
+    var rec = findHistorySnapshot(id);
+    if (!rec) return;
+    openHistoryDeleteDialog({ type: 'snapshot', id: id, meta: rec });
+  }
+
+  function openHistoryDeleteForSession(id) {
+    var session = findHistorySession(id);
+    if (!session) return;
+    var legacyId = (Storage && Storage.LEGACY_SESSION_ID) || 'sesi-lama-sebelum-pembaruan';
+    var activities = (state.history.snapshots || []).filter(function (rec) {
+      return (rec.sessionId || legacyId) === id;
+    });
+    openHistoryDeleteDialog({ type: 'session', id: id, session: session, activities: activities });
+  }
+
+  function openHistoryDeleteForAll() {
+    openHistoryDeleteDialog({ type: 'all' });
+  }
+
   async function deleteHistorySnapshot(id, quiet) {
-    if (!History) return;
+    if (!History) return false;
     try {
       await History.deleteSnapshot(id);
       if (state.history.currentId === id) {
@@ -5413,49 +5788,115 @@
       if (isSettingsOpen()) refreshIdbTree();
       addLog('HISTORI', 'Satu snapshot histori dihapus.', 'warn', { quiet: true });
       if (!quiet) showToast('Snapshot histori dihapus.');
+      return true;
     } catch (error) {
       showToast('Gagal menghapus snapshot: ' + (error && error.message ? error.message : String(error)));
+      return false;
     }
   }
 
-  function disarmHistoryClear() {
-    state.history.clearArmed = false;
-    clearTimeout(state.history.clearTimer);
-    state.history.clearTimer = null;
-    if (dom.historyClearBtn) {
-      dom.historyClearBtn.classList.remove('is-armed');
-      var label = dom.historyClearBtn.querySelector('span');
-      if (label) label.textContent = 'Bersihkan Semua';
+  async function deleteHistorySession(id, quiet) {
+    if (!History || !History.deleteSession) return false;
+    try {
+      var result = await History.deleteSession(id);
+      delete state.history.sessionToggles[id];
+      if (state.history.currentDetail && state.history.currentDetail.meta && state.history.currentDetail.meta.sessionId === id) {
+        state.history.currentId = null;
+        state.history.currentDetail = null;
+        if (dom.historyDetailDialog && dom.historyDetailDialog.open) dom.historyDetailDialog.close();
+      }
+      state.history.sessionId = History.getActiveSessionId ? History.getActiveSessionId() : null;
+      await refreshHistoryList();
+      if (isSettingsOpen()) refreshIdbTree();
+      addLog('HISTORI', 'Satu sesi histori backup dihapus (' + ((result && result.deletedSnapshots) || 0) + ' snapshot).', 'warn', { quiet: true });
+      if (!quiet) showToast('Sesi histori backup dihapus.');
+      return true;
+    } catch (error) {
+      showToast('Gagal menghapus sesi histori: ' + (error && error.message ? error.message : String(error)));
+      return false;
     }
   }
 
   async function clearAllHistory() {
-    if (!History) return;
+    if (!History) return false;
     try {
       await History.clearSnapshots();
-      disarmHistoryClear();
       state.history.currentId = null;
       state.history.currentDetail = null;
       state.history.dirty = false;
       state.history.lastResult = '';
+      state.history.sessionToggles = {};
+      state.history.sessionId = History.getActiveSessionId ? History.getActiveSessionId() : state.history.sessionId;
+      if (dom.historyDetailDialog && dom.historyDetailDialog.open) dom.historyDetailDialog.close();
       await refreshHistoryList();
       if (isSettingsOpen()) refreshIdbTree();
       addLog('HISTORI', 'Seluruh snapshot histori backup dihapus.', 'warn', { quiet: true });
       showToast('Semua snapshot histori berhasil dihapus.');
+      return true;
     } catch (error) {
       showToast('Gagal membersihkan histori: ' + (error && error.message ? error.message : String(error)));
+      return false;
     }
+  }
+
+  async function performHistoryDelete() {
+    var target = state.history.deleteTarget;
+    if (!target || state.history.deleteBusy) return;
+    var closeDetailAfter = target.type === 'snapshot' && dom.historyDetailDialog && dom.historyDetailDialog.open &&
+      state.history.currentId === target.id;
+    state.history.deleteBusy = true;
+    if (dom.historyDeleteCancel) dom.historyDeleteCancel.disabled = true;
+    if (dom.historyDeleteOk) {
+      dom.historyDeleteOk.disabled = true;
+      var okLabel = dom.historyDeleteOk.querySelector('span');
+      if (okLabel) okLabel.textContent = 'Menghapus…';
+    }
+    var success = false;
+    try {
+      if (target.type === 'snapshot') {
+        success = await deleteHistorySnapshot(target.id, true);
+        if (success) showToast('Snapshot histori dihapus.');
+      } else if (target.type === 'session') {
+        success = await deleteHistorySession(target.id, true);
+        if (success) showToast('Sesi histori backup dihapus.');
+      } else if (target.type === 'all') {
+        success = await clearAllHistory();
+      }
+    } finally {
+      state.history.deleteBusy = false;
+      if (dom.historyDeleteCancel) dom.historyDeleteCancel.disabled = false;
+      if (dom.historyDeleteOk) {
+        dom.historyDeleteOk.disabled = false;
+        var resetLabel = dom.historyDeleteOk.querySelector('span');
+        if (resetLabel) resetLabel.textContent = 'Hapus';
+      }
+    }
+    if (success && closeDetailAfter && dom.historyDetailDialog && dom.historyDetailDialog.open) dom.historyDetailDialog.close();
+    if (success && dom.historyDeleteDialog && dom.historyDeleteDialog.open) dom.historyDeleteDialog.close();
   }
 
   function handleHistoryAction(event) {
     var btn = event.target.closest ? event.target.closest('[data-history-action]') : null;
     if (!btn) return;
     var action = btn.getAttribute('data-history-action');
+    if (action === 'toggle-session') {
+      var sid = btn.getAttribute('data-history-session-id');
+      if (!sid) return;
+      var expanded = btn.getAttribute('aria-expanded') === 'true';
+      state.history.sessionToggles[sid] = !expanded;
+      renderHistorySessions(state.history.sessions, state.history.snapshots);
+      return;
+    }
+    if (action === 'delete-session') {
+      var sessionId = btn.getAttribute('data-history-session-id');
+      if (sessionId) openHistoryDeleteForSession(sessionId);
+      return;
+    }
     var id = btn.getAttribute('data-history-id');
     if (!id) return;
     if (action === 'view') openHistoryDetail(id);
     else if (action === 'restore') restoreHistorySnapshot(id);
-    else if (action === 'delete') deleteHistorySnapshot(id);
+    else if (action === 'delete') openHistoryDeleteForSnapshot(id);
   }
 
   /* ------------------------------------------------------------------ */
@@ -5760,10 +6201,13 @@
     updateStepper();
     state.initialized = true;
     startHistoryPeriodic();
-    if (History && History.seedLastHash) {
-      try { await History.seedLastHash(); } catch (seedError) { /* ignore */ }
+    if (History) {
+      try {
+        if (History.startSession) await History.startSession();
+        if (History.seedLastHash) await History.seedLastHash();
+      } catch (seedError) { /* ignore */ }
+      state.history.sessionId = History.getActiveSessionId ? History.getActiveSessionId() : null;
     }
-    scheduleHistorySnapshot('init', 'Sesi dibuka', { delay: 450 });
     finishLoader();
   }
 
@@ -5905,6 +6349,7 @@
     document.querySelectorAll('dialog').forEach(function (dialog) {
       dialog.addEventListener('click', function (event) {
         if (event.target !== dialog) return;
+        if (dialog === dom.historyDeleteDialog && state.history.deleteBusy) return;
         if (dialog === dom.settingsDialog) {
           applyAndCloseSettings();
           return;
@@ -5917,6 +6362,7 @@
       });
       dialog.querySelectorAll('[data-close-dialog]').forEach(function (btn) {
         btn.addEventListener('click', function () {
+          if (dialog === dom.historyDeleteDialog && state.history.deleteBusy) return;
           if (dialog === dom.settingsDialog) {
             applyAndCloseSettings();
             return;
@@ -6076,27 +6522,35 @@
     if (dom.historyRefreshBtn) dom.historyRefreshBtn.addEventListener('click', function () { refreshHistoryList(); showToast('Daftar histori disegarkan.'); });
     if (dom.historyClearBtn) {
       dom.historyClearBtn.addEventListener('click', function () {
-        if (!state.history.clearArmed) {
-          state.history.clearArmed = true;
-          dom.historyClearBtn.classList.add('is-armed');
-          var label = dom.historyClearBtn.querySelector('span');
-          if (label) label.textContent = 'Klik lagi untuk hapus semua';
-          showToast('Klik sekali lagi untuk menghapus seluruh snapshot histori.');
-          clearTimeout(state.history.clearTimer);
-          state.history.clearTimer = setTimeout(disarmHistoryClear, 4500);
-          return;
-        }
-        clearAllHistory();
+        openHistoryDeleteForAll();
       });
     }
-    if (dom.historyTableBody) dom.historyTableBody.addEventListener('click', handleHistoryAction);
+    if (dom.historySessions) dom.historySessions.addEventListener('click', handleHistoryAction);
     if (dom.historyDetailDeleteBtn) {
       dom.historyDetailDeleteBtn.addEventListener('click', function () {
         var id = state.history.currentId;
-        if (!id) return;
-        deleteHistorySnapshot(id).then(function () {
-          if (dom.historyDetailDialog && dom.historyDetailDialog.open) dom.historyDetailDialog.close();
-        });
+        if (id) openHistoryDeleteForSnapshot(id);
+      });
+    }
+    if (dom.historyDeleteCancel) {
+      dom.historyDeleteCancel.addEventListener('click', function () {
+        if (state.history.deleteBusy) return;
+        if (dom.historyDeleteDialog && dom.historyDeleteDialog.open) dom.historyDeleteDialog.close();
+      });
+    }
+    if (dom.historyDeleteOk) {
+      dom.historyDeleteOk.addEventListener('click', performHistoryDelete);
+    }
+    if (dom.historyDeleteDialog) {
+      dom.historyDeleteDialog.addEventListener('cancel', function (event) {
+        if (state.history.deleteBusy) {
+          event.preventDefault();
+          return;
+        }
+        resetHistoryDeleteDialogState();
+      });
+      dom.historyDeleteDialog.addEventListener('close', function () {
+        resetHistoryDeleteDialogState();
       });
     }
     if (dom.historyDetailRestoreBtn) {
@@ -6295,6 +6749,21 @@
       });
     }
     dom.clearLogBtn.addEventListener('click', clearLogView);
+
+    function flushHistoryActivity() {
+      if (!History || !History.touchSession) return;
+      try { History.touchSession(Date.now(), { immediate: true }); } catch (error) { /* ignore */ }
+    }
+    ['pointerdown', 'keydown'].forEach(function (eventName) {
+      document.addEventListener(eventName, function () {
+        if (!History || !History.touchSession) return;
+        try { History.touchSession(); } catch (error) { /* ignore */ }
+      }, { passive: true });
+    });
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'hidden') flushHistoryActivity();
+    });
+    window.addEventListener('pagehide', flushHistoryActivity);
 
     window.addEventListener('beforeunload', function () {
       clearTimeout(state.skyTimer);

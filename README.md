@@ -34,7 +34,7 @@ Aplikasi web statis untuk mengonversi tabel jurnal dari template Excel `.xlsx` a
 - **Pratinjau terpadu**: pratinjau data dan XML tampil otomatis di bagian Unggah & Verifikasi setelah verifikasi selesai. Tersedia tab Data dan XML, opsi **Pretty Print XML**, serta lazy-load bertahap untuk baris data maupun blok JV XML saat area pratinjau digulir (ditambah tombol muat bertahap/semua).
 - **Pemecahan batch & ZIP terpisah**: XML dipecah menjadi `batch_001.xml`, `batch_002.xml`, dst. sesuai *Maks. JV per File*, lalu dikemas ke satu arsip ZIP. Tombol **Proses ZIP XML** berubah menjadi progress bar beranimasi, dan tombol **Download** baru tersedia setelah arsip selesai dibuat. Nama file dapat diatur lewat dialog dengan token default `{tanggal}`, `{waktu}`, `{jumlah_jv}`, dan `{jumlah_file}`; tombol **Simpan ke Perangkat** baru muncul setelah nama file valid. Validasi Windows memblokir karakter `<>:"/\|?*`, karakter kontrol, spasi/titik di akhir, nama reserved, serta memastikan ekstensi `.zip`. Arsip yang sama dapat diunduh ulang dengan nama berbeda tanpa memproses ulang.
 - **Log notification widget**: ikon lonceng di samping Pengaturan/Panduan menampilkan log proses terkini, bergetar singkat saat ada log baru, dan menyimpan riwayat di IndexedDB.
-- **Histori backup terkompresi**: snapshot otomatis dibuat setelah perubahan data (debounce ±800 ms), berkala saat perubahan aktif, serta sebelum dan sesudah proses pembuatan XML. Snapshot identik berturut-turut dilewati. Payload berisi parameter Accurate, baris input/sumber (Excel atau input langsung), hasil verifikasi, serta metadata dan konten XML yang tersedia (pratinjau atau batch pertama hasil ekspor). Retensi gabungan maksimum **50 snapshot / 100 MB** dengan pemangkasan snapshot tertua otomatis. Dari panel **Histori Backup** pengguna dapat **Lihat**, **Pulihkan** (menyalin baris ke Input Langsung beserta parameter Accurate), **Hapus**, dan **Bersihkan Semua**.
+- **Histori backup terkompresi per sesi**: setiap kali aplikasi dibuka, dimuat ulang, atau tab baru dibuka, sesi baru dibuat dan ditampilkan paling atas bersama waktu mulai serta aktivitas terakhir/berakhir. Snapshot otomatis hanya dibuat saat state data benar-benar berubah (debounce ±800 ms), saat verifikasi, berkala selama perubahan aktif, serta sebelum dan sesudah proses pembuatan XML; snapshot identik berturut-turut dilewati. Data contoh Excel maupun Input Langsung tidak membentuk snapshot ketika dimuat, dilihat, atau diverifikasi tanpa diedit, sedangkan input pengguna dicatat saat dibuat, diubah, diverifikasi, atau dihapus. Payload berisi parameter Accurate, baris input/sumber, hasil verifikasi, serta metadata dan konten XML yang tersedia. Retensi gabungan maksimum **50 snapshot / 100 MB** lintas sesi dengan pemangkasan snapshot tertua otomatis. Dari panel **Histori Backup** pengguna dapat **Lihat**, **Pulihkan** (menyalin baris ke Input Langsung beserta parameter Accurate), **Hapus** snapshot, **Hapus Sesi**, dan **Bersihkan Semua**; semua aksi hapus memakai dialog konfirmasi permanen yang merinci objek, waktu, dampak, ukuran, dan peringatan.
 - **Kompresi di Web Worker**: serialisasi JSON, hashing, dan kompresi gzip (`CompressionStream`) snapshot dijalankan di `js/history-worker.js` agar UI tidak membeku saat data besar. Jika `CompressionStream` atau worker tidak tersedia, snapshot tetap disimpan dalam format `raw` dan ditandai sebagai **Fallback raw (non-gzip)**. Detail snapshot juga menyatakan bahwa modul/format impor **rekening koran belum tersedia** pada versi ini.
 - **Tentang Aplikasi dinamis**: nama, tagline, versi, build, deskripsi, daftar fitur, teknologi, penulis, lisensi, dan tautan repositori dibaca dari `app-meta.json` (dengan fallback lokal), termasuk status Service Worker, nama cache aktif, dan tombol pemasangan aplikasi.
 - **PWA installable & offline-ready**: `manifest.webmanifest`, logo orisinal, ikon 192/512 (termasuk maskable), `favicon.svg`, dan `apple-touch-icon` disediakan lokal. Service Worker (`service-worker.js`) mem-precache app shell, SheetJS, manifest, metadata, logo, dan ikon; dokumen HTML serta `app-meta.json` memakai strategi **network-first** dengan fallback cache, sedangkan aset lain **cache-first**. Nama cache mengikuti `version` + `build` dari `app-meta.json` secara otomatis dan cache lama dibersihkan saat aktivasi. Service Worker didaftarkan otomatis, memperbarui diri saat aplikasi kembali terlihat, dan tombol **Pasang** muncul saat browser menawarkan instalasi.
@@ -47,7 +47,7 @@ Aplikasi web statis untuk mengonversi tabel jurnal dari template Excel `.xlsx` a
 
 ### Tangkapan layar
 
-Perbandingan **sebelum** (`docs/screenshots/before/`) dan **sesudah** (`docs/screenshots/after/`) untuk desktop 1440×1000 dan mobile 390×844, termasuk halaman Tentang Aplikasi dan Histori Backup yang baru.
+Perbandingan **sebelum** (`docs/screenshots/before/`) dan **sesudah** (`docs/screenshots/after/`) untuk desktop 1440×900 dan mobile 390×844, termasuk halaman Tentang Aplikasi dan Histori Backup yang baru.
 
 | Halaman utama desktop — sebelum | Halaman utama desktop — sesudah |
 | --- | --- |
@@ -61,9 +61,13 @@ Perbandingan **sebelum** (`docs/screenshots/before/`) dan **sesudah** (`docs/scr
 | --- | --- |
 | ![Tema sebelum](docs/screenshots/before/desktop-settings-theme.png) | ![Tema sesudah](docs/screenshots/after/desktop-settings-theme.png) |
 
-| Histori Backup terkompresi (baru) | Detail snapshot & pemulihan (baru) |
+| Histori Backup desktop — sebelum | Histori Backup per sesi — sesudah |
 | --- | --- |
-| ![Histori Backup](docs/screenshots/after/desktop-settings-history.png) | ![Detail histori](docs/screenshots/after/desktop-history-detail.png) |
+| ![Histori Backup sebelum](docs/screenshots/before/backup-history-desktop.png) | ![Histori Backup sesudah](docs/screenshots/after/backup-history-desktop.png) |
+
+| Dialog konfirmasi hapus snapshot | Detail snapshot & pemulihan |
+| --- | --- |
+| ![Dialog hapus snapshot](docs/screenshots/after/backup-delete-dialog-desktop.png) | ![Detail histori](docs/screenshots/after/desktop-history-detail.png) |
 
 | Tentang Aplikasi & status PWA (baru) | Informasi IndexedDB — sesudah |
 | --- | --- |
@@ -77,9 +81,13 @@ Perbandingan **sebelum** (`docs/screenshots/before/`) dan **sesudah** (`docs/scr
 | --- | --- |
 | ![Mobile utama sebelum](docs/screenshots/before/mobile-main.png) | ![Mobile utama sesudah](docs/screenshots/after/mobile-main.png) |
 
-| Mobile Histori Backup | Mobile Detail Histori | Mobile Tentang Aplikasi |
-| --- | --- | --- |
-| ![Mobile histori](docs/screenshots/after/mobile-settings-history.png) | ![Mobile detail histori](docs/screenshots/after/mobile-history-detail.png) | ![Mobile tentang](docs/screenshots/after/mobile-settings-about.png) |
+| Mobile Histori Backup — sebelum | Mobile Histori Backup per sesi — sesudah |
+| --- | --- |
+| ![Mobile histori sebelum](docs/screenshots/before/backup-history-mobile.png) | ![Mobile histori sesudah](docs/screenshots/after/backup-history-mobile.png) |
+
+| Mobile dialog konfirmasi hapus | Mobile Detail Histori | Mobile Tentang Aplikasi |
+| --- | --- |
+| ![Mobile dialog hapus](docs/screenshots/after/backup-delete-dialog-mobile.png) | ![Mobile detail histori](docs/screenshots/after/mobile-history-detail.png) | ![Mobile tentang](docs/screenshots/after/mobile-settings-about.png) |
 
 Tangkapan layar pengaturan lain tersedia di folder yang sama: `desktop-settings-idb.png`, `mobile-settings-branch.png`, `mobile-settings-theme.png`, `mobile-settings-idb.png`, dan `mobile-settings-danger.png` (masing-masing juga memiliki versi `before`).
 
@@ -119,7 +127,11 @@ Tabel **input langsung** di halaman Unggah & Verifikasi menerima kolom yang sama
 
 - Setiap snapshot menyimpan parameter Accurate (cabang, `EximID`, `Starting ID`, `Maks. JV/File`, pengaturan), baris input/sumber beserta nomor barisnya, ringkasan verifikasi dan daftar error (hingga 300 entri), serta metadata XML (pratinjau pra-ekspor atau batch XML pertama pasca-ekspor, dipotong agar tetap ringan).
 - Payload diserialisasi dan dikompresi di Web Worker (`js/history-worker.js`) memakai `CompressionStream('gzip')`; bila tidak tersedia atau gagal, snapshot disimpan apa adanya (`raw`) dengan penanda fallback. Dekompresi juga berjalan di worker dengan fallback main thread.
-- Batas retensi adalah 50 entri **atau** total 100 MB ukuran terkompresi, mana pun yang tercapai lebih dulu; snapshot tertua dipangkas otomatis. Snapshot dengan hash identik berturut-turut tidak disimpan dua kali.
+- Setiap sesi memiliki ID unik, `startedAt`, serta `endedAt`/`lastUpdatedAt` yang diperbarui saat aktivitas, penyimpanan snapshot, dan flush `pagehide`/`visibilitychange` dengan throttle. Sesi kosong tetap ditampilkan; pembersihan sesi kosong berlebih dilakukan otomatis tanpa menghapus sesi aktif.
+- Database IndexedDB naik ke versi 3 dengan store `historySessions`. Snapshot lama dari versi 2 dimigrasikan otomatis ke sesi bertanda **Sesi lama (sebelum pembaruan)** tanpa kehilangan payload.
+- Data contoh (Excel maupun Input Langsung) dilacak terpisah per sumber; selama belum diedit, pemicu snapshot ditekan. Mengubah, menambah, menghapus baris, mengosongkan input, atau memverifikasi data yang sudah diedit akan membuat snapshot; hash state mencakup payload data, hasil verifikasi, XML, parameter, dan status sampel.
+- Batas retensi adalah 50 entri **atau** total 100 MB ukuran terkompresi lintas sesi, mana pun yang tercapai lebih dulu; snapshot tertua dipangkas otomatis dan sesi yang kosong karena pemangkasan dibersihkan. Snapshot dengan hash identik berturut-turut tidak disimpan dua kali.
+- Penghapusan snapshot, sesi, dan seluruh histori memakai dialog konfirmasi permanen dengan ringkasan objek, waktu, dampak, ukuran, peringatan, tombol **Batal**/**Hapus**, dukungan `Esc`, dan tata letak responsif. Menghapus sesi aktif atau **Bersihkan Semua** mempertahankan sesi aktif baru/kosong agar aktivitas berikutnya tetap terkelompok.
 - **Pemulihan** menyalin seluruh baris snapshot ke tab **Input Langsung** dan mengembalikan parameter Accurate ke formulir, lalu pengguna dapat menekan **Verifikasi Data** untuk memproses ulang. XML lengkap tidak dipulihkan otomatis sebagai arsip ZIP; gunakan pratinjau/unduh XML di detail snapshot atau ekspor ulang.
 - **Rekening koran belum tersedia**: versi ini belum memiliki modul maupun format impor rekening koran, sehingga tidak ada data rekening koran yang dapat disimpan atau dipulihkan. Detail histori menampilkan status tersebut secara eksplisit.
 
@@ -132,8 +144,8 @@ manifest.webmanifest   Manifest Web App instalabel
 service-worker.js      Precaching berversi + network-first HTML/metadata + cache fallback
 css/styles.css         Gaya responsif, glassmorphism ringan, tema gelap/terang, kartu histori mobile
 js/core.js             Mesin verifikasi, parser XML Accurate 5, rekomendasi batch, validasi nama ZIP, dan generator XML (dipakai worker & Node)
-js/storage.js          Lapisan IndexedDB v2: pengaturan, log, metadata sesi, histori + payload terkompresi, dump TreeView
-js/history.js          Koordinator snapshot: deduplikasi hash, pemanggilan worker, retensi, pemulihan
+js/storage.js          Lapisan IndexedDB v3: pengaturan, log, metadata sesi, sesi histori, histori + payload terkompresi, migrasi lama, dump TreeView
+js/history.js          Koordinator snapshot: sesi aktif, touch throttle, deduplikasi hash, pemanggilan worker, retensi, pemulihan
 js/history-worker.js   Worker kompresi/dekompresi gzip dan hashing snapshot
 js/worker.js           Worker: baca file, verifikasi, susun batch XML, ZIP (STORE/DEFLATE)
 js/app.js              Controller UI: alur satu halaman, input langsung, verifikasi, pratinjau, histori, PWA, tema, log, laporan PDF

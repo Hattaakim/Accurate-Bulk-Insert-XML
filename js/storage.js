@@ -9,10 +9,12 @@
   'use strict';
 
   var DB_NAME = 'akuratxml';
-  var DB_VERSION = 2;
+  var DB_VERSION = 3;
   var LOG_LIMIT = 250;
   var HISTORY_LIMIT = 50;
   var HISTORY_MAX_BYTES = 100 * 1024 * 1024;
+  var LEGACY_SESSION_ID = 'sesi-lama-sebelum-pembaruan';
+  var EMPTY_SESSION_LIMIT = 50;
   var dbPromise = null;
 
   function supported() {
@@ -47,15 +49,65 @@
         if (!db.objectStoreNames.contains('historyData')) {
           db.createObjectStore('historyData', { keyPath: 'id' });
         }
+        if (!db.objectStoreNames.contains('historySessions')) {
+          db.createObjectStore('historySessions', { keyPath: 'id' });
+        }
       };
       request.onsuccess = function () { resolve(request.result); };
       request.onerror = function () { reject(request.error || new Error('Gagal membuka IndexedDB.')); };
       request.onblocked = function () { reject(new Error('IndexedDB diblokir oleh tab lain.')); };
+    }).then(async function (db) {
+      try {
+        await migrateLegacyHistory(db);
+      } catch (error) {
+        /* Migration is idempotent; keep the database usable and retry next open. */
+      }
+      return db;
     }).catch(function (error) {
       dbPromise = null;
       throw error;
     });
     return dbPromise;
+  }
+
+  function dbGetAll(db, storeName) {
+    var tx = db.transaction(storeName, 'readonly');
+    return requestResult(tx.objectStore(storeName).getAll()).then(function (records) { return records || []; });
+  }
+
+  async function migrateLegacyHistory(db) {
+    var records = await dbGetAll(db, 'history');
+    var missing = records.filter(function (rec) { return !rec.sessionId; });
+    if (!missing.length) return;
+    var sessions = await dbGetAll(db, 'historySessions');
+    var legacy = sessions.filter(function (sess) { return sess.id === LEGACY_SESSION_ID; })[0];
+    missing.sort(function (a, b) { return (a.createdAt || 0) - (b.createdAt || 0); });
+    var firstAt = missing[0].createdAt || Date.now();
+    var lastAt = missing[missing.length - 1].createdAt || firstAt;
+    if (!legacy) {
+      legacy = {
+        id: LEGACY_SESSION_ID,
+        label: 'Sesi lama (sebelum pembaruan)',
+        legacy: true,
+        startedAt: firstAt,
+        endedAt: lastAt,
+        lastUpdatedAt: lastAt,
+        createdAt: firstAt,
+        updatedAt: lastAt
+      };
+    } else {
+      legacy.startedAt = Math.min(Number(legacy.startedAt) || firstAt, firstAt);
+      legacy.endedAt = Math.max(Number(legacy.endedAt) || lastAt, lastAt);
+      legacy.lastUpdatedAt = Math.max(Number(legacy.lastUpdatedAt) || lastAt, lastAt);
+      legacy.updatedAt = Date.now();
+    }
+    var tx = db.transaction(['history', 'historySessions'], 'readwrite');
+    var historyStore = tx.objectStore('history');
+    missing.forEach(function (rec) {
+      historyStore.put(Object.assign({}, rec, { sessionId: legacy.id }));
+    });
+    tx.objectStore('historySessions').put(legacy);
+    await transactionDone(tx);
   }
 
   function requestResult(request) {
@@ -210,12 +262,13 @@
 
   async function resetAll() {
     var db = await open();
-    var tx = db.transaction(['settings', 'logs', 'sessions', 'history', 'historyData'], 'readwrite');
+    var tx = db.transaction(['settings', 'logs', 'sessions', 'history', 'historyData', 'historySessions'], 'readwrite');
     tx.objectStore('settings').clear();
     tx.objectStore('logs').clear();
     tx.objectStore('sessions').clear();
     tx.objectStore('history').clear();
     tx.objectStore('historyData').clear();
+    tx.objectStore('historySessions').clear();
     await transactionDone(tx);
   }
 
@@ -232,25 +285,128 @@
   async function pruneHistory(db, limits) {
     var maxEntries = (limits && limits.maxEntries) || HISTORY_LIMIT;
     var maxBytes = (limits && limits.maxBytes) || HISTORY_MAX_BYTES;
-    var tx = db.transaction(['history', 'historyData'], 'readwrite');
+    var tx = db.transaction(['history', 'historyData', 'historySessions'], 'readwrite');
     var metaStore = tx.objectStore('history');
     var dataStore = tx.objectStore('historyData');
+    var sessionStore = tx.objectStore('historySessions');
     var records = await requestResult(metaStore.getAll());
     records.sort(function (a, b) { return (a.createdAt || 0) - (b.createdAt || 0); });
     var total = 0;
     for (var i = 0; i < records.length; i++) total += Number(records[i].compressedSize) || 0;
     var pruned = 0;
     var idx = 0;
+    var touchedSessions = {};
     while (idx < records.length && (records.length - idx > maxEntries || total > maxBytes)) {
       var victim = records[idx];
       metaStore.delete(victim.id);
       dataStore.delete(victim.id);
+      if (victim.sessionId) touchedSessions[victim.sessionId] = true;
       total -= Number(victim.compressedSize) || 0;
       pruned++;
       idx++;
     }
+    if (pruned > 0) {
+      var keepSessionId = limits && limits.keepSessionId;
+      var remainingSessions = {};
+      for (var r = idx; r < records.length; r++) {
+        if (records[r].sessionId) remainingSessions[records[r].sessionId] = true;
+      }
+      Object.keys(touchedSessions).forEach(function (sessionId) {
+        if (sessionId !== keepSessionId && !remainingSessions[sessionId]) sessionStore.delete(sessionId);
+      });
+    }
     await transactionDone(tx);
     return { pruned: pruned, totalBytes: total, remaining: records.length - pruned };
+  }
+
+  async function putHistorySession(session) {
+    var now = Date.now();
+    var record = Object.assign({
+      id: String(session && session.id ? session.id : ''),
+      startedAt: now,
+      endedAt: now,
+      lastUpdatedAt: now,
+      createdAt: now,
+      updatedAt: now,
+      legacy: false
+    }, session || {});
+    if (!record.id) throw new Error('ID sesi histori wajib diisi.');
+    await putRecord('historySessions', record);
+    return record;
+  }
+
+  async function getHistorySession(id) {
+    var db = await open();
+    var tx = db.transaction('historySessions', 'readonly');
+    var record = await requestResult(tx.objectStore('historySessions').get(id));
+    return record || null;
+  }
+
+  async function listHistorySessions() {
+    var records = await getAll('historySessions');
+    records.sort(function (a, b) {
+      var diff = (b.startedAt || 0) - (a.startedAt || 0);
+      if (diff) return diff;
+      return String(b.id || '').localeCompare(String(a.id || ''));
+    });
+    return records;
+  }
+
+  async function touchHistorySession(id, ts) {
+    var when = Number(ts) > 0 ? Number(ts) : Date.now();
+    var db = await open();
+    var tx = db.transaction('historySessions', 'readwrite');
+    var store = tx.objectStore('historySessions');
+    var session = await requestResult(store.get(id));
+    if (!session) {
+      await transactionDone(tx);
+      return null;
+    }
+    session.endedAt = Math.max(Number(session.endedAt) || 0, when);
+    session.lastUpdatedAt = Math.max(Number(session.lastUpdatedAt) || 0, when);
+    session.updatedAt = Date.now();
+    store.put(session);
+    await transactionDone(tx);
+    return session;
+  }
+
+  async function deleteHistorySession(id) {
+    var db = await open();
+    var tx = db.transaction(['history', 'historyData', 'historySessions'], 'readwrite');
+    var metaStore = tx.objectStore('history');
+    var dataStore = tx.objectStore('historyData');
+    var records = await requestResult(metaStore.getAll());
+    var removed = 0;
+    records.forEach(function (rec) {
+      if (rec.sessionId !== id) return;
+      metaStore.delete(rec.id);
+      dataStore.delete(rec.id);
+      removed++;
+    });
+    tx.objectStore('historySessions').delete(id);
+    await transactionDone(tx);
+    return { deletedSnapshots: removed };
+  }
+
+  async function pruneEmptyHistorySessions(keepId, maxEmpty) {
+    var limit = Number(maxEmpty) > 0 ? Number(maxEmpty) : EMPTY_SESSION_LIMIT;
+    var db = await open();
+    var records = await dbGetAll(db, 'history');
+    var sessions = await dbGetAll(db, 'historySessions');
+    var counts = {};
+    records.forEach(function (rec) {
+      if (rec.sessionId) counts[rec.sessionId] = (counts[rec.sessionId] || 0) + 1;
+    });
+    var empties = sessions.filter(function (sess) {
+      return sess.id !== keepId && !counts[sess.id];
+    }).sort(function (a, b) { return (a.startedAt || 0) - (b.startedAt || 0); });
+    if (empties.length <= limit) return 0;
+    var victims = empties.slice(0, empties.length - limit);
+    var tx = db.transaction('historySessions', 'readwrite');
+    var store = tx.objectStore('historySessions');
+    victims.forEach(function (sess) { store.delete(sess.id); });
+    await transactionDone(tx);
+    return victims.length;
   }
 
   async function addHistory(meta, data, limits) {
@@ -298,19 +454,36 @@
     await transactionDone(tx);
   }
 
-  async function clearHistory() {
+  async function clearHistory(keepSessionId) {
     var db = await open();
-    var tx = db.transaction(['history', 'historyData'], 'readwrite');
-    tx.objectStore('history').clear();
-    tx.objectStore('historyData').clear();
+    var tx = db.transaction(['history', 'historyData', 'historySessions'], 'readwrite');
+    var metaStore = tx.objectStore('history');
+    var dataStore = tx.objectStore('historyData');
+    var sessionStore = tx.objectStore('historySessions');
+    var records = await requestResult(metaStore.getAll());
+    records.forEach(function (rec) {
+      metaStore.delete(rec.id);
+      dataStore.delete(rec.id);
+    });
+    var sessions = await requestResult(sessionStore.getAll());
+    sessions.forEach(function (sess) {
+      if (!keepSessionId || sess.id !== keepSessionId) sessionStore.delete(sess.id);
+    });
     await transactionDone(tx);
   }
 
   async function getHistoryStats() {
     var records = await listHistory();
+    var sessions = await listHistorySessions();
     var total = 0;
     for (var i = 0; i < records.length; i++) total += Number(records[i].compressedSize) || 0;
-    return { count: records.length, totalBytes: total, limit: HISTORY_LIMIT, maxBytes: HISTORY_MAX_BYTES };
+    return {
+      count: records.length,
+      sessionCount: sessions.length,
+      totalBytes: total,
+      limit: HISTORY_LIMIT,
+      maxBytes: HISTORY_MAX_BYTES
+    };
   }
 
   /* ------------------------------------------------------------------ */
@@ -373,7 +546,7 @@
   /* ------------------------------------------------------------------ */
   async function dump() {
     var db = await open();
-    var names = ['settings', 'logs', 'sessions', 'history', 'historyData'];
+    var names = ['settings', 'logs', 'sessions', 'historySessions', 'history', 'historyData'];
     var stores = [];
     for (var i = 0; i < names.length; i++) {
       var name = names[i];
@@ -401,6 +574,7 @@
       var records = await getAll(name);
       records.sort(function (a, b) {
         if (name === 'logs') return (b.id || 0) - (a.id || 0);
+        if (name === 'historySessions') return (b.startedAt || 0) - (a.startedAt || 0);
         var ka = name === 'history' || name === 'historyData' ? (a.id || '') : (a.key || '');
         var kb = name === 'history' || name === 'historyData' ? (b.id || '') : (b.key || '');
         if (name === 'history' || name === 'historyData') return kb < ka ? -1 : kb > ka ? 1 : 0;
@@ -420,7 +594,7 @@
               }
             };
           }
-          if (name === 'history') {
+          if (name === 'history' || name === 'historySessions') {
             return { key: String(rec.id || ''), value: rec };
           }
           return {
@@ -459,6 +633,13 @@
     deleteHistory: deleteHistory,
     clearHistory: clearHistory,
     getHistoryStats: getHistoryStats,
+    putHistorySession: putHistorySession,
+    getHistorySession: getHistorySession,
+    listHistorySessions: listHistorySessions,
+    touchHistorySession: touchHistorySession,
+    deleteHistorySession: deleteHistorySession,
+    pruneEmptyHistorySessions: pruneEmptyHistorySessions,
+    LEGACY_SESSION_ID: LEGACY_SESSION_ID,
     dump: dump
   };
 });

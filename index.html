@@ -695,7 +695,7 @@
           <div class="settings-section__head">
             <div>
               <h3><span class="settings-icon" aria-hidden="true"><svg class="icon icon--sm"><use href="#i-clock"/></svg></span>Histori Backup Terkompresi</h3>
-              <p>Snapshot otomatis dibuat saat data berubah (debounce + berkala) serta sebelum dan sesudah proses XML. Payload disimpan gzip di IndexedDB dengan batas <strong>50 snapshot</strong> dan total <strong>100 MB</strong>; snapshot tertua dipangkas otomatis.</p>
+              <p>Backup dikelompokkan per sesi aplikasi dan hanya disimpan saat state data benar-benar berubah. Data contoh tidak di-backup saat dimuat/diverifikasi tanpa edit; input pengguna dicatat saat dibuat, diubah, diverifikasi, atau dihapus. Payload disimpan gzip di IndexedDB dengan batas <strong>50 snapshot</strong> dan total <strong>100 MB</strong>; snapshot tertua dipangkas otomatis.</p>
             </div>
             <div class="history-head-actions">
               <button class="btn btn--secondary btn--sm" id="historyRefreshBtn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg><span>Segarkan</span></button>
@@ -703,16 +703,9 @@
             </div>
           </div>
           <div class="history-meta" id="historyMetaPills"><span class="pill pill--muted pill--xs">Memuat…</span></div>
-          <div class="history-table-wrap table-scroll">
-            <table class="data-table history-table">
-              <thead>
-                <tr><th>Waktu Backup</th><th>Sumber &amp; Ringkasan</th><th>Verifikasi</th><th>XML</th><th class="num">Aksi</th></tr>
-              </thead>
-              <tbody id="historyTableBody"></tbody>
-            </table>
-            <p class="history-empty" id="historyEmpty" hidden>Belum ada snapshot histori. Perubahan data, unggah template, verifikasi, atau proses XML akan otomatis membuat backup terkompresi.</p>
-          </div>
-          <p class="settings-hint history-hint"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-info"/></svg><span>Pilih baris histori untuk membuka detail input, data Accurate, status verifikasi, serta pratinjau/unduh XML yang tersimpan. Data rekening koran ditampilkan sebagai metadata yang belum tersedia pada versi ini.</span></p>
+          <div class="history-sessions" id="historySessions"></div>
+          <p class="history-empty" id="historyEmpty" hidden>Belum ada sesi histori. Setiap kali aplikasi dibuka, sesi baru akan tercatat di sini.</p>
+          <p class="settings-hint history-hint"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-info"/></svg><span>Setiap sesi menampilkan ID unik, waktu mulai, serta aktivitas terakhir/berakhir. Pilih <strong>Lihat</strong> pada aktivitas untuk membuka detail input, data Accurate, status verifikasi, serta pratinjau/unduh XML yang tersimpan. Semua tombol hapus memakai dialog konfirmasi permanen. Data rekening koran ditampilkan sebagai metadata yang belum tersedia pada versi ini.</span></p>
         </section>
 
         <section class="settings-section settings-section--theme settings-pane" id="settingsPaneTheme" data-widget="theme" data-settings-pane="theme" role="tabpanel" aria-labelledby="settingsTabTheme" hidden>
@@ -1095,6 +1088,38 @@
         <button class="btn btn--danger btn--sm" id="historyDetailDeleteBtn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg><span>Hapus</span></button>
         <button class="btn btn--secondary btn--sm" id="historyDetailRestoreBtn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-reset"/></svg><span>Pulihkan Data</span></button>
         <button class="btn btn--primary btn--sm" type="button" data-close-dialog>Tutup</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- ============================ HISTORY DELETE CONFIRM DIALOG ============================ -->
+  <dialog class="modal modal--confirm-delete" id="historyDeleteDialog" aria-labelledby="historyDeleteTitle" aria-describedby="historyDeleteWarning">
+    <div class="modal__head">
+      <div>
+        <p class="modal__kicker" id="historyDeleteKicker">Konfirmasi hapus permanen</p>
+        <h2 id="historyDeleteTitle">Hapus backup?</h2>
+      </div>
+      <button class="icon-btn" type="button" data-close-dialog aria-label="Tutup konfirmasi hapus"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="modal__body history-delete">
+      <div class="history-delete__object">
+        <span class="history-delete__icon" aria-hidden="true"><svg class="icon"><use href="#i-trash"/></svg></span>
+        <div>
+          <strong id="historyDeleteObject">—</strong>
+          <span class="mono" id="historyDeleteObjectSub">—</span>
+        </div>
+      </div>
+      <dl class="history-kv" id="historyDeleteDetails"></dl>
+      <div class="history-delete__warning" id="historyDeleteWarning" role="alert">
+        <svg class="icon icon--sm" aria-hidden="true"><use href="#i-alert-triangle"/></svg>
+        <span>Penghapusan bersifat permanen dan tidak dapat dibatalkan. Data yang dihapus tidak dapat dipulihkan kembali.</span>
+      </div>
+    </div>
+    <div class="modal__foot">
+      <span class="modal__foot-note">Pastikan objek yang dipilih sudah benar.</span>
+      <div class="modal__foot-actions">
+        <button class="btn btn--secondary" id="historyDeleteCancel" type="button">Batal</button>
+        <button class="btn btn--danger" id="historyDeleteOk" type="button"><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg><span>Hapus</span></button>
       </div>
     </div>
   </dialog>

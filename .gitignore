@@ -1,7 +1,5 @@
 
 /screenshots/
-!docs/screenshots/
-!docs/screenshots/**
 
 *.log
 
@@ -20,3 +18,5 @@
 node_modules/
 
 screenshots/
+!docs/screenshots/
+!docs/screenshots/**
