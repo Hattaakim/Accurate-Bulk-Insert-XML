@@ -569,6 +569,8 @@ async function handleGenerate(msg) {
   var totalXmlBytes = 0;
   var totalArchiveBytes = 0;
   var lastTick = 0;
+  var xmlExcerpt = '';
+  var xmlExcerptLimit = 180000;
 
   for (var b = 0; b < batchCount; b++) {
     // Yield between batches so a "cancel" message can be handled promptly.
@@ -597,7 +599,10 @@ async function handleGenerate(msg) {
     }
     xmlChunks.push(Core.XML_FOOTER);
     var xmlName = 'batch_' + String(b + 1).padStart(width, '0') + '.xml';
-    var bytes = encoder.encode(xmlChunks.join(''));
+    var xmlText = xmlChunks.join('');
+    if (b === 0) xmlExcerpt = xmlText.slice(0, xmlExcerptLimit);
+    var bytes = encoder.encode(xmlText);
+    xmlText = null;
     xmlChunks = null;
 
     progress('archive', 1 + 92 * ((b + 0.9) / batchCount), 'Mengompresi ' + xmlName + '...');
@@ -672,8 +677,26 @@ async function handleGenerate(msg) {
     startingId: cfg.startingId,
     endingId: cfg.startingId + valid.length - 1,
     elapsedMs: elapsedMs,
-    generatedAt: now.getTime()
+    generatedAt: now.getTime(),
+    xmlExcerpt: xmlExcerpt,
+    xmlExcerptLimit: xmlExcerptLimit
   });
+}
+
+function handleSnapshotSource(msg) {
+  var reqId = msg.reqId;
+  var payload = { type: 'snapshotSource', reqId: reqId, rows: null, rowNumbers: null, meta: null, date1904: false, sheetName: '' };
+  if (pendingFile && pendingFile.rows) {
+    payload.rows = pendingFile.rows;
+    payload.rowNumbers = pendingFile.rowNumbers || [];
+    payload.meta = pendingFile.meta || sourceMeta || null;
+    payload.date1904 = !!pendingFile.date1904;
+    payload.sheetName = pendingFile.sheetName || '';
+  } else if (dataset) {
+    payload.rows = [];
+    payload.meta = sourceMeta || null;
+  }
+  post(payload);
 }
 
 /* ------------------------------------------------------------------ */
@@ -725,6 +748,8 @@ self.onmessage = function (event) {
     handlePreview(msg);
   } else if (msg.type === 'previewRows') {
     handlePreviewRows(msg);
+  } else if (msg.type === 'getSnapshotSource') {
+    handleSnapshotSource(msg);
   } else if (msg.type === 'generate') {
     handleGenerate(msg).catch(function (error) {
       if (error && error.code === 'CANCELLED') {
