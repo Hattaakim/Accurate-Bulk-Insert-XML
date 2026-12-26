@@ -538,7 +538,7 @@ function dosDateTime(date) {
 
 function timestampName(date) {
   function p(n) { return n < 10 ? '0' + n : String(n); }
-  return date.getFullYear() + p(date.getMonth() + 1) + p(date.getDate()) + '-' + p(date.getHours()) + p(date.getMinutes()) + p(date.getSeconds());
+  return date.getFullYear() + p(date.getMonth() + 1) + p(date.getDate()) + '_' + p(date.getHours()) + p(date.getMinutes()) + p(date.getSeconds());
 }
 
 async function handleGenerate(msg) {
@@ -653,7 +653,7 @@ async function handleGenerate(msg) {
   var allParts = zipParts.concat(centralParts, [eocd]);
   var blob = new Blob(allParts, { type: 'application/zip' });
   var elapsedMs = Date.now() - startedAt;
-  var filename = 'Accurate5_JV_' + timestampName(now) + '.zip';
+  var filename = Core.validateZipFileName('Accurate5_JV_{tanggal}_{waktu}', { now: now, jvCount: valid.length, batchCount: batchCount }).filename;
 
   progress('finalize', 100, 'Arsip ZIP siap diunduh.', log('SELESAI', 'Arsip ' + filename + ' siap · ' + formatBytes(blob.size) + ' (' + batchCount + ' XML, ' + Core.formatInteger(valid.length) + ' JV) dalam ' + (elapsedMs / 1000).toFixed(2).replace('.', ',') + ' dtk.', 'ok'));
 

@@ -792,6 +792,285 @@
   }
 
   /* ------------------------------------------------------------------ */
+  /* Accurate 5 XML import (last transaction XML → global parameters)    */
+  /* ------------------------------------------------------------------ */
+
+  function directChildElements(parent, tagName) {
+    if (!parent) return [];
+    var wanted = String(tagName).toUpperCase();
+    var out = [];
+    var children = parent.children || parent.childNodes || [];
+    for (var i = 0; i < children.length; i++) {
+      var node = children[i];
+      if (!node || node.nodeType !== 1) continue;
+      var name = String(node.localName || node.nodeName || node.tagName || '').toUpperCase();
+      if (name === wanted) out.push(node);
+    }
+    return out;
+  }
+
+  function directChildText(parent, tagName) {
+    var nodes = directChildElements(parent, tagName);
+    if (!nodes.length) return '';
+    var text = '';
+    for (var i = 0; i < nodes[0].childNodes.length; i++) {
+      var child = nodes[0].childNodes[i];
+      if (child.nodeType === 3 || child.nodeType === 4) text += child.nodeValue || '';
+    }
+    return text.trim();
+  }
+
+  function parseAccurateXml(xmlText) {
+    var errors = [];
+    var warnings = [];
+    var source = String(xmlText == null ? '' : xmlText).replace(/^\uFEFF/, '').trim();
+    if (!source) {
+      return { ok: false, errors: ['File XML kosong atau tidak berisi data.'], warnings: warnings, data: null };
+    }
+    if (typeof DOMParser === 'undefined') {
+      return { ok: false, errors: ['Browser tidak mendukung pembacaan XML (DOMParser tidak tersedia).'], warnings: warnings, data: null };
+    }
+    var doc;
+    try {
+      doc = new DOMParser().parseFromString(source, 'application/xml');
+    } catch (error) {
+      return { ok: false, errors: ['File XML tidak dapat dibaca: ' + (error && error.message ? error.message : String(error))], warnings: warnings, data: null };
+    }
+    var parserErrors = doc.getElementsByTagName('parsererror');
+    if (parserErrors && parserErrors.length) {
+      var detail = String(parserErrors[0].textContent || '').replace(/\s+/g, ' ').trim();
+      errors.push('Struktur XML tidak valid (tidak well-formed)' + (detail ? ': ' + detail.slice(0, 240) : '.'));
+      return { ok: false, errors: errors, warnings: warnings, data: null };
+    }
+    var root = doc.documentElement;
+    var rootName = root ? String(root.localName || root.nodeName || root.tagName || '') : '';
+    if (!root || rootName.toUpperCase() !== 'NMEXML') {
+      errors.push('Root tag harus <NMEXML>, ditemukan ' + (rootName ? '<' + rootName + '>' : 'tidak ada root') + '. Pastikan file berasal dari fitur Export-Import (Exim) Accurate 5.');
+    }
+
+    var eximRaw = root ? String(root.getAttribute('EximID') == null ? '' : root.getAttribute('EximID')).trim() : '';
+    var branchRaw = root ? String(root.getAttribute('BranchCode') == null ? '' : root.getAttribute('BranchCode')).trim() : '';
+    if (!eximRaw) errors.push('Atribut EximID tidak ditemukan pada root <NMEXML>.');
+    else if (!/^\d{1,6}$/.test(eximRaw)) errors.push('Atribut EximID tidak valid ("' + eximRaw + '"). Harus berupa angka bulat 1–6 digit.');
+    if (!branchRaw) errors.push('Atribut BranchCode tidak ditemukan pada root <NMEXML>.');
+    else if (branchRaw.length > 40) errors.push('Atribut BranchCode terlalu panjang (maksimal 40 karakter).');
+    else if (!/^[A-Za-z0-9._-]+$/.test(branchRaw)) errors.push('Atribut BranchCode tidak valid ("' + branchRaw + '"). Gunakan huruf, angka, titik, garis bawah, atau tanda hubung.');
+
+    var transactionNodes = directChildElements(root, 'TRANSACTIONS');
+    var transactionRoot = transactionNodes.length ? transactionNodes[0] : null;
+    if (!transactionRoot) errors.push('Elemen <TRANSACTIONS> tidak ditemukan di dalam <NMEXML>.');
+
+    var jvNodes = transactionRoot ? directChildElements(transactionRoot, 'JV') : [];
+    if (transactionRoot && !jvNodes.length) errors.push('Tidak ada blok transaksi <JV> di dalam <TRANSACTIONS>.');
+
+    var ids = [];
+    var invalidIdCount = 0;
+    var missingJvNumber = 0;
+    var missingTransDate = 0;
+    var missingAccountLine = 0;
+    var accountLineCount = 0;
+    var jvNumberCount = 0;
+
+    for (var j = 0; j < jvNodes.length; j++) {
+      var jv = jvNodes[j];
+      var idx = j + 1;
+      var idRaw = directChildText(jv, 'TRANSACTIONID');
+      var jvNumber = directChildText(jv, 'JVNUMBER');
+      var transDate = directChildText(jv, 'TRANSDATE');
+      var accountLines = directChildElements(jv, 'ACCOUNTLINE');
+      accountLineCount += accountLines.length;
+
+      if (jvNumber) jvNumberCount++; else missingJvNumber++;
+      if (transDate) { /* present */ } else missingTransDate++;
+      if (!accountLines.length) missingAccountLine++;
+
+      if (!idRaw) {
+        invalidIdCount++;
+        continue;
+      }
+      if (!/^\d+$/.test(idRaw)) {
+        invalidIdCount++;
+        continue;
+      }
+      var idNum = Number(idRaw);
+      if (!Number.isSafeInteger(idNum) || idNum < 1 || idNum > 900000000) {
+        if (idNum > 900000000) {
+          errors.push('TRANSACTIONID ' + idRaw + ' pada JV #' + idx + ' melebihi batas 900.000.000.');
+        } else {
+          invalidIdCount++;
+        }
+        continue;
+      }
+      ids.push({ id: idNum, index: idx });
+    }
+
+    if (jvNodes.length && !ids.length) {
+      errors.push('Tidak ada TRANSACTIONID numerik yang valid. Starting ID tidak dapat dihitung.');
+    } else if (invalidIdCount > 0) {
+      warnings.push(invalidIdCount + ' JV tidak memiliki TRANSACTIONID numerik valid; ID tersebut diabaikan saat menghitung Starting ID.');
+    }
+    if (missingJvNumber > 0) warnings.push(missingJvNumber + ' JV tidak memiliki <JVNUMBER>.');
+    if (missingTransDate > 0) warnings.push(missingTransDate + ' JV tidak memiliki <TRANSDATE>.');
+    if (missingAccountLine > 0) warnings.push(missingAccountLine + ' JV tidak memiliki <ACCOUNTLINE>.');
+    if (jvNodes.length && missingJvNumber === jvNodes.length) warnings.push('Semua JV tidak memiliki <JVNUMBER>; struktur XML mungkin bukan hasil ekspor Accurate 5 yang lengkap.');
+    if (jvNodes.length && missingAccountLine === jvNodes.length) warnings.push('Semua JV tidak memiliki <ACCOUNTLINE>; struktur XML mungkin tidak lengkap.');
+
+    var duplicateMap = {};
+    ids.forEach(function (item) {
+      duplicateMap[item.id] = (duplicateMap[item.id] || 0) + 1;
+    });
+    var duplicates = Object.keys(duplicateMap).filter(function (key) { return duplicateMap[key] > 1; }).map(Number).sort(function (a, b) { return a - b; });
+    if (duplicates.length) {
+      var dupPreview = duplicates.slice(0, 8).map(function (id) { return id + ' (' + duplicateMap[id] + '×)'; }).join(', ');
+      warnings.push('TRANSACTIONID duplikat ditemukan: ' + dupPreview + (duplicates.length > 8 ? ', dan ' + (duplicates.length - 8) + ' lainnya' : '') + '.');
+    }
+
+    var orderingIssues = 0;
+    var firstOrderingExample = '';
+    for (var k = 1; k < ids.length; k++) {
+      if (ids[k].id < ids[k - 1].id) {
+        orderingIssues++;
+        if (!firstOrderingExample) firstOrderingExample = 'ID ' + ids[k - 1].id + ' (JV #' + ids[k - 1].index + ') diikuti ID ' + ids[k].id + ' (JV #' + ids[k].index + ')';
+      }
+    }
+    if (orderingIssues > 0) {
+      warnings.push('TRANSACTIONID tidak berurutan menaik (' + orderingIssues + ' titik' + (firstOrderingExample ? ', contoh: ' + firstOrderingExample : '') + '). Starting ID tetap dihitung dari nilai maksimum.');
+    }
+
+    if (errors.length) {
+      return { ok: false, errors: errors, warnings: warnings, data: null };
+    }
+
+    var maxTransactionId = ids.reduce(function (max, item) { return Math.max(max, item.id); }, 0);
+    var startingId = maxTransactionId + 1;
+    if (startingId > 900000000) {
+      errors.push('Starting ID hasil perhitungan (' + startingId + ') melebihi batas 900.000.000.');
+      return { ok: false, errors: errors, warnings: warnings, data: null };
+    }
+
+    return {
+      ok: true,
+      errors: [],
+      warnings: warnings,
+      data: {
+        branchCode: branchRaw,
+        eximId: eximRaw,
+        startingId: startingId,
+        maxTransactionId: maxTransactionId,
+        jvCount: jvNodes.length,
+        transactionIdCount: ids.length,
+        accountLineCount: accountLineCount,
+        jvNumberCount: jvNumberCount,
+        duplicateIds: duplicates,
+        orderingIssues: orderingIssues,
+        accountantCopyId: root ? String(root.getAttribute('ACCOUNTANTCOPYID') || '') : ''
+      }
+    };
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Maks. JV/File recommendation                                        */
+  /* ------------------------------------------------------------------ */
+
+  var MAX_JV_OPTIONS = [100, 250, 500, 1000, 2500, 5000, 10000];
+
+  function recommendMaxJv(totalJvs, totalRows, options) {
+    var allowed = (options && options.length ? options : MAX_JV_OPTIONS)
+      .map(function (v) { return Number(v); })
+      .filter(function (v) { return Number.isFinite(v) && v > 0; })
+      .sort(function (a, b) { return a - b; });
+    if (!allowed.length) allowed = MAX_JV_OPTIONS.slice();
+    var jvs = Math.max(0, Math.floor(Number(totalJvs) || 0));
+    var rows = Math.max(0, Number(totalRows) || 0);
+    var fallback = allowed.indexOf(1000) >= 0 ? 1000 : allowed[0];
+    if (!jvs) {
+      return {
+        value: fallback,
+        batches: 0,
+        totalJvs: 0,
+        avgLines: 0,
+        safeRange: [1000, 2500],
+        reason: 'Belum ada data terverifikasi; 1.000 JV/file adalah titik aman umum untuk impor Accurate 5.'
+      };
+    }
+    var avgLines = rows > 0 ? rows / jvs : 2;
+    var best = null;
+    for (var i = 0; i < allowed.length; i++) {
+      var opt = allowed[i];
+      var batches = Math.ceil(jvs / opt);
+      var risk = Math.max(0, (opt - 2500) / 2500);
+      if (avgLines >= 8 && opt > 1000) risk += ((opt - 1000) / 1500) * 0.75;
+      var score = batches * 0.18 + risk * 2.2 + Math.abs(Math.log(opt / 1000)) * 0.03;
+      if (!best || score < best.score - 1e-9) {
+        best = { value: opt, batches: batches, score: score };
+      }
+    }
+    var reason;
+    if (avgLines >= 8) reason = 'JV dengan rata-rata ' + (Math.round(avgLines * 10) / 10) + ' baris akun lebih aman dipecah lebih kecil.';
+    else if (jvs <= 1000) reason = 'Seluruh ' + formatInteger(jvs) + ' JV muat dalam 1 file XML dengan ukuran aman.';
+    else if (best.batches <= 2) reason = formatInteger(jvs) + ' JV seimbang dalam ' + best.batches + ' file XML tanpa file terlalu besar.';
+    else reason = formatInteger(jvs) + ' JV dipecah menjadi ' + best.batches + ' file XML agar impor tetap stabil dan tidak membebani Accurate.';
+    return {
+      value: best.value,
+      batches: best.batches,
+      totalJvs: jvs,
+      avgLines: avgLines,
+      safeRange: [1000, 2500],
+      reason: reason
+    };
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* ZIP filename tokens + Windows/illegal-character validation         */
+  /* ------------------------------------------------------------------ */
+
+  function expandZipTokens(template, context) {
+    context = context || {};
+    var now = context.now instanceof Date ? context.now : new Date();
+    var tokens = {
+      tanggal: now.getFullYear() + pad2(now.getMonth() + 1) + pad2(now.getDate()),
+      waktu: pad2(now.getHours()) + pad2(now.getMinutes()) + pad2(now.getSeconds()),
+      jumlah_jv: String(context.jvCount == null ? 0 : context.jvCount),
+      jumlah_file: String(context.batchCount == null ? 0 : context.batchCount)
+    };
+    return String(template == null ? '' : template).replace(/\{(tanggal|waktu|jumlah_jv|jumlah_file)\}/gi, function (match, token) {
+      return tokens[String(token).toLowerCase()] || match;
+    });
+  }
+
+  function validateZipFileName(input, context) {
+    var raw = String(input == null ? '' : input);
+    var base = raw.replace(/\.zip$/i, '');
+    function fail(message, filename) {
+      return { ok: false, error: message, raw: raw, base: base, filename: filename || '' };
+    }
+    if (!base.trim()) return fail('Nama file ZIP wajib diisi.');
+    if (/[\u0000-\u001F\u007F]/.test(base)) return fail('Nama file mengandung karakter kontrol yang tidak diizinkan.');
+    var illegalMatches = base.match(/[<>:"/\\|?*]/g);
+    if (illegalMatches) {
+      var unique = illegalMatches.filter(function (ch, i, arr) { return arr.indexOf(ch) === i; }).join(' ');
+      return fail('Nama file mengandung karakter ilegal: ' + unique + '. Hindari < > : " / \\ | ? *.');
+    }
+    if (/[ .]$/.test(base)) return fail('Nama file tidak boleh diakhiri spasi atau titik.');
+    var rootSegment = base.split('.')[0].trim().toUpperCase();
+    if (/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/.test(rootSegment)) {
+      return fail('Nama "' + rootSegment + '" adalah nama reserved Windows dan tidak dapat digunakan.');
+    }
+    var expanded = expandZipTokens(base, context);
+    if (!expanded || !expanded.trim()) return fail('Nama file ZIP wajib diisi.');
+    if (/[\u0000-\u001F\u007F]/.test(expanded)) return fail('Nama file setelah token diperluas mengandung karakter kontrol.');
+    if (/[<>:"/\\|?*]/.test(expanded)) return fail('Nama file setelah token diperluas mengandung karakter ilegal.');
+    if (/[ .]$/.test(expanded)) return fail('Nama file setelah token diperluas tidak boleh diakhiri spasi atau titik.');
+    var expandedRoot = expanded.split('.')[0].trim().toUpperCase();
+    if (/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/.test(expandedRoot)) {
+      return fail('Nama "' + expandedRoot + '" adalah nama reserved Windows dan tidak dapat digunakan.');
+    }
+    var filename = expanded + '.zip';
+    if (filename.length > 255) return fail('Nama file terlalu panjang (maksimal 255 karakter termasuk .zip).', filename);
+    return { ok: true, error: '', raw: raw, base: base, expanded: expanded, filename: filename };
+  }
+
+  /* ------------------------------------------------------------------ */
   /* CSV parser (supports quoted fields, embedded delimiters/newlines)   */
   /* ------------------------------------------------------------------ */
 
@@ -978,6 +1257,11 @@
     buildPreviewXmlSlice: buildPreviewXmlSlice,
     prettyXml: prettyXml,
     primeAmountCents: primeAmountCents,
+    parseAccurateXml: parseAccurateXml,
+    MAX_JV_OPTIONS: MAX_JV_OPTIONS,
+    recommendMaxJv: recommendMaxJv,
+    expandZipTokens: expandZipTokens,
+    validateZipFileName: validateZipFileName,
     detectDelimiter: detectDelimiter,
     parseCsv: parseCsv
   };

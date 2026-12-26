@@ -24,6 +24,12 @@
     identityName: $('identityName'), identitySaveBtn: $('identitySaveBtn'), identityCancelBtn: $('identityCancelBtn'),
     identityError: $('identityError'), identitySelectedMeta: $('identitySelectedMeta'),
 
+    xmlImportBtn: $('xmlImportBtn'), xmlFileInput: $('xmlFileInput'),
+    xmlImportFeedback: $('xmlImportFeedback'), xmlImportTitle: $('xmlImportTitle'),
+    xmlImportPill: $('xmlImportPill'), xmlImportSummary: $('xmlImportSummary'),
+    xmlImportErrorList: $('xmlImportErrorList'), xmlImportWarningList: $('xmlImportWarningList'),
+    maxJvRecommendation: $('maxJvRecommendation'), maxJvRecommendationText: $('maxJvRecommendationText'),
+
     stepper: $('stepper'), sections: document.querySelectorAll('.flow-section'),
 
     uploadCard: $('uploadCard'), dropzone: $('dropzone'), fileInput: $('fileInput'),
@@ -70,12 +76,20 @@
     cancelBtn: $('cancelBtn'), exportHint: $('exportHint'), progressWrap: $('progressWrap'),
     progressLabel: $('progressLabel'), progressPercent: $('progressPercent'), progressTrack: $('progressTrack'),
     progressFill: $('progressFill'),
-    resultBox: $('resultBox'), resultMeta: $('resultMeta'), downloadResultBtn: $('downloadResultBtn'),
+    resultBox: $('resultBox'), resultMeta: $('resultMeta'), downloadZipBtn: $('downloadZipBtn'),
+
+    zipNameDialog: $('zipNameDialog'), zipNameForm: $('zipNameForm'), zipFileName: $('zipFileName'),
+    zipNameError: $('zipNameError'), zipNameMeta: $('zipNameMeta'), zipNamePreview: $('zipNamePreview'),
+    zipDownloadConfirm: $('zipDownloadConfirm'), zipTokenButtons: document.querySelectorAll('[data-zip-token]'),
 
     logWidget: $('logWidget'), logBtn: $('logBtn'), logBadge: $('logBadge'), logPanel: $('logPanel'),
     logCount: $('logCount'), clearLogBtn: $('clearLogBtn'), logBody: $('logBody'),
 
     settingsBtn: $('settingsBtn'), settingsDialog: $('settingsDialog'),
+    settingsBody: $('settingsBody'), settingsNavBranchCount: $('settingsNavBranchCount'),
+    settingsAutoStatus: $('settingsAutoStatus'),
+    settingsNavItems: document.querySelectorAll('[data-settings-cat]'),
+    settingsPanes: document.querySelectorAll('[data-settings-pane]'),
     branchTableBody: $('branchTableBody'), branchEmpty: $('branchEmpty'), branchCountPill: $('branchCountPill'),
     branchForm: $('branchForm'), branchFormTitle: $('branchFormTitle'), branchFormCode: $('branchFormCode'),
     branchFormName: $('branchFormName'), branchSaveBtn: $('branchSaveBtn'), branchCancelEditBtn: $('branchCancelEditBtn'),
@@ -87,7 +101,7 @@
     themeModeLock: $('themeModeLock'), themeModeHint: $('themeModeHint'),
     refreshIdbBtn: $('refreshIdbBtn'), idbMeta: $('idbMeta'), idbSummary: $('idbSummary'), idbTree: $('idbTree'),
     idbExpandAllBtn: $('idbExpandAllBtn'), idbCollapseAllBtn: $('idbCollapseAllBtn'),
-    resetAppearanceBtn: $('resetAppearanceBtn'), saveSettingsBtn: $('saveSettingsBtn'),
+    resetAppearanceBtn: $('resetAppearanceBtn'),
     hardResetBtn: $('hardResetBtn'), resetConfirm: $('resetConfirm'), resetConfirmCancel: $('resetConfirmCancel'),
     resetConfirmOk: $('resetConfirmOk'), settingsLoading: $('settingsLoading'),
     settingsLoadingText: $('settingsLoadingText'), settingsLoadingFill: $('settingsLoadingFill'),
@@ -206,6 +220,11 @@
     savedSettings: null,
     draftSettings: null,
     settingsSaving: false,
+    settingsSaveTimer: null,
+    settingsSavePromise: Promise.resolve(),
+    settingsSaveSeq: 0,
+    settingsSaveFailed: false,
+    maxJvRecommendation: null,
     settingsLiveTheme: false,
     skyTimer: null,
     skyPrevMode: 'auto',
@@ -423,9 +442,9 @@
     if (generating) {
       dom.generateBtnLabel.textContent = 'Memproses ' + Math.round(pct) + '%…';
     } else if (done) {
-      dom.generateBtnLabel.textContent = 'Proses Ulang & Unduh ZIP XML';
+      dom.generateBtnLabel.textContent = 'Proses Ulang ZIP XML';
     } else {
-      dom.generateBtnLabel.textContent = 'Proses & Unduh ZIP XML';
+      dom.generateBtnLabel.textContent = 'Proses ZIP XML';
     }
   }
 
@@ -635,7 +654,209 @@
     updatePlan();
     updateGenerateState();
     updateStepper();
+    updateMaxJvRecommendation();
     schedulePreview();
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Accurate 5 XML import → global parameters (atomic)                  */
+  /* ------------------------------------------------------------------ */
+  function renderXmlImportList(el, items) {
+    if (!el) return;
+    el.innerHTML = '';
+    var list = items || [];
+    el.hidden = list.length === 0;
+    list.forEach(function (text) {
+      var li = document.createElement('li');
+      li.textContent = text;
+      el.appendChild(li);
+    });
+  }
+
+  function showXmlImportFeedback(kind, title, summary, errors, warnings) {
+    if (!dom.xmlImportFeedback) return;
+    dom.xmlImportFeedback.hidden = false;
+    dom.xmlImportFeedback.dataset.kind = kind;
+    if (dom.xmlImportTitle) dom.xmlImportTitle.textContent = title || '—';
+    if (dom.xmlImportPill) {
+      if (kind === 'ok') {
+        var hasWarnings = warnings && warnings.length > 0;
+        dom.xmlImportPill.className = 'pill pill--xs ' + (hasWarnings ? 'pill--warn' : 'pill--ok');
+        dom.xmlImportPill.textContent = hasWarnings ? 'Diterapkan + peringatan' : 'Diterapkan';
+      } else {
+        dom.xmlImportPill.className = 'pill pill--danger pill--xs';
+        dom.xmlImportPill.textContent = 'Ditolak';
+      }
+    }
+    if (dom.xmlImportSummary) dom.xmlImportSummary.textContent = summary || '';
+    renderXmlImportList(dom.xmlImportErrorList, errors);
+    renderXmlImportList(dom.xmlImportWarningList, warnings);
+  }
+
+  function readFileText(file) {
+    if (file && typeof file.text === 'function') return file.text();
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onload = function () { resolve(String(reader.result || '')); };
+      reader.onerror = function () { reject(reader.error || new Error('File tidak dapat dibaca.')); };
+      reader.readAsText(file);
+    });
+  }
+
+  async function handleXmlImportFile(file) {
+    if (!file || state.busy) {
+      if (state.busy) showToast('Tunggu proses yang sedang berjalan sebelum mengunggah XML.');
+      return;
+    }
+    var fileName = file.name || 'transaksi.xml';
+    if (!/\.xml$/i.test(fileName)) {
+      showXmlImportFeedback('error', fileName, 'File ditolak. Parameter global tidak diubah.', ['Hanya file XML Accurate 5 (.xml) yang dapat diunggah.'], []);
+      showToast('File harus berekstensi .xml.');
+      return;
+    }
+    if (dom.xmlImportBtn) {
+      dom.xmlImportBtn.disabled = true;
+      dom.xmlImportBtn.classList.add('is-loading');
+    }
+    try {
+      var text = await readFileText(file);
+      var result = Core.parseAccurateXml(text);
+      if (!result || !result.ok || !result.data) {
+        var errors = (result && result.errors && result.errors.length) ? result.errors : ['Struktur XML tidak dikenali.'];
+        var warnings = (result && result.warnings) || [];
+        showXmlImportFeedback('error', fileName, 'File ditolak secara atomik. Identitas, EximID, Starting ID, dan Maks. JV/File tidak diubah.', errors, warnings);
+        addLog('XML', 'Impor XML "' + fileName + '" ditolak: ' + errors[0], 'error', { quiet: true });
+        showToast('XML tidak valid. Tidak ada parameter yang diubah.');
+        announce('Impor XML ditolak. ' + errors[0]);
+        return;
+      }
+
+      var data = result.data;
+      var branches = (state.settings.branches || []).slice();
+      var active = branches.filter(function (b) { return b.code.toLowerCase() === data.branchCode.toLowerCase(); })[0];
+      var isNewIdentity = false;
+      if (!active) {
+        active = {
+          id: 'br-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7),
+          code: data.branchCode,
+          name: 'PT. Tanpa Nama'
+        };
+        branches.push(active);
+        isNewIdentity = true;
+      }
+      state.settings.branches = branches;
+      state.settings.branchCode = active.code;
+      state.settings.branchName = active.name || '';
+      state.settings.defaultBranchId = active.id;
+      state.savedSettings = cloneSettings(state.settings);
+
+      var persisted = false;
+      var persistError = '';
+      if (Storage && Storage.supported()) {
+        try {
+          await Storage.saveSettings(state.settings);
+          persisted = true;
+          state.storageReady = true;
+          state.storageError = '';
+        } catch (err) {
+          persistError = err && err.message ? err.message : String(err);
+          state.storageError = persistError;
+        }
+      } else {
+        persistError = 'IndexedDB tidak tersedia';
+      }
+
+      populateBranchSelect(active.code);
+      dom.eximId.value = data.eximId;
+      dom.startingId.value = String(data.startingId);
+      onConfigChanged();
+      updateMaxJvRecommendation();
+
+      var summary = Core.formatInteger(data.jvCount) + ' JV · ' + Core.formatInteger(data.accountLineCount) + ' baris akun · ' +
+        'TRANSACTIONID maks. ' + Core.formatInteger(data.maxTransactionId) + ' → Starting ID ' + Core.formatInteger(data.startingId) +
+        ' · EximID ' + data.eximId + ' · BranchCode ' + data.branchCode + '. ';
+      if (isNewIdentity) {
+        summary += 'Identitas baru "' + active.name + '" (' + active.code + ') ' + (persisted ? 'disimpan ke IndexedDB.' : 'diterapkan untuk sesi ini.');
+      } else {
+        summary += 'Identitas tersimpan "' + (active.name || 'Tanpa nama') + '" (' + active.code + ') dipilih.';
+      }
+      var feedbackWarnings = (result.warnings || []).slice();
+      if (!persisted) feedbackWarnings.push('Identitas tidak dapat disimpan ke IndexedDB (' + persistError + '); parameter tetap diterapkan pada sesi ini.');
+
+      showXmlImportFeedback('ok', fileName, summary, [], feedbackWarnings);
+      addLog('XML', 'XML transaksi "' + fileName + '" diterapkan: ' + Core.formatInteger(data.jvCount) + ' JV, EximID ' + data.eximId +
+        ', BranchCode ' + data.branchCode + ', Starting ID ' + Core.formatInteger(data.startingId) +
+        (isNewIdentity ? ' · identitas baru [' + active.code + ', ' + active.name + '] ' + (persisted ? 'disimpan' : 'tidak tersimpan') : '') + '.',
+        persisted ? 'ok' : 'warn', { quiet: true });
+      if (isSettingsOpen()) scheduleIdbRefresh();
+      showToast('Parameter global diterapkan dari XML: ' + data.branchCode + ' · EximID ' + data.eximId + ' · Starting ID ' + Core.formatInteger(data.startingId) + '.');
+      announce('XML diterapkan. Starting ID ' + data.startingId + '.');
+    } catch (error) {
+      var message = error && error.message ? error.message : String(error);
+      showXmlImportFeedback('error', fileName, 'File tidak dapat dibaca. Tidak ada parameter yang diubah.', [message], []);
+      addLog('XML', 'Gagal membaca XML "' + fileName + '": ' + message, 'error', { quiet: true });
+      showToast('XML gagal dibaca. Tidak ada parameter yang diubah.');
+    } finally {
+      if (dom.xmlImportBtn) {
+        dom.xmlImportBtn.disabled = false;
+        dom.xmlImportBtn.classList.remove('is-loading');
+      }
+      if (dom.xmlFileInput) dom.xmlFileInput.value = '';
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Maks. JV/File recommendation                                        */
+  /* ------------------------------------------------------------------ */
+  function computeMaxJvRecommendation() {
+    var s = state.summary;
+    if (!s) return Core.recommendMaxJv(0, 0, Core.MAX_JV_OPTIONS);
+    var jvs = s.errorCount === 0 ? s.validJvs : (s.totalJvs || s.validJvs || 0);
+    return Core.recommendMaxJv(jvs, s.totalRows || 0, Core.MAX_JV_OPTIONS);
+  }
+
+  function updateMaxJvRecommendation() {
+    if (!dom.maxJvRecommendationText || !dom.maxJv) return;
+    var rec = computeMaxJvRecommendation();
+    state.maxJvRecommendation = rec;
+    var current = Number(dom.maxJv.value) || 1000;
+    var applied = current === rec.value;
+    var batches = rec.totalJvs > 0 ? ' · ' + Core.formatInteger(rec.batches) + ' file XML' : '';
+    dom.maxJvRecommendation.classList.toggle('is-applied', applied);
+    if (dom.maxJvRecommendation) {
+      dom.maxJvRecommendation.setAttribute('aria-label',
+        'Rekomendasi Maksimal JV per file: ' + Core.formatInteger(rec.value) + '. ' + rec.reason + (applied ? ' Rekomendasi sudah diterapkan.' : ' Klik untuk menerapkan.'));
+      dom.maxJvRecommendation.title = rec.reason + (applied ? ' Rekomendasi sudah diterapkan.' : ' Klik untuk menerapkan.');
+    }
+    dom.maxJvRecommendationText.textContent = applied
+      ? 'Rekomendasi diterapkan: ' + Core.formatInteger(rec.value) + ' JV/file' + batches
+      : 'Rekomendasi: ' + Core.formatInteger(rec.value) + ' JV/file' + batches + ' · klik untuk terapkan';
+  }
+
+  function applyMaxJvRecommendation() {
+    var rec = state.maxJvRecommendation || computeMaxJvRecommendation();
+    if (!dom.maxJv) return;
+    var exists = false;
+    for (var i = 0; i < dom.maxJv.options.length; i++) {
+      if (Number(dom.maxJv.options[i].value) === rec.value) { exists = true; break; }
+    }
+    if (!exists) {
+      var opt = document.createElement('option');
+      opt.value = String(rec.value);
+      opt.textContent = Core.formatInteger(rec.value);
+      dom.maxJv.appendChild(opt);
+    }
+    if (Number(dom.maxJv.value) === rec.value) {
+      updateMaxJvRecommendation();
+      showToast('Rekomendasi ' + Core.formatInteger(rec.value) + ' JV/file sudah diterapkan.');
+      return;
+    }
+    dom.maxJv.value = String(rec.value);
+    onConfigChanged();
+    updateMaxJvRecommendation();
+    addLog('REKOMENDASI', 'Maks. JV/File diatur ke ' + Core.formatInteger(rec.value) + ' JV/file (' +
+      (rec.totalJvs > 0 ? Core.formatInteger(rec.batches) + ' file XML' : 'default aman') + '). ' + rec.reason, 'info', { quiet: true });
+    showToast('Maks. JV/File diterapkan: ' + Core.formatInteger(rec.value) + ' JV/file' + (rec.totalJvs > 0 ? ' (' + rec.batches + ' file XML)' : '') + '.');
   }
 
   function handleBranchSelectChange() {
@@ -776,6 +997,7 @@
     dom.balanceStrip.hidden = true;
     dom.errorBox.hidden = true;
     dom.errorPreview.innerHTML = '';
+    updateMaxJvRecommendation();
   }
 
   function updateSummaryStatus() {
@@ -953,12 +1175,18 @@
       tone = 'ok';
     }
 
-    if (state.phase === 'done' && can) {
-      hint = 'Arsip ZIP sudah dibuat dan diunduh otomatis. Gunakan tombol “Unduh ZIP” bila unduhan terblokir.';
+    var zipReady = state.phase === 'done' && !!state.zip && can;
+    if (zipReady) {
+      hint = 'Arsip ZIP selesai dibuat (' + (state.zip.filename || 'ZIP') + '). Tekan Download untuk menentukan nama file lalu menyimpan.';
       tone = 'ok';
     }
 
     dom.generateBtn.disabled = state.busy || !can;
+    if (dom.downloadZipBtn) {
+      dom.downloadZipBtn.hidden = !zipReady;
+      dom.downloadZipBtn.disabled = !zipReady || state.busy;
+      dom.downloadZipBtn.classList.toggle('is-ready', zipReady);
+    }
     syncGenerateProgress();
     dom.exportHint.textContent = hint;
     dom.exportHint.className = 'export-hint' + (tone ? ' is-' + tone : '');
@@ -2161,6 +2389,7 @@
     renderXmlPreview();
     updatePlan();
     updateGenerateState();
+    updateMaxJvRecommendation();
     updateStepper();
     updateValidateState();
     if (state.source === 'excel') showFileReady();
@@ -2277,17 +2506,91 @@
     };
     setBusy(false);
     dom.resultMeta.textContent = Core.formatInteger(msg.jvCount) + ' JV · ' + Core.formatInteger(msg.batchCount) + ' file XML · ' +
-      formatBytes(msg.zipBytes);
+      formatBytes(msg.zipBytes) + ' · siap diunduh';
     dom.resultBox.hidden = false;
-    setProgress(100, 'Arsip ZIP siap diunduh.', 'done');
+    setProgress(100, 'Arsip ZIP selesai. Tekan Download untuk menyimpan.', 'done');
     updatePlan();
     updateGenerateState();
     updateStepper();
     saveResultMeta(msg);
 
-    triggerDownload(state.zip.url, state.zip.filename);
-    showToast('ZIP berhasil dibuat: ' + Core.formatInteger(msg.batchCount) + ' file XML, ' + formatBytes(msg.zipBytes) + '.');
-    announce('Arsip ZIP siap diunduh.');
+    showToast('ZIP selesai dibuat: ' + Core.formatInteger(msg.batchCount) + ' file XML, ' + formatBytes(msg.zipBytes) + '. Tekan Download untuk menyimpan.');
+    announce('Arsip ZIP selesai dibuat dan siap diunduh setelah menekan tombol Download.');
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* ZIP filename dialog + manual download                               */
+  /* ------------------------------------------------------------------ */
+  function zipNameContext() {
+    var msg = state.zip && state.zip.meta ? state.zip.meta : {};
+    return { jvCount: msg.jvCount || 0, batchCount: msg.batchCount || 0 };
+  }
+
+  function stripZipExtension(name) {
+    return String(name == null ? '' : name).replace(/\.zip$/i, '');
+  }
+
+  function validateZipNameInput() {
+    if (!dom.zipFileName) return null;
+    var result = Core.validateZipFileName(dom.zipFileName.value, zipNameContext());
+    if (dom.zipNameError) {
+      dom.zipNameError.hidden = !!(result.ok);
+      dom.zipNameError.textContent = result.ok ? '' : result.error;
+    }
+    if (dom.zipFileName) dom.zipFileName.setAttribute('aria-invalid', result.ok ? 'false' : 'true');
+    if (dom.zipNamePreview) {
+      dom.zipNamePreview.textContent = result.ok ? 'Nama file: ' + result.filename : 'Nama file belum valid.';
+      dom.zipNamePreview.classList.toggle('is-invalid', !result.ok);
+    }
+    if (dom.zipDownloadConfirm) dom.zipDownloadConfirm.disabled = !result.ok;
+    return result;
+  }
+
+  function openZipDownloadDialog() {
+    if (!state.zip) return;
+    if (!dom.zipNameDialog) {
+      triggerDownload(state.zip.url, state.zip.filename);
+      return;
+    }
+    if (dom.zipFileName) {
+      dom.zipFileName.value = stripZipExtension(state.zip.filename || 'Accurate5_JV_{tanggal}_{waktu}');
+    }
+    if (dom.zipNameMeta) {
+      var msg = state.zip.meta || {};
+      dom.zipNameMeta.textContent = Core.formatInteger(msg.jvCount || 0) + ' JV · ' + Core.formatInteger(msg.batchCount || 0) +
+        ' file XML · ' + formatBytes(msg.zipBytes || (state.zip.blob && state.zip.blob.size) || 0);
+    }
+    validateZipNameInput();
+    openDialog(dom.zipNameDialog);
+    setTimeout(function () {
+      if (dom.zipFileName) {
+        dom.zipFileName.focus();
+        dom.zipFileName.select();
+      }
+    }, 30);
+  }
+
+  function confirmZipDownload(event) {
+    if (event) event.preventDefault();
+    if (!state.zip) return;
+    var check = validateZipNameInput();
+    if (!check || !check.ok) {
+      showToast('Perbaiki nama file ZIP terlebih dahulu.');
+      if (dom.zipFileName) dom.zipFileName.focus();
+      return;
+    }
+    var filename = check.filename;
+    triggerDownload(state.zip.url, filename);
+    state.zip.filename = filename;
+    dom.resultMeta.textContent = Core.formatInteger((state.zip.meta && state.zip.meta.jvCount) || 0) + ' JV · ' +
+      Core.formatInteger((state.zip.meta && state.zip.meta.batchCount) || 0) + ' file XML · ' +
+      formatBytes((state.zip.meta && state.zip.meta.zipBytes) || 0) + ' · diunduh sebagai ' + filename;
+    addLog('UNDUH', 'Arsip ' + filename + ' diunduh dari ZIP yang sudah dibuat (' + formatBytes((state.zip.blob && state.zip.blob.size) || 0) + ').', 'ok', { quiet: true });
+    saveResultMeta(Object.assign({}, state.zip.meta || {}, { filename: filename }));
+    if (dom.zipNameDialog && dom.zipNameDialog.open) dom.zipNameDialog.close();
+    else if (dom.zipNameDialog) dom.zipNameDialog.removeAttribute('open');
+    showToast('Mengunduh ' + filename + '…');
+    announce('Mengunduh ' + filename);
   }
 
   function saveResultMeta(msg) {
@@ -3257,6 +3560,111 @@
     return state.draftSettings;
   }
 
+  function setSettingsCategory(category) {
+    var target = category || 'branch';
+    if (dom.settingsNavItems) {
+      dom.settingsNavItems.forEach(function (btn) {
+        var active = btn.getAttribute('data-settings-cat') === target;
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-selected', active ? 'true' : 'false');
+        btn.tabIndex = active ? 0 : -1;
+      });
+    }
+    if (dom.settingsPanes) {
+      dom.settingsPanes.forEach(function (pane) {
+        var active = pane.getAttribute('data-settings-pane') === target;
+        pane.classList.toggle('is-active', active);
+        pane.hidden = !active;
+      });
+    }
+    if (dom.settingsDialog) dom.settingsDialog.setAttribute('data-active-category', target);
+    if (dom.settingsBody) dom.settingsBody.scrollTop = 0;
+  }
+
+  function updateSettingsAutoStatus(text, tone) {
+    if (!dom.settingsAutoStatus) return;
+    dom.settingsAutoStatus.dataset.tone = tone || 'saved';
+    var label = dom.settingsAutoStatus.querySelector('span');
+    if (label) label.textContent = text || 'Tersimpan otomatis';
+    else dom.settingsAutoStatus.textContent = text || 'Tersimpan otomatis';
+  }
+
+  function scheduleSettingsSave(opts) {
+    opts = opts || {};
+    if (!isSettingsOpen()) return;
+    clearTimeout(state.settingsSaveTimer);
+    updateSettingsAutoStatus('Menyimpan perubahan…', 'saving');
+    state.settingsSaveTimer = setTimeout(function () {
+      state.settingsSaveTimer = null;
+      saveDraftSettings(opts).catch(function () { /* status is updated inside saveDraftSettings */ });
+    }, opts.immediate ? 0 : 220);
+  }
+
+  function applySavedSettingsToWorkspace(next) {
+    var previous = state.savedSettings || state.settings || DEFAULT_SETTINGS;
+    state.settings = cloneSettings(next);
+    state.savedSettings = cloneSettings(next);
+    applyTheme(state.settings);
+
+    var currentCode = dom.branchCode ? dom.branchCode.value.trim() : '';
+    var currentBranch = (next.branches || []).filter(function (b) { return b.code === currentCode; })[0];
+    var defaultChanged = next.defaultBranchId !== previous.defaultBranchId || next.branchCode !== previous.branchCode;
+    var branchChanged = defaultChanged || !currentBranch;
+    if (branchChanged) {
+      populateBranchSelect(next.branchCode);
+      onConfigChanged();
+    } else {
+      populateBranchSelect(currentCode);
+      state.settings.branchCode = currentBranch.code;
+      state.settings.branchName = currentBranch.name || '';
+      validateConfig();
+      updateIdentityMeta();
+      updatePlan();
+      updateGenerateState();
+    }
+    updateBranchPreview();
+  }
+
+  async function saveDraftSettings(opts) {
+    opts = opts || {};
+    if (!state.draftSettings) return { persisted: false, error: '' };
+    var next = normalizeSettings(readDraftAppearance());
+    state.draftSettings = next;
+    var seq = ++state.settingsSaveSeq;
+    var run = async function () {
+      var persisted = false;
+      var error = '';
+      if (Storage && Storage.supported()) {
+        try {
+          await Storage.saveSettings(next);
+          persisted = true;
+          state.storageReady = true;
+          state.storageError = '';
+        } catch (err) {
+          error = err && err.message ? err.message : String(err);
+          state.storageError = error;
+        }
+      } else {
+        error = state.storageError || 'IndexedDB tidak tersedia';
+      }
+      if (seq === state.settingsSaveSeq) {
+        state.settingsSaveFailed = !persisted;
+        applySavedSettingsToWorkspace(next);
+        updateSettingsAutoStatus(persisted ? 'Tersimpan otomatis' : 'Hanya sesi ini', persisted ? 'saved' : 'warn');
+        if (opts.log) {
+          addLog('PENGATURAN',
+            'Pengaturan otomatis disimpan: ' + next.branches.length + ' identitas cabang (default [' + next.branchCode + ', ' + (next.branchName || '-') + ']), tema ' + next.themeMode +
+            (next.skyAccent ? ' (aksen langit)' : ' (aksen ' + next.accent + ')') + '.',
+            persisted ? 'ok' : 'warn', { quiet: true });
+        }
+        if (isSettingsOpen() && opts.refreshIdb !== false) scheduleIdbRefresh();
+      }
+      return { persisted: persisted, error: error };
+    };
+    state.settingsSavePromise = state.settingsSavePromise.then(run, run);
+    return state.settingsSavePromise;
+  }
+
   function bumpElement(el) {
     if (!el) return;
     el.classList.remove('is-bumped');
@@ -3300,6 +3708,7 @@
     if (table) table.hidden = !branches.length;
     if (dom.branchEmpty) dom.branchEmpty.hidden = branches.length > 0;
     if (dom.branchCountPill) dom.branchCountPill.textContent = branches.length + ' identitas';
+    if (dom.settingsNavBranchCount) dom.settingsNavBranchCount.textContent = String(branches.length);
 
     branches.forEach(function (b) {
       var tr = document.createElement('tr');
@@ -3407,6 +3816,7 @@
     resetBranchForm();
     renderBranchTable();
     bumpElement(dom.branchTableBody ? dom.branchTableBody.closest('.settings-section') : null);
+    scheduleSettingsSave({ log: true });
   }
 
   function deleteBranch(id) {
@@ -3423,6 +3833,7 @@
     if (state.editingBranchId === id) resetBranchForm();
     renderBranchTable();
     bumpElement(dom.branchTableBody ? dom.branchTableBody.closest('.settings-section') : null);
+    scheduleSettingsSave({ log: true });
     showToast('Identitas cabang ' + target.code + ' dihapus.');
   }
 
@@ -3432,6 +3843,7 @@
     draft.defaultBranchId = id;
     renderBranchTable();
     bumpElement(dom.branchTableBody ? dom.branchTableBody.closest('.settings-section') : null);
+    scheduleSettingsSave({ log: true });
     showToast('Identitas default diperbarui.');
   }
 
@@ -3456,13 +3868,16 @@
     if (draft.skyAccent) draft.themeMode = computeSkyAccent(new Date()).theme;
     state.skyPrevMode = draft.themeMode;
     state.draftSettings = draft;
+    state.settingsSaveFailed = false;
+    clearTimeout(state.settingsSaveTimer);
+    state.settingsSaveTimer = null;
     syncSettingsForm(draft);
     applyTheme(draft);
+    setSettingsCategory('branch');
+    updateSettingsAutoStatus('Tersimpan otomatis', 'saved');
     refreshIdbTree();
-    var body = dom.settingsDialog ? dom.settingsDialog.querySelector('.modal__body') : null;
-    if (body) body.scrollTop = 0;
     openDialog(dom.settingsDialog);
-    if (body) body.scrollTop = 0;
+    if (dom.settingsBody) dom.settingsBody.scrollTop = 0;
   }
 
   function readDraftAppearance() {
@@ -3486,6 +3901,7 @@
     applyTheme(draft);
     updateSkyModeUI(draft);
     bumpElement(dom.palettePreview);
+    scheduleSettingsSave();
   }
 
   function toggleSkyMode(checked) {
@@ -3501,6 +3917,7 @@
     applyTheme(draft);
     updateSkyModeUI(draft);
     bumpElement(dom.skyDescription ? dom.skyDescription.closest('.sky-toggle') : null);
+    scheduleSettingsSave();
   }
 
   function resetAppearanceDraft() {
@@ -3514,7 +3931,8 @@
     syncSettingsForm(draft);
     applyTheme(draft);
     bumpElement(dom.settingsDialog ? dom.settingsDialog.querySelector('.settings-section--theme') : null);
-    showToast('Tema dikembalikan ke default (belum disimpan).');
+    scheduleSettingsSave({ log: true });
+    showToast('Tema dikembalikan ke default dan disimpan otomatis.');
   }
 
   function wait(ms) {
@@ -3539,65 +3957,33 @@
     if (dom.settingsLoading) dom.settingsLoading.hidden = true;
   }
 
-  async function commitSettings() {
-    if (state.settingsSaving) return;
-    var draft = readDraftAppearance();
-    if (draft.skyAccent) draft.themeMode = computeSkyAccent(new Date()).theme;
-    var next = normalizeSettings(draft);
-    var previous = state.savedSettings || cloneSettings(state.settings);
+  async function applyAndCloseSettings() {
+    if (!isSettingsOpen() || state.settingsSaving || state.confirmOpen) return;
     state.settingsSaving = true;
-    if (dom.saveSettingsBtn) dom.saveSettingsBtn.disabled = true;
-    showSettingsLoading('Menyiapkan tema terbaru…', 12);
+    clearTimeout(state.settingsSaveTimer);
+    state.settingsSaveTimer = null;
+    showSettingsLoading('Meninjau perubahan terbaru…', 18);
     await nextFrame();
-    showSettingsLoading('Menerapkan palet warna…', 38);
-    applyTheme(next);
-    await wait(180);
-    showSettingsLoading('Menyimpan preferensi ke IndexedDB…', 68);
-    var persisted = false;
-    var persistError = '';
-    if (Storage && Storage.supported()) {
-      try {
-        await Storage.saveSettings(next);
-        persisted = true;
-        state.storageReady = true;
-        state.storageError = '';
-      } catch (err) {
-        persistError = err && err.message ? err.message : String(err);
-        state.storageError = persistError;
-      }
-    } else {
-      persistError = state.storageError || 'IndexedDB tidak tersedia';
-    }
-    await wait(220);
+    showSettingsLoading('Menerapkan pengaturan…', 48);
+    applyTheme(getDraftSettings());
+    await wait(140);
+    showSettingsLoading('Menyimpan preferensi ke IndexedDB…', 74);
+    var result = await saveDraftSettings({ log: true, refreshIdb: false });
     showSettingsLoading('Menyelesaikan…', 94);
-    await nextFrame();
-    state.settings = cloneSettings(next);
-    state.savedSettings = cloneSettings(next);
-    applyTheme(state.settings);
-    var currentCode = dom.branchCode.value.trim();
-    var defaultChanged = next.defaultBranchId !== previous.defaultBranchId || next.branchCode !== previous.branchCode;
-    var currentBranch = next.branches.filter(function (b) { return b.code === currentCode; })[0];
-    if (defaultChanged || !currentBranch) {
-      populateBranchSelect(next.branchCode);
-    } else {
-      state.settings.branchCode = currentBranch.code;
-      state.settings.branchName = currentBranch.name || '';
-      updateIdentityMeta();
-    }
-    onConfigChanged();
-    addLog('PENGATURAN',
-      'Pengaturan disimpan: ' + next.branches.length + ' identitas cabang (default [' + next.branchCode + ', ' + (next.branchName || '-') + ']), tema ' + next.themeMode +
-      (next.skyAccent ? ' (aksen langit)' : ' (aksen ' + next.accent + ')') + '.',
-      persisted ? 'ok' : 'warn');
+    await wait(140);
     hideSettingsLoading();
     state.settingsSaving = false;
-    if (dom.saveSettingsBtn) dom.saveSettingsBtn.disabled = false;
-    dom.settingsDialog._saving = true;
     state.draftSettings = null;
+    state.editingBranchId = null;
+    state.confirmOpen = false;
+    if (dom.resetConfirm) dom.resetConfirm.hidden = true;
+    dom.settingsDialog._saving = true;
     if (dom.settingsDialog.open) dom.settingsDialog.close();
     else dom.settingsDialog.removeAttribute('open');
     refreshIdbTree();
-    showToast(persisted ? 'Pengaturan disimpan di IndexedDB perangkat ini.' : 'Pengaturan diterapkan untuk sesi ini' + (persistError ? ' (' + persistError + ')' : '') + '.');
+    showToast(result && result.persisted
+      ? 'Pengaturan diterapkan dan tersimpan otomatis di IndexedDB.'
+      : 'Pengaturan diterapkan untuk sesi ini' + (result && result.error ? ' (' + result.error + ')' : '') + '.');
   }
 
   function openResetConfirm() {
@@ -3616,6 +4002,9 @@
   async function performHardReset() {
     if (!state.confirmOpen || state.settingsSaving) return;
     state.settingsSaving = true;
+    clearTimeout(state.settingsSaveTimer);
+    state.settingsSaveTimer = null;
+    state.settingsSaveSeq++;
     if (dom.resetConfirmOk) dom.resetConfirmOk.disabled = true;
     if (dom.resetConfirmCancel) dom.resetConfirmCancel.disabled = true;
     showSettingsLoading('Menghapus seluruh data lokal…', 25);
@@ -3634,6 +4023,7 @@
     state.draftSettings = null;
     state.skyPrevMode = 'auto';
     state.editingBranchId = null;
+    state.settingsSaveFailed = false;
     applyTheme(state.settings);
     populateBranchSelect(state.settings.branchCode);
     dom.eximId.value = Core.DEFAULTS.eximId;
@@ -3650,6 +4040,7 @@
     state.confirmOpen = false;
     if (dom.resetConfirm) dom.resetConfirm.hidden = true;
     state.settingsSaving = false;
+    updateSettingsAutoStatus('Semua data direset', 'saved');
     dom.settingsDialog._saving = true;
     if (dom.settingsDialog.open) dom.settingsDialog.close();
     else dom.settingsDialog.removeAttribute('open');
@@ -3985,17 +4376,152 @@
     else dialog.setAttribute('open', '');
   }
 
+  /* ------------------------------------------------------------------ */
+  /* Dynamic glass spotlight + hover / leave / press / click motion      */
+  /* ------------------------------------------------------------------ */
+  function wireDynamicMotion() {
+    var INTERACTIVE = 'button, .btn, [role="tab"]';
+    var GLASS = '.card, .stepper, .xml-import, .export-plan, .dropzone, .stat, .file-card, .preview-pager, .result-box, .settings-section, .settings-side, .settings-loading__card, .settings-footer, .zip-name-field, dialog.modal';
+    var hovered = null;
+    var pressed = null;
+    var glassEl = null;
+    var glassEvent = null;
+    var glassFrame = 0;
+
+    function findInteractive(target) {
+      if (!target || typeof target.closest !== 'function') return null;
+      var host = target.closest(INTERACTIVE);
+      if (!host) return null;
+      if (host.disabled || host.getAttribute('aria-disabled') === 'true') return null;
+      if (host.closest('[hidden]')) return null;
+      return host;
+    }
+
+    function findGlass(target) {
+      if (!target || typeof target.closest !== 'function') return null;
+      return target.closest(GLASS);
+    }
+
+    function leaveHost(host) {
+      if (!host) return;
+      host.classList.remove('is-hovered', 'is-pressed');
+      host.classList.add('is-leaving');
+      setTimeout(function () { host.classList.remove('is-leaving'); }, 320);
+    }
+
+    function spawnRipple(host, event) {
+      if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      var rect = host.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      var size = Math.max(rect.width, rect.height) * 2.1;
+      var ink = document.createElement('span');
+      ink.className = 'ripple-ink';
+      ink.setAttribute('aria-hidden', 'true');
+      ink.style.width = size + 'px';
+      ink.style.height = size + 'px';
+      var clientX = typeof event.clientX === 'number' ? event.clientX : rect.left + rect.width / 2;
+      var clientY = typeof event.clientY === 'number' ? event.clientY : rect.top + rect.height / 2;
+      ink.style.left = (clientX - rect.left - size / 2) + 'px';
+      ink.style.top = (clientY - rect.top - size / 2) + 'px';
+      host.classList.add('has-ripple');
+      host.appendChild(ink);
+      var remove = function () { if (ink.parentNode) ink.parentNode.removeChild(ink); };
+      ink.addEventListener('animationend', remove, { once: true });
+      setTimeout(remove, 900);
+    }
+
+    document.addEventListener('pointerover', function (event) {
+      var host = findInteractive(event.target);
+      if (!host) return;
+      if (event.relatedTarget && host.contains(event.relatedTarget)) return;
+      if (hovered && hovered !== host) leaveHost(hovered);
+      hovered = host;
+      host.classList.remove('is-leaving');
+      host.classList.add('is-hovered');
+    });
+
+    document.addEventListener('pointerout', function (event) {
+      var host = findInteractive(event.target);
+      if (!host) return;
+      if (event.relatedTarget && host.contains(event.relatedTarget)) return;
+      leaveHost(host);
+      if (hovered === host) hovered = null;
+    });
+
+    document.addEventListener('pointerdown', function (event) {
+      if (event.button !== undefined && event.button !== 0 && event.pointerType === 'mouse') return;
+      var host = findInteractive(event.target);
+      if (!host) return;
+      host.classList.remove('is-leaving');
+      host.classList.add('is-hovered', 'is-pressed');
+      pressed = host;
+    });
+
+    function releasePress() {
+      if (!pressed) return;
+      pressed.classList.remove('is-pressed');
+      pressed = null;
+    }
+    document.addEventListener('pointerup', releasePress);
+    document.addEventListener('pointercancel', releasePress);
+    window.addEventListener('blur', releasePress);
+
+    document.addEventListener('click', function (event) {
+      var host = findInteractive(event.target);
+      if (!host) return;
+      host.classList.add('is-clicked');
+      setTimeout(function () { host.classList.remove('is-clicked'); }, 340);
+      spawnRipple(host, event);
+    });
+
+    document.addEventListener('pointermove', function (event) {
+      var host = findGlass(event.target);
+      if (!host) return;
+      glassEl = host;
+      glassEvent = event;
+      if (glassFrame) return;
+      glassFrame = requestAnimationFrame(function () {
+        glassFrame = 0;
+        if (!glassEl || !glassEvent) return;
+        var rect = glassEl.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        var x = ((glassEvent.clientX - rect.left) / rect.width) * 100;
+        var y = ((glassEvent.clientY - rect.top) / rect.height) * 100;
+        glassEl.style.setProperty('--glass-x', Math.max(0, Math.min(100, x)).toFixed(1) + '%');
+        glassEl.style.setProperty('--glass-y', Math.max(0, Math.min(100, y)).toFixed(1) + '%');
+      });
+    }, { passive: true });
+
+    document.addEventListener('pointerout', function (event) {
+      var host = findGlass(event.target);
+      if (!host) return;
+      if (event.relatedTarget && host.contains(event.relatedTarget)) return;
+      host.style.removeProperty('--glass-x');
+      host.style.removeProperty('--glass-y');
+    });
+  }
+
   function wireEvents() {
     // All dialogs: close buttons and backdrop clicks.
     document.querySelectorAll('dialog').forEach(function (dialog) {
       dialog.addEventListener('click', function (event) {
         if (event.target !== dialog) return;
-        if (dialog === dom.settingsDialog && (state.settingsSaving || state.confirmOpen)) return;
+        if (dialog === dom.settingsDialog) {
+          applyAndCloseSettings();
+          return;
+        }
+        if (dialog === dom.zipNameDialog) {
+          dialog.close();
+          return;
+        }
         dialog.close();
       });
       dialog.querySelectorAll('[data-close-dialog]').forEach(function (btn) {
         btn.addEventListener('click', function () {
-          if (dialog === dom.settingsDialog && (state.settingsSaving || state.confirmOpen)) return;
+          if (dialog === dom.settingsDialog) {
+            applyAndCloseSettings();
+            return;
+          }
           dialog.close();
         });
       });
@@ -4043,16 +4569,17 @@
     if (dom.settingsBtn) dom.settingsBtn.addEventListener('click', openSettings);
     if (dom.settingsDialog) {
       dom.settingsDialog.addEventListener('cancel', function (event) {
-        if (state.settingsSaving) {
-          event.preventDefault();
+        event.preventDefault();
+        if (state.settingsSaving) return;
+        if (state.confirmOpen) {
+          closeResetConfirm();
           return;
         }
-        if (state.confirmOpen) {
-          event.preventDefault();
-          closeResetConfirm();
-        }
+        applyAndCloseSettings();
       });
       dom.settingsDialog.addEventListener('close', function () {
+        clearTimeout(state.settingsSaveTimer);
+        state.settingsSaveTimer = null;
         if (dom.settingsDialog._saving) {
           dom.settingsDialog._saving = false;
           return;
@@ -4063,6 +4590,22 @@
         state.confirmOpen = false;
         if (dom.resetConfirm) dom.resetConfirm.hidden = true;
         hideSettingsLoading();
+      });
+    }
+    if (dom.settingsNavItems) {
+      dom.settingsNavItems.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          setSettingsCategory(btn.getAttribute('data-settings-cat'));
+        });
+        btn.addEventListener('keydown', function (event) {
+          if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+          event.preventDefault();
+          var items = Array.prototype.slice.call(dom.settingsNavItems);
+          var idx = items.indexOf(btn);
+          var next = event.key === 'ArrowDown' ? (idx + 1) % items.length : (idx - 1 + items.length) % items.length;
+          items[next].focus();
+          setSettingsCategory(items[next].getAttribute('data-settings-cat'));
+        });
       });
     }
     if (dom.refreshIdbBtn) dom.refreshIdbBtn.addEventListener('click', refreshIdbTree);
@@ -4078,7 +4621,6 @@
     }
     if (dom.idbExpandAllBtn) dom.idbExpandAllBtn.addEventListener('click', function () { setAllTreeExpanded(true); });
     if (dom.idbCollapseAllBtn) dom.idbCollapseAllBtn.addEventListener('click', function () { setAllTreeExpanded(false); });
-    if (dom.saveSettingsBtn) dom.saveSettingsBtn.addEventListener('click', commitSettings);
     if (dom.resetAppearanceBtn) dom.resetAppearanceBtn.addEventListener('click', resetAppearanceDraft);
     if (dom.accentSwatches) {
       dom.accentSwatches.addEventListener('click', function (event) {
@@ -4103,6 +4645,7 @@
         applyTheme(draft);
         updateSkyModeUI(draft);
         bumpElement(dom.themeModeGroup);
+        scheduleSettingsSave();
       });
     });
 
@@ -4147,6 +4690,14 @@
     });
 
     // Config inputs + identity form.
+    if (dom.xmlImportBtn && dom.xmlFileInput) {
+      dom.xmlImportBtn.addEventListener('click', function () { dom.xmlFileInput.click(); });
+      dom.xmlFileInput.addEventListener('change', function () {
+        var file = dom.xmlFileInput.files && dom.xmlFileInput.files[0];
+        if (file) handleXmlImportFile(file);
+      });
+    }
+    if (dom.maxJvRecommendation) dom.maxJvRecommendation.addEventListener('click', applyMaxJvRecommendation);
     if (dom.branchCode) dom.branchCode.addEventListener('change', handleBranchSelectChange);
     [dom.eximId, dom.startingId, dom.maxJv].forEach(function (input) {
       input.addEventListener('input', onConfigChanged);
@@ -4276,12 +4827,34 @@
     // Export controls.
     dom.generateBtn.addEventListener('click', startGenerate);
     dom.cancelBtn.addEventListener('click', cancelOperation);
-    dom.downloadResultBtn.addEventListener('click', function () {
-      if (!state.zip) return;
-      triggerDownload(state.zip.url, state.zip.filename);
-      addLog('UNDUH', 'Mengunduh ulang arsip ' + state.zip.filename + '.', 'info');
-      showToast('Mengunduh ' + state.zip.filename + '…');
-    });
+    if (dom.downloadZipBtn) dom.downloadZipBtn.addEventListener('click', openZipDownloadDialog);
+    if (dom.zipNameForm) dom.zipNameForm.addEventListener('submit', confirmZipDownload);
+    if (dom.zipFileName) {
+      dom.zipFileName.addEventListener('input', validateZipNameInput);
+      dom.zipFileName.addEventListener('blur', validateZipNameInput);
+    }
+    if (dom.zipTokenButtons) {
+      dom.zipTokenButtons.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          if (!dom.zipFileName) return;
+          var token = btn.getAttribute('data-zip-token') || '';
+          var start = dom.zipFileName.selectionStart == null ? dom.zipFileName.value.length : dom.zipFileName.selectionStart;
+          var end = dom.zipFileName.selectionEnd == null ? start : dom.zipFileName.selectionEnd;
+          var value = dom.zipFileName.value;
+          dom.zipFileName.value = value.slice(0, start) + token + value.slice(end);
+          dom.zipFileName.focus();
+          var caret = start + token.length;
+          if (typeof dom.zipFileName.setSelectionRange === 'function') dom.zipFileName.setSelectionRange(caret, caret);
+          validateZipNameInput();
+        });
+      });
+    }
+    if (dom.zipNameDialog) {
+      dom.zipNameDialog.addEventListener('close', function () {
+        if (dom.zipNameError) { dom.zipNameError.hidden = true; dom.zipNameError.textContent = ''; }
+        if (dom.zipFileName) dom.zipFileName.removeAttribute('aria-invalid');
+      });
+    }
     dom.clearLogBtn.addEventListener('click', clearLogView);
 
     window.addEventListener('beforeunload', function () {
@@ -4308,6 +4881,7 @@
     state.loaderStartedAt = Date.now();
     state.directRows = [emptyDirectRow(), emptyDirectRow(), emptyDirectRow()];
     wireEvents();
+    wireDynamicMotion();
     renderAccentSwatches();
     applyTheme(state.settings);
     populateBranchSelect(state.settings.branchCode);
@@ -4320,6 +4894,7 @@
     validateConfig();
     updatePlan();
     updateGenerateState();
+    updateMaxJvRecommendation();
     updateStepper();
     updateValidateState();
     setPreviewTab('data');
