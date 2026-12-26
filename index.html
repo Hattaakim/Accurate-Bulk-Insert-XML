@@ -146,6 +146,29 @@
           <div class="card__body">
             <div class="config-layout config-layout--single">
               <div class="config-main">
+                <div class="xml-import" id="xmlImportPanel">
+                  <div class="xml-import__main">
+                    <span class="xml-import__icon" aria-hidden="true"><svg class="icon"><use href="#i-code"/></svg></span>
+                    <div class="xml-import__copy">
+                      <strong>Unggah XML transaksi terakhir Accurate 5</strong>
+                      <span>Isi otomatis <em>Identitas Tersimpan</em>, <em>EximID</em>, dan <em>Starting ID</em> dari file XML Exim terakhir.</span>
+                    </div>
+                    <input type="file" id="xmlFileInput" accept=".xml,text/xml,application/xml" hidden>
+                    <button class="btn btn--secondary btn--sm" id="xmlImportBtn" type="button">
+                      <svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg><span>Pilih XML</span>
+                    </button>
+                  </div>
+                  <div class="xml-import__feedback" id="xmlImportFeedback" role="status" aria-live="polite" hidden>
+                    <div class="xml-import__feedback-head">
+                      <strong id="xmlImportTitle">—</strong>
+                      <span class="pill pill--muted pill--xs" id="xmlImportPill">—</span>
+                    </div>
+                    <p class="xml-import__summary" id="xmlImportSummary"></p>
+                    <ul class="xml-import__list xml-import__list--error" id="xmlImportErrorList" hidden></ul>
+                    <ul class="xml-import__list xml-import__list--warn" id="xmlImportWarningList" hidden></ul>
+                  </div>
+                </div>
+
                 <fieldset class="config-section">
                   <legend>Identitas Accurate</legend>
                   <div class="field">
@@ -205,6 +228,10 @@
                         <option value="10000">10.000</option>
                       </select>
                       <p class="hint" id="maxJvHint">1 batch = 1 file XML.</p>
+                      <button class="recommend-tip" id="maxJvRecommendation" type="button" title="Klik untuk menerapkan rekomendasi">
+                        <svg class="icon icon--sm" aria-hidden="true"><use href="#i-info"/></svg>
+                        <span id="maxJvRecommendationText">Menghitung rekomendasi…</span>
+                      </button>
                     </div>
                   </div>
                 </fieldset>
@@ -518,13 +545,16 @@
               <button class="btn btn--primary btn--lg btn--progress" id="generateBtn" type="button" disabled>
                 <span class="btn-progress__fill" id="generateBtnFill" aria-hidden="true"></span>
                 <span class="btn-progress__content">
-                  <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>
-                  <span id="generateBtnLabel">Proses &amp; Unduh ZIP XML</span>
+                  <svg class="icon" aria-hidden="true"><use href="#i-zip"/></svg>
+                  <span id="generateBtnLabel">Proses ZIP XML</span>
                 </span>
+              </button>
+              <button class="btn btn--primary btn--lg btn--download-ready" id="downloadZipBtn" type="button" hidden>
+                <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>Download</span>
               </button>
               <button class="btn btn--secondary btn--lg" id="cancelBtn" type="button" hidden>Batalkan</button>
             </div>
-            <p class="export-hint" id="exportHint">Verifikasi data untuk mengaktifkan tombol ekspor.</p>
+            <p class="export-hint" id="exportHint">Verifikasi data untuk mengaktifkan tombol proses ZIP.</p>
 
             <div class="progress-wrap" id="progressWrap" data-state="idle">
               <div class="progress-head">
@@ -539,10 +569,9 @@
             <div class="result-box" id="resultBox" hidden>
               <span class="result-box__icon" aria-hidden="true"><svg class="icon"><use href="#i-check"/></svg></span>
               <div class="result-box__content">
-                <strong>Arsip ZIP siap</strong>
+                <strong>Arsip ZIP siap diunduh</strong>
                 <p id="resultMeta">—</p>
               </div>
-              <button class="btn btn--primary btn--sm" id="downloadResultBtn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>Unduh ZIP</span></button>
             </div>
           </div>
         </section>
@@ -559,17 +588,51 @@
   </footer>
 
   <!-- ============================ SETTINGS DIALOG ============================ -->
-  <dialog class="modal modal--settings" id="settingsDialog" aria-labelledby="settingsTitle">
-    <div class="modal__head settings-modal__head">
-      <div>
-        <p class="modal__kicker">Preferensi lokal</p>
-        <h2 id="settingsTitle">Pengaturan Aplikasi</h2>
-      </div>
-      <button class="icon-btn" type="button" data-close-dialog aria-label="Tutup pengaturan"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
-    </div>
-    <div class="modal__body settings">
-      <div class="settings-grid">
-        <section class="settings-section settings-section--branch" data-widget="branch">
+  <dialog class="modal modal--settings settings-win" id="settingsDialog" aria-labelledby="settingsTitle" data-active-category="branch">
+    <div class="settings-win__shell">
+      <aside class="settings-side" aria-label="Navigasi pengaturan">
+        <div class="settings-side__profile">
+          <span class="settings-side__avatar" aria-hidden="true"><svg class="icon"><use href="#i-settings"/></svg></span>
+          <div>
+            <strong>AkuratXML</strong>
+            <span>Pengaturan aplikasi</span>
+          </div>
+        </div>
+        <nav class="settings-side__nav" role="tablist" aria-orientation="vertical" aria-label="Kategori pengaturan">
+          <button class="settings-nav__item is-active" type="button" role="tab" id="settingsTabBranch" data-settings-cat="branch" aria-controls="settingsPaneBranch" aria-selected="true">
+            <svg class="icon" aria-hidden="true"><use href="#i-database"/></svg>
+            <span>Identitas Accurate</span>
+            <span class="settings-nav__count" id="settingsNavBranchCount">1</span>
+          </button>
+          <button class="settings-nav__item" type="button" role="tab" id="settingsTabTheme" data-settings-cat="theme" aria-controls="settingsPaneTheme" aria-selected="false" tabindex="-1">
+            <svg class="icon" aria-hidden="true"><use href="#i-palette"/></svg>
+            <span>Tema Aplikasi</span>
+          </button>
+          <button class="settings-nav__item" type="button" role="tab" id="settingsTabIdb" data-settings-cat="idb" aria-controls="settingsPaneIdb" aria-selected="false" tabindex="-1">
+            <svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg>
+            <span>Informasi IndexedDB</span>
+          </button>
+          <button class="settings-nav__item settings-nav__item--danger" type="button" role="tab" id="settingsTabDanger" data-settings-cat="danger" aria-controls="settingsPaneDanger" aria-selected="false" tabindex="-1">
+            <svg class="icon" aria-hidden="true"><use href="#i-alert-triangle"/></svg>
+            <span>Reset Data</span>
+          </button>
+        </nav>
+        <div class="settings-side__foot">
+          <span class="settings-autosave" id="settingsAutoStatus" data-tone="saved"><i aria-hidden="true"></i><span>Tersimpan otomatis</span></span>
+          <small>Setiap perubahan langsung diterapkan dan disimpan lokal.</small>
+        </div>
+      </aside>
+      <section class="settings-main">
+        <header class="settings-titlebar">
+          <div class="settings-titlebar__copy">
+            <p class="modal__kicker">Preferensi lokal</p>
+            <h2 id="settingsTitle">Pengaturan Aplikasi</h2>
+          </div>
+          <button class="icon-btn settings-close" type="button" data-close-dialog aria-label="Tutup pengaturan" title="Tutup pengaturan"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
+        </header>
+        <div class="modal__body settings" id="settingsBody">
+          <div class="settings-panes">
+        <section class="settings-section settings-section--branch settings-pane is-active" id="settingsPaneBranch" data-widget="branch" data-settings-pane="branch" role="tabpanel" aria-labelledby="settingsTabBranch">
           <div class="settings-section__head">
             <div>
               <h3><span class="settings-icon" aria-hidden="true"><svg class="icon icon--sm"><use href="#i-database"/></svg></span>Identitas Accurate</h3>
@@ -609,7 +672,7 @@
           </form>
         </section>
 
-        <section class="settings-section settings-section--theme" data-widget="theme">
+        <section class="settings-section settings-section--theme settings-pane" id="settingsPaneTheme" data-widget="theme" data-settings-pane="theme" role="tabpanel" aria-labelledby="settingsTabTheme" hidden>
           <div class="settings-section__head">
             <div>
               <h3><span class="settings-icon" aria-hidden="true"><svg class="icon icon--sm"><use href="#i-palette"/></svg></span>Tema Aplikasi</h3>
@@ -656,7 +719,7 @@
           </div>
         </section>
 
-        <section class="settings-section settings-section--idb" data-widget="idb">
+        <section class="settings-section settings-section--idb settings-pane" id="settingsPaneIdb" data-widget="idb" data-settings-pane="idb" role="tabpanel" aria-labelledby="settingsTabIdb" hidden>
           <div class="settings-section__head">
             <div>
               <h3><span class="settings-icon" aria-hidden="true"><svg class="icon icon--sm"><use href="#i-database"/></svg></span>Informasi IndexedDB</h3>
@@ -680,7 +743,7 @@
           </div>
         </section>
 
-        <section class="settings-section settings-section--danger" data-widget="danger">
+        <section class="settings-section settings-section--danger settings-pane" id="settingsPaneDanger" data-widget="danger" data-settings-pane="danger" role="tabpanel" aria-labelledby="settingsTabDanger" hidden>
           <div class="settings-section__head">
             <div>
               <h3><span class="settings-icon" aria-hidden="true"><svg class="icon icon--sm"><use href="#i-alert-triangle"/></svg></span>Reset Seluruh Pengaturan &amp; Data</h3>
@@ -689,14 +752,15 @@
             <button class="btn btn--danger btn--sm" id="hardResetBtn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-reset"/></svg><span>Reset Semua Data</span></button>
           </div>
         </section>
-      </div>
-    </div>
-    <div class="modal__foot settings-modal__foot">
-      <p class="modal__foot-note">Perubahan tema langsung dipratinjau. Tekan Simpan untuk menerapkan.</p>
-      <div class="modal__foot-actions">
-        <button class="btn btn--secondary" type="button" data-close-dialog>Batal</button>
-        <button class="btn btn--primary" id="saveSettingsBtn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span>Simpan Pengaturan</span></button>
-      </div>
+          </div>
+        </div>
+        <footer class="settings-footer">
+          <p class="modal__foot-note">Tidak ada tombol simpan — perubahan otomatis disimpan ke IndexedDB perangkat ini dan langsung diterapkan saat jendela ditutup.</p>
+          <div class="modal__foot-actions">
+            <button class="btn btn--primary" type="button" data-close-dialog><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span>Selesai</span></button>
+          </div>
+        </footer>
+      </section>
     </div>
 
     <div class="settings-loading" id="settingsLoading" hidden role="status" aria-live="polite" aria-label="Memuat tema terbaru">
@@ -847,6 +911,51 @@
         <button class="btn btn--primary" type="button" data-close-dialog>Tutup</button>
       </div>
     </div>
+  </dialog>
+
+  <!-- ============================ ZIP FILENAME DIALOG ============================ -->
+  <dialog class="modal modal--zip" id="zipNameDialog" aria-labelledby="zipNameTitle">
+    <form class="zip-dialog" id="zipNameForm" novalidate>
+      <div class="modal__head">
+        <div>
+          <p class="modal__kicker">Arsip siap diunduh</p>
+          <h2 id="zipNameTitle">Beri nama file ZIP</h2>
+        </div>
+        <button class="icon-btn" type="button" data-close-dialog aria-label="Tutup dialog nama ZIP"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
+      </div>
+      <div class="modal__body zip-dialog__body">
+        <div class="zip-ready-card">
+          <span class="zip-ready-card__icon" aria-hidden="true"><svg class="icon"><use href="#i-zip"/></svg></span>
+          <div>
+            <strong>ZIP sudah dibuat di memori</strong>
+            <span id="zipNameMeta">—</span>
+          </div>
+        </div>
+        <div class="field">
+          <label for="zipFileName">Nama file</label>
+          <div class="zip-name-field">
+            <input class="input mono" id="zipFileName" type="text" maxlength="251" autocomplete="off" spellcheck="false" placeholder="Accurate5_JV_{tanggal}_{waktu}" aria-describedby="zipNameHint zipNameError">
+            <span class="zip-extension" aria-hidden="true">.zip</span>
+          </div>
+          <p class="hint" id="zipNameHint">Ekstensi <span class="mono">.zip</span> ditambahkan otomatis. Gunakan token <span class="mono">{tanggal}</span>, <span class="mono">{waktu}</span>, <span class="mono">{jumlah_jv}</span>, atau <span class="mono">{jumlah_file}</span>.</p>
+          <div class="zip-token-row" aria-label="Sisipkan token nama file">
+            <button class="zip-token" type="button" data-zip-token="{tanggal}">+ {tanggal}</button>
+            <button class="zip-token" type="button" data-zip-token="{waktu}">+ {waktu}</button>
+            <button class="zip-token" type="button" data-zip-token="{jumlah_jv}">+ {jumlah_jv}</button>
+            <button class="zip-token" type="button" data-zip-token="{jumlah_file}">+ {jumlah_file}</button>
+          </div>
+          <p class="zip-name-preview mono" id="zipNamePreview">Nama file: —</p>
+          <p class="field-error" id="zipNameError" role="alert" hidden></p>
+        </div>
+      </div>
+      <div class="modal__foot">
+        <span class="modal__foot-note">Karakter <span class="mono">&lt; &gt; : " / \ | ? *</span> tidak diizinkan.</span>
+        <div class="modal__foot-actions">
+          <button class="btn btn--secondary" type="button" data-close-dialog>Batal</button>
+          <button class="btn btn--primary" id="zipDownloadConfirm" type="submit"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>Download ZIP</span></button>
+        </div>
+      </div>
+    </form>
   </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>

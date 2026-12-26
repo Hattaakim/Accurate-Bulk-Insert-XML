@@ -29,13 +29,15 @@ Aplikasi web statis untuk mengonversi tabel jurnal dari template Excel `.xlsx` a
 - **Verifikasi pre-flight**: keseimbangan debit/kredit per `JV_NUMBER`, minimal 2 baris akun (debit dan kredit), verifikasi tanggal (termasuk serial Excel seperti `46354`), verifikasi nominal dan kurs, verifikasi `CURRENCY` (3 huruf kapital atau kosong), kode akun, sanitasi XML, serta deteksi deskripsi/tanggal yang tidak konsisten dalam satu JV.
 - **Pemrosesan non-blocking**: parsing, verifikasi, perakitan XML, dan kompresi ZIP dijalankan di Web Worker. UI tetap responsif dengan animasi loading saat aplikasi dibuka.
 - **Alur satu halaman**: bagian **Konfigurasi → Unggah & Verifikasi → Ekspor** tersusun dalam satu halaman dengan navigasi bagian sticky yang menandai posisi aktif. Konfigurasi mencakup pemilihan/registrasi identitas Accurate (`BranchCode` + nama), `EximID`, `Starting TRANSACTIONID`, dan batas JV per file.
+- **Impor XML transaksi terakhir Accurate 5**: unggah file XML Exim terakhir untuk mengisi otomatis Identitas Tersimpan (`BranchCode`), `EximID`, dan `Starting ID` dari nilai maksimum `TRANSACTIONID + 1`. Struktur divalidasi secara atomik sebelum diterapkan, dengan peringatan untuk ID duplikat atau urutan tidak berurutan. Identitas baru default `PT. Tanpa Nama` disimpan ke IndexedDB.
+- **Rekomendasi `Maks. JV/File`**: rekomendasi interaktif dihitung dari jumlah JV dan baris akun terverifikasi; klik rekomendasi untuk menerapkan batas batch yang disarankan beserta estimasi jumlah file XML.
 - **Pratinjau terpadu**: pratinjau data dan XML tampil otomatis di bagian Unggah & Verifikasi setelah verifikasi selesai. Tersedia tab Data dan XML, opsi **Pretty Print XML**, serta lazy-load bertahap untuk baris data maupun blok JV XML saat area pratinjau digulir (ditambah tombol muat bertahap/semua).
-- **Pemecahan batch**: XML dipecah menjadi `batch_001.xml`, `batch_002.xml`, dst. sesuai *Maks. JV per File*, lalu dikemas ke satu arsip ZIP. Tombol ekspor berubah menjadi progress bar beranimasi selama proses asinkron.
+- **Pemecahan batch & ZIP terpisah**: XML dipecah menjadi `batch_001.xml`, `batch_002.xml`, dst. sesuai *Maks. JV per File*, lalu dikemas ke satu arsip ZIP. Tombol **Proses ZIP XML** berubah menjadi progress bar beranimasi, dan tombol **Download** baru tersedia setelah arsip selesai dibuat. Nama file dapat diatur lewat dialog dengan token `{tanggal}`, `{waktu}`, `{jumlah_jv}`, dan `{jumlah_file}`; validasi Windows memblokir karakter `<>:"/\|?*`, karakter kontrol, spasi/titik di akhir, nama reserved, serta memastikan ekstensi `.zip`. Arsip yang sama dapat diunduh ulang dengan nama berbeda tanpa memproses ulang.
 - **Log notification widget**: ikon lonceng di samping Pengaturan/Panduan menampilkan log proses terkini, bergetar singkat saat ada log baru, dan menyimpan riwayat di IndexedDB.
-- **Pengaturan aplikasi**: identitas cabang tersimpan, warna aksen kustom atau mengikuti warna langit sesuai jam perangkat, mode gelap/terang/otomatis, serta TreeView transparansi isi IndexedDB.
+- **Pengaturan aplikasi**: jendela **fullscreen** bergaya Windows 11 dengan kategori Identitas Accurate, Tema Aplikasi, Informasi IndexedDB, dan Reset Data. Perubahan tema/identitas disimpan otomatis ke IndexedDB dan diterapkan saat jendela ditutup. Tersedia warna aksen kustom atau mengikuti warna langit sesuai jam perangkat, serta mode gelap/terang/otomatis.
 - **Template Excel**: tombol unduh template dengan sheet `JURNAL` dan `PETUNJUK`.
-- **Laporan error**: ringkasan, dialog laporan berhalaman, dan unduhan **PDF** yang merinci baris, `JV_NUMBER`, kolom, sel, serta pesan error. Ekspor dikunci total selama masih ada error — tidak ada opsi untuk melewati JV bermasalah.
-- **Glassmorphism ringan**: efek kaca diterapkan terbatas pada topbar, kartu, stepper, dialog, dan panel log tanpa membebani rendering tabel besar.
+- **Laporan error**: ringkasan, dialog laporan berhalaman, dan unduhan **PDF** A4 landscape multi-halaman yang merinci baris, `JV_NUMBER`, kolom, sel, serta pesan error. Ekspor dikunci total selama masih ada error — tidak ada opsi untuk melewati JV bermasalah.
+- **Glassmorphism dinamis**: efek kaca diterapkan pada topbar, kartu, stepper, dialog, dan panel log dengan sorotan cahaya mengikuti kursor serta animasi hover, hover-leave, tekan, dan klik/ripple tanpa membebani rendering tabel besar.
 - **Offline-ready**: SheetJS (`vendor/xlsx.full.min.js`) dan seluruh aset dilayani secara lokal; tidak ada panggilan CDN atau jaringan saat runtime. IndexedDB hanya menyimpan preferensi, log, dan metadata sesi terakhir — isi file jurnal tidak disimpan.
 
 ### Tangkapan layar
@@ -93,7 +95,7 @@ Tabel **input langsung** di halaman Unggah & Verifikasi menerima kolom yang sama
 ```
 index.html          Antarmuka aplikasi
 css/styles.css      Gaya responsif, glassmorphism ringan, serta tema gelap/terang
-js/core.js          Mesin verifikasi, template header, dan generator XML (dipakai worker & Node)
+js/core.js          Mesin verifikasi, parser XML Accurate 5, rekomendasi batch, validasi nama ZIP, dan generator XML (dipakai worker & Node)
 js/storage.js       Lapisan IndexedDB lokal: pengaturan, log, metadata sesi, dump TreeView
 js/worker.js        Worker: baca file, verifikasi, susun batch XML, ZIP (STORE/DEFLATE)
 js/app.js           Controller UI: bagian satu halaman, identitas, input langsung, verifikasi manual, pratinjau, tema, log, laporan PDF, unduhan
