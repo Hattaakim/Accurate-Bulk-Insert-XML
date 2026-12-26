@@ -12,9 +12,89 @@
   var pending = {};
   var nextId = 1;
   var lastHash = null;
+  var activeSessionId = null;
+  var touchTimer = null;
+  var touchQueuedAt = 0;
+  var lastTouchWriteAt = 0;
+  var TOUCH_THROTTLE_MS = 1500;
 
   function makeId() {
     return 'hist-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+  }
+
+  function makeSessionId() {
+    var now = new Date();
+    var stamp = now.getFullYear() + ('0' + (now.getMonth() + 1)).slice(-2) + ('0' + now.getDate()).slice(-2) +
+      '-' + ('0' + now.getHours()).slice(-2) + ('0' + now.getMinutes()).slice(-2) + ('0' + now.getSeconds()).slice(-2);
+    return 'sesi-' + stamp + '-' + Math.random().toString(36).slice(2, 8);
+  }
+
+  async function startSession() {
+    if (!Storage || !Storage.supported() || !Storage.putHistorySession) return null;
+    var now = Date.now();
+    var record = {
+      id: makeSessionId(),
+      startedAt: now,
+      endedAt: now,
+      lastUpdatedAt: now,
+      label: '',
+      legacy: false,
+      createdAt: now,
+      updatedAt: now
+    };
+    await Storage.putHistorySession(record);
+    activeSessionId = record.id;
+    clearTimeout(touchTimer);
+    touchTimer = null;
+    touchQueuedAt = 0;
+    lastTouchWriteAt = now;
+    if (Storage.pruneEmptyHistorySessions) {
+      try { await Storage.pruneEmptyHistorySessions(record.id); } catch (error) { /* ignore */ }
+    }
+    return record;
+  }
+
+  function getActiveSessionId() {
+    return activeSessionId;
+  }
+
+  function writeSessionTouch(sessionId, timestamp) {
+    if (!sessionId || !Storage || !Storage.supported() || !Storage.touchHistorySession) return Promise.resolve(null);
+    return Storage.touchHistorySession(sessionId, timestamp).catch(function () { return null; });
+  }
+
+  function touchSession(ts, opts) {
+    opts = opts || {};
+    if (!activeSessionId || !Storage || !Storage.supported() || !Storage.touchHistorySession) return Promise.resolve(null);
+    var when = Number(ts) > 0 ? Number(ts) : Date.now();
+    if (when > touchQueuedAt) touchQueuedAt = when;
+    var sessionId = activeSessionId;
+    if (opts.immediate) {
+      clearTimeout(touchTimer);
+      touchTimer = null;
+      var queued = touchQueuedAt;
+      touchQueuedAt = 0;
+      lastTouchWriteAt = Date.now();
+      return writeSessionTouch(sessionId, queued);
+    }
+    var now = Date.now();
+    if (now - lastTouchWriteAt >= TOUCH_THROTTLE_MS) {
+      var immediateAt = touchQueuedAt;
+      touchQueuedAt = 0;
+      lastTouchWriteAt = now;
+      return writeSessionTouch(sessionId, immediateAt);
+    }
+    if (!touchTimer) {
+      var delay = Math.max(50, TOUCH_THROTTLE_MS - (now - lastTouchWriteAt));
+      touchTimer = setTimeout(function () {
+        touchTimer = null;
+        var pendingAt = touchQueuedAt;
+        touchQueuedAt = 0;
+        lastTouchWriteAt = Date.now();
+        writeSessionTouch(sessionId, pendingAt);
+      }, delay);
+    }
+    return Promise.resolve(null);
   }
 
   function ensureWorker() {
@@ -145,7 +225,8 @@
     limits = limits || {};
     return {
       maxEntries: Number(limits.maxEntries) > 0 ? Number(limits.maxEntries) : (Storage && Storage.HISTORY_LIMIT) || 50,
-      maxBytes: Number(limits.maxBytes) > 0 ? Number(limits.maxBytes) : (Storage && Storage.HISTORY_MAX_BYTES) || 100 * 1024 * 1024
+      maxBytes: Number(limits.maxBytes) > 0 ? Number(limits.maxBytes) : (Storage && Storage.HISTORY_MAX_BYTES) || 100 * 1024 * 1024,
+      keepSessionId: limits.keepSessionId || activeSessionId || null
     };
   }
 
@@ -159,10 +240,16 @@
     if (!options.force && lastHash === compressed.hash) {
       return { saved: false, reason: 'identical', hash: compressed.hash };
     }
+    var sessionId = options.sessionId || activeSessionId;
+    if (!sessionId) {
+      var session = await startSession();
+      sessionId = session && session.id ? session.id : null;
+    }
     var createdAt = options.createdAt || Date.now();
     var id = makeId();
     var meta = Object.assign({
       id: id,
+      sessionId: sessionId,
       createdAt: createdAt,
       trigger: options.trigger || 'auto',
       triggerLabel: options.triggerLabel || '',
@@ -179,6 +266,9 @@
     });
     var result = await Storage.addHistory(meta, compressed.data, normalizeLimits(options.limits));
     lastHash = compressed.hash;
+    if (sessionId && Storage.touchHistorySession) {
+      try { await Storage.touchHistorySession(sessionId, createdAt); } catch (error) { /* ignore */ }
+    }
     return {
       saved: true,
       record: result.record,
@@ -193,6 +283,11 @@
     return Storage.listHistory();
   }
 
+  async function listSessions() {
+    if (!Storage || !Storage.supported() || !Storage.listHistorySessions) return [];
+    return Storage.listHistorySessions();
+  }
+
   async function getSnapshotDetail(id) {
     if (!Storage || !Storage.supported()) throw new Error('IndexedDB tidak tersedia.');
     var record = await Storage.getHistoryRecord(id);
@@ -204,23 +299,36 @@
   async function deleteSnapshot(id) {
     if (!Storage || !Storage.supported()) return;
     await Storage.deleteHistory(id);
+    await seedLastHash();
   }
 
-  async function clearSnapshots() {
+  async function deleteSession(id) {
+    if (!Storage || !Storage.supported() || !Storage.deleteHistorySession) return { deletedSnapshots: 0 };
+    var result = await Storage.deleteHistorySession(id);
+    if (id === activeSessionId) {
+      activeSessionId = null;
+      await startSession();
+    }
+    await seedLastHash();
+    return result;
+  }
+
+  async function clearSnapshots(keepSessionId) {
     if (!Storage || !Storage.supported()) return;
-    await Storage.clearHistory();
+    var keep = keepSessionId === undefined ? activeSessionId : keepSessionId;
+    await Storage.clearHistory(keep);
     lastHash = null;
   }
 
   async function stats() {
-    if (!Storage || !Storage.supported()) return { count: 0, totalBytes: 0, limit: 50, maxBytes: 100 * 1024 * 1024 };
+    if (!Storage || !Storage.supported()) return { count: 0, sessionCount: 0, totalBytes: 0, limit: 50, maxBytes: 100 * 1024 * 1024 };
     return Storage.getHistoryStats();
   }
 
   async function seedLastHash() {
     try {
       var list = await listSnapshots();
-      if (list && list.length) lastHash = list[0].hash || null;
+      lastHash = list && list.length ? (list[0].hash || null) : null;
     } catch (error) { /* ignore */ }
   }
 
@@ -235,8 +343,13 @@
     },
     saveSnapshot: saveSnapshot,
     listSnapshots: listSnapshots,
+    listSessions: listSessions,
+    startSession: startSession,
+    getActiveSessionId: getActiveSessionId,
+    touchSession: touchSession,
     getSnapshotDetail: getSnapshotDetail,
     deleteSnapshot: deleteSnapshot,
+    deleteSession: deleteSession,
     clearSnapshots: clearSnapshots,
     stats: stats,
     seedLastHash: seedLastHash,
