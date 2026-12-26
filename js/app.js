@@ -9,6 +9,7 @@
 
   var Core = window.AccurateCore;
   var Storage = window.AccurateStorage || null;
+  var History = window.AccurateHistory || null;
 
   function $(id) { return document.getElementById(id); }
 
@@ -108,7 +109,26 @@
 
     errorDialogPill: $('errorDialogPill'), errorDialogNote: $('errorDialogNote'), errorTableBody: $('errorTableBody'),
     errorPageInfo: $('errorPageInfo'), errorPrevBtn: $('errorPrevBtn'), errorNextBtn: $('errorNextBtn'),
-    downloadErrorsDialogBtn: $('downloadErrorsDialogBtn')
+    downloadErrorsDialogBtn: $('downloadErrorsDialogBtn'),
+
+    installAppBtn: $('installAppBtn'),
+    aboutLogo: $('aboutLogo'), aboutTagline: $('aboutTagline'), aboutName: $('aboutName'),
+    aboutDescription: $('aboutDescription'), aboutVersion: $('aboutVersion'), aboutBuild: $('aboutBuild'),
+    aboutLicense: $('aboutLicense'), aboutPwaPill: $('aboutPwaPill'), aboutPwaStatus: $('aboutPwaStatus'),
+    aboutCacheNote: $('aboutCacheNote'), aboutInstallBtn: $('aboutInstallBtn'), aboutAuthor: $('aboutAuthor'),
+    aboutRepoLink: $('aboutRepoLink'), aboutFeatures: $('aboutFeatures'), aboutTech: $('aboutTech'),
+    aboutMetaSource: $('aboutMetaSource'),
+
+    settingsNavHistoryCount: $('settingsNavHistoryCount'), historyRefreshBtn: $('historyRefreshBtn'),
+    historyClearBtn: $('historyClearBtn'), historyMetaPills: $('historyMetaPills'),
+    historyTableBody: $('historyTableBody'), historyEmpty: $('historyEmpty'),
+    historyDetailDialog: $('historyDetailDialog'), historyDetailTitle: $('historyDetailTitle'),
+    historyDetailPills: $('historyDetailPills'), historyDetailLoading: $('historyDetailLoading'),
+    historyDetailContent: $('historyDetailContent'), historyDetailStatuses: $('historyDetailStatuses'),
+    historyDetailAccurate: $('historyDetailAccurate'), historyDetailInput: $('historyDetailInput'),
+    historyDetailRekening: $('historyDetailRekening'), historyDetailVerification: $('historyDetailVerification'),
+    historyDetailXml: $('historyDetailXml'), historyDetailNote: $('historyDetailNote'),
+    historyDetailDeleteBtn: $('historyDetailDeleteBtn'), historyDetailRestoreBtn: $('historyDetailRestoreBtn')
   };
 
   // Applied before init finishes; keeps the UI predictable until IndexedDB answers.
@@ -232,7 +252,32 @@
     editingBranchId: null,
     confirmOpen: false,
     storageReady: false,
-    storageError: ''
+    storageError: '',
+
+    history: {
+      debounceTimer: null,
+      periodicTimer: null,
+      queue: Promise.resolve(),
+      editSeq: 0,
+      dirty: false,
+      lastResult: '',
+      currentId: null,
+      currentDetail: null,
+      clearArmed: false,
+      clearTimer: null,
+      listLoading: false
+    },
+    snapshotReqId: 0,
+    pendingSnapshotRequests: {},
+    generatedXmlExcerpt: '',
+    generatedXmlTruncated: false,
+    appMeta: null,
+    deferredInstallPrompt: null,
+    swRegistration: null,
+    swCacheName: '',
+    swStatus: 'checking',
+    initialized: false,
+    pwaInstalled: false
   };
 
   var MAX_LOG_LINES = 250;
@@ -522,6 +567,8 @@
       handlePreviewXml(msg);
     } else if (msg.type === 'previewRows') {
       handlePreviewRows(msg);
+    } else if (msg.type === 'snapshotSource') {
+      handleSnapshotSource(msg);
     } else if (msg.type === 'generated') {
       handleGenerated(msg);
     } else if (msg.type === 'cancelled') {
@@ -656,6 +703,7 @@
     updateStepper();
     updateMaxJvRecommendation();
     schedulePreview();
+    if (state.initialized) scheduleHistorySnapshot('config', 'Parameter Accurate berubah');
   }
 
   /* ------------------------------------------------------------------ */
@@ -784,6 +832,7 @@
       if (!persisted) feedbackWarnings.push('Identitas tidak dapat disimpan ke IndexedDB (' + persistError + '); parameter tetap diterapkan pada sesi ini.');
 
       showXmlImportFeedback('ok', fileName, summary, [], feedbackWarnings);
+      scheduleHistorySnapshot('config', 'Impor XML Accurate: parameter global diterapkan');
       addLog('XML', 'XML transaksi "' + fileName + '" diterapkan: ' + Core.formatInteger(data.jvCount) + ' JV, EximID ' + data.eximId +
         ', BranchCode ' + data.branchCode + ', Starting ID ' + Core.formatInteger(data.startingId) +
         (isNewIdentity ? ' · identitas baru [' + active.code + ', ' + active.name + '] ' + (persisted ? 'disimpan' : 'tidak tersimpan') : '') + '.',
@@ -1343,6 +1392,13 @@
     updateValidateState();
   }
 
+  function appendDirectRowElement(index) {
+    if (!dom.directTableBody) return null;
+    var rowEl = createDirectRow(index);
+    dom.directTableBody.appendChild(rowEl);
+    return rowEl;
+  }
+
   function clearDirectMarks() {
     if (!dom.directTableBody) return;
     var rows = dom.directTableBody.querySelectorAll('tr');
@@ -1633,6 +1689,7 @@
     if (state.summary && state.source === 'direct') invalidateValidatedForEdit();
     updateDirectFoot();
     updateValidateState();
+    scheduleHistorySnapshot('input', 'Input langsung diubah');
   }
 
   function handleDirectClick(event) {
@@ -1645,6 +1702,7 @@
     if (!state.directRows.length) state.directRows.push(emptyDirectRow());
     if (state.summary && state.source === 'direct') invalidateValidatedForEdit();
     renderDirectTable();
+    scheduleHistorySnapshot('input', 'Baris input langsung dihapus');
   }
 
   function handleDirectPaste(event) {
@@ -1659,6 +1717,7 @@
     var startCol = Number(input.getAttribute('data-col'));
     var lines = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
     if (lines.length && lines[lines.length - 1] === '') lines.pop();
+    var previousCount = state.directRows.length;
     for (var r = 0; r < lines.length; r++) {
       var cells = lines[r].split('\t');
       var targetRow = startRow + r;
@@ -1669,19 +1728,45 @@
         state.directRows[targetRow][targetCol] = cells[c];
       }
     }
+    // Grow the table incrementally and sync only touched rows instead of rebuilding every row.
+    if (dom.directTableBody) {
+      for (var newIdx = previousCount; newIdx < state.directRows.length; newIdx++) {
+        appendDirectRowElement(newIdx);
+      }
+      var rowEls = dom.directTableBody.children;
+      var firstTouched = Math.min(startRow, state.directRows.length);
+      var lastTouched = Math.min(startRow + lines.length, state.directRows.length);
+      for (var rr = firstTouched; rr < lastTouched; rr++) {
+        var trEl = rowEls[rr];
+        if (!trEl) continue;
+        var inputs = trEl.querySelectorAll('input[data-col]');
+        for (var ii = 0; ii < inputs.length; ii++) {
+          var colIdx = Number(inputs[ii].getAttribute('data-col'));
+          var nextVal = state.directRows[rr][colIdx] == null ? '' : String(state.directRows[rr][colIdx]);
+          if (inputs[ii].value !== nextVal) inputs[ii].value = nextVal;
+          inputs[ii].classList.remove('is-invalid');
+          inputs[ii].removeAttribute('aria-invalid');
+          inputs[ii].removeAttribute('title');
+        }
+      }
+    }
     if (state.summary && state.source === 'direct') invalidateValidatedForEdit();
-    renderDirectTable();
+    updateDirectFoot();
+    updateValidateState();
+    scheduleHistorySnapshot('input', 'Data ditempel ke Input Langsung');
     showToast('Data ditempel ke tabel input langsung.');
   }
 
   function addDirectRow() {
     if (state.busy) return;
+    var index = state.directRows.length;
     state.directRows.push(emptyDirectRow());
-    renderDirectTable();
-    var rows = dom.directTableBody.querySelectorAll('tr');
-    var last = rows[rows.length - 1];
-    if (last) {
-      var firstInput = last.querySelector('input');
+    var rowEl = appendDirectRowElement(index);
+    updateDirectFoot();
+    updateValidateState();
+    scheduleHistorySnapshot('input', 'Baris input langsung ditambah');
+    if (rowEl) {
+      var firstInput = rowEl.querySelector('input');
       if (firstInput) firstInput.focus();
     }
   }
@@ -1691,6 +1776,7 @@
     state.directRows = DEMO_ROWS.map(function (row) { return row.slice(); });
     if (state.summary && state.source === 'direct') invalidateValidatedForEdit();
     renderDirectTable();
+    scheduleHistorySnapshot('input', 'Contoh data diisi ke Input Langsung');
     addLog('DEMO', 'Contoh data diisi ke input langsung (7 JV / 15 baris). Tekan "Verifikasi Data" untuk memeriksa.', 'info', { quiet: true });
     showToast('Contoh data diisi. Tekan Verifikasi Data.');
   }
@@ -1700,6 +1786,7 @@
     state.directRows = [emptyDirectRow(), emptyDirectRow(), emptyDirectRow()];
     if (state.summary && state.source === 'direct') invalidateValidatedForEdit();
     renderDirectTable();
+    scheduleHistorySnapshot('input', 'Input langsung dikosongkan');
     showToast('Input langsung dikosongkan.');
   }
 
@@ -2178,6 +2265,8 @@
       try { URL.revokeObjectURL(state.zip.url); } catch (error) { /* ignore */ }
     }
     state.zip = null;
+    state.generatedXmlExcerpt = '';
+    state.generatedXmlTruncated = false;
     dom.resultBox.hidden = true;
   }
 
@@ -2255,6 +2344,7 @@
   function removeFile() {
     if (state.busy) return;
     resetSession({ message: 'File dihapus dari sesi. Data di memori worker sudah dibersihkan.' });
+    scheduleHistorySnapshot('source', 'Sumber data dihapus dari sesi');
     showToast('File dihapus. Sesi siap untuk data baru.');
   }
 
@@ -2319,6 +2409,7 @@
     updateGenerateState();
     updateStepper();
     updateValidateState();
+    scheduleHistorySnapshot('source', 'Sumber data dimuat: ' + ((msg.meta && msg.meta.name) || 'file'));
     showToast('File siap diverifikasi. Tekan Verifikasi Data.');
     announce('File siap diverifikasi. Tekan tombol Verifikasi Data.');
   }
@@ -2396,6 +2487,7 @@
     else markDirectErrors();
     requestPreviewXml(false);
     saveSessionMeta();
+    scheduleHistorySnapshot('validation', 'Hasil verifikasi data disimpan');
     if (msg.log) addLog(msg.log.tag, msg.log.message, msg.log.tone);
     if (msg.summary.errorCount === 0) {
       showToast('Verifikasi selesai: ' + Core.formatInteger(msg.summary.validJvs) + ' JV valid.');
@@ -2474,7 +2566,7 @@
     else applyParseFailure(msg.message || 'File gagal diproses.', msg.debug || null);
   }
 
-  function startGenerate() {
+  async function startGenerate() {
     if (state.busy) return;
     if (!validateConfig()) {
       updateGenerateState();
@@ -2486,8 +2578,14 @@
     if (!state.summary || state.summary.validJvs === 0) return;
 
     clearResult();
-    state.phase = 'generating';
+    clearTimeout(state.history.debounceTimer);
+    state.history.debounceTimer = null;
+    state.busy = true;
     setBusy(true);
+    try {
+      await enqueueHistorySnapshot('before-xml', 'Sebelum proses pembuatan XML');
+    } catch (error) { /* snapshot failure never blocks export */ }
+    state.phase = 'generating';
     resetProgress(1, 'Menyiapkan batch XML…', 'busy');
     updatePlan();
     updateGenerateState();
@@ -2505,6 +2603,8 @@
       filenameTemplate: 'Accurate5_JV_{tanggal}_{waktu}',
       meta: msg
     };
+    state.generatedXmlExcerpt = msg.xmlExcerpt || '';
+    state.generatedXmlTruncated = !!(msg.xmlExcerpt && msg.xmlExcerptLimit && msg.xmlExcerpt.length >= msg.xmlExcerptLimit);
     setBusy(false);
     dom.resultMeta.textContent = Core.formatInteger(msg.jvCount) + ' JV · ' + Core.formatInteger(msg.batchCount) + ' file XML · ' +
       formatBytes(msg.zipBytes) + ' · siap diunduh';
@@ -2514,6 +2614,7 @@
     updateGenerateState();
     updateStepper();
     saveResultMeta(msg);
+    scheduleHistorySnapshot('after-xml', 'Sesudah proses pembuatan XML', { delay: 0 });
 
     showToast('ZIP selesai dibuat: ' + Core.formatInteger(msg.batchCount) + ' file XML, ' + formatBytes(msg.zipBytes) + '. Tekan Download untuk menyimpan.');
     announce('Arsip ZIP selesai dibuat dan siap diunduh setelah menekan tombol Download.');
@@ -3584,6 +3685,9 @@
     }
     if (dom.settingsDialog) dom.settingsDialog.setAttribute('data-active-category', target);
     if (dom.settingsBody) dom.settingsBody.scrollTop = 0;
+    if (target === 'history') refreshHistoryList();
+    if (target === 'idb') refreshIdbTree();
+    if (target === 'about') updatePwaStatus();
   }
 
   function updateSettingsAutoStatus(text, tone) {
@@ -3663,6 +3767,7 @@
             persisted ? 'ok' : 'warn', { quiet: true });
         }
         if (isSettingsOpen() && opts.refreshIdb !== false) scheduleIdbRefresh();
+        if (state.initialized && persisted) scheduleHistorySnapshot('settings', 'Pengaturan dan identitas cabang disimpan');
       }
       return { persisted: persisted, error: error };
     };
@@ -4045,6 +4150,16 @@
     state.confirmOpen = false;
     if (dom.resetConfirm) dom.resetConfirm.hidden = true;
     state.settingsSaving = false;
+    clearTimeout(state.history.debounceTimer);
+    state.history.debounceTimer = null;
+    state.history.editSeq++;
+    state.history.dirty = false;
+    state.history.lastResult = '';
+    state.history.currentId = null;
+    state.history.currentDetail = null;
+    disarmHistoryClear();
+    if (History && History.resetHash) History.resetHash();
+    refreshHistoryList();
     updateSettingsAutoStatus('Semua data direset', 'saved');
     dom.settingsDialog._saving = true;
     if (dom.settingsDialog.open) dom.settingsDialog.close();
@@ -4141,6 +4256,9 @@
     var defaultBranch = branches.filter(function (b) { return b.id === branchIdentities.defaultId; })[0] || branches[0] || null;
     var logsStore = stores.filter(function (s) { return s.name === 'logs'; })[0] || { count: 0 };
     var sessionsStore = stores.filter(function (s) { return s.name === 'sessions'; })[0] || { count: 0, records: [] };
+    var historyStore = stores.filter(function (s) { return s.name === 'history'; })[0] || { count: 0, records: [] };
+    var historyBytes = 0;
+    (historyStore.records || []).forEach(function (rec) { historyBytes += Number(rec.value && rec.value.compressedSize) || 0; });
     var lastSession = sessionsStore.records && sessionsStore.records[0] ? sessionsStore.records[0].value : null;
     var sky = computeSkyAccent(new Date());
     var themeLabel;
@@ -4156,6 +4274,7 @@
       { label: 'Cabang Tersimpan', value: branches.length + ' identitas', tone: 'branch' },
       { label: 'Cabang Default', value: defaultBranch ? '[' + defaultBranch.code + ', ' + (defaultBranch.name || '-') + ']' : '-', tone: 'branch' },
       { label: 'Log Tersimpan', value: Core.formatInteger(logsStore.count || 0) + ' entri', tone: 'log' },
+      { label: 'Histori Backup', value: Core.formatInteger(historyStore.count || 0) + ' snapshot · ' + formatBytes(historyBytes), tone: 'session' },
       { label: 'Sesi Terakhir', value: lastSession ? (lastSession.fileName || 'Sesi') + ' · ' + (lastSession.phase || '-') : 'Belum ada', tone: 'session' },
       { label: 'Database', value: data.name + ' v' + data.version + (extra ? ' · ' + extra : ''), tone: 'db' }
     ];
@@ -4208,6 +4327,10 @@
             hint = (value.tag || 'LOG') + ' · ' + formatTimeShort(value.ts) + ' · ' + String(value.message || '').slice(0, 52) + (String(value.message || '').length > 52 ? '…' : '');
           } else if (store.name === 'sessions') {
             hint = (value.fileName || 'sesi') + ' · ' + (value.phase || '') + ' · ' + formatTimeShort(value.updatedAt);
+          } else if (store.name === 'history') {
+            hint = triggerShortLabel(value.trigger) + ' · ' + formatDateTime(value.createdAt) + ' · ' + formatBytes(value.compressedSize || 0);
+          } else if (store.name === 'historyData') {
+            hint = 'Payload terkompresi (tidak dimuat)';
           } else if (store.name === 'settings' && value.identities) {
             var def = value.identities.filter(function (b) { return b.id === value.defaultId; })[0] || value.identities[0];
             hint = value.identities.length + ' identitas · default ' + (def ? def.code : '-');
@@ -4301,6 +4424,1271 @@
   }
 
   /* ------------------------------------------------------------------ */
+  /* Compressed history snapshots + recovery                             */
+  /* ------------------------------------------------------------------ */
+  function formatDateTime(ts) {
+    if (!ts) return '—';
+    var d = new Date(ts);
+    return pad2(d.getDate()) + '/' + pad2(d.getMonth() + 1) + '/' + d.getFullYear() + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
+  }
+
+  function triggerShortLabel(trigger) {
+    var map = {
+      init: 'Awal sesi',
+      auto: 'Perubahan data',
+      config: 'Parameter Accurate',
+      settings: 'Pengaturan',
+      input: 'Input langsung',
+      source: 'Sumber data',
+      validation: 'Verifikasi',
+      'before-xml': 'Sebelum XML',
+      'after-xml': 'Sesudah XML',
+      periodic: 'Berkala',
+      restore: 'Pemulihan',
+      manual: 'Manual'
+    };
+    return map[trigger] || String(trigger || 'Snapshot');
+  }
+
+  function sourceKindLabel(kind) {
+    if (kind === 'excel') return 'Excel template';
+    if (kind === 'demo') return 'Data contoh';
+    if (kind === 'direct') return 'Input langsung';
+    return kind ? String(kind) : 'Tidak diketahui';
+  }
+
+  function clipSnapshotText(text, max) {
+    var value = String(text == null ? '' : text);
+    if (value.length <= max) return { text: value, truncated: false };
+    return { text: value.slice(0, max), truncated: true };
+  }
+
+  function currentPreviewXmlText() {
+    if (!state.summary || !state.previewXmlJvs || !state.previewXmlJvs.length) return '';
+    return (state.previewXmlHeader || '') + state.previewXmlJvs.join('') + (state.previewXmlFooter || Core.XML_FOOTER);
+  }
+
+  function pickVerificationSummary(summary) {
+    if (!summary) return null;
+    return {
+      totalRows: summary.totalRows || 0,
+      skippedRows: summary.skippedRows || 0,
+      totalJvs: summary.totalJvs || 0,
+      validJvs: summary.validJvs || 0,
+      invalidJvs: summary.invalidJvs || 0,
+      errorCount: summary.errorCount || 0,
+      errorStored: summary.errorStored || 0,
+      errorsTruncated: !!summary.errorsTruncated,
+      totalDebit: summary.totalDebit || 0,
+      totalCredit: summary.totalCredit || 0,
+      totalDiff: summary.totalDiff || 0
+    };
+  }
+
+  function requestSnapshotSource() {
+    return new Promise(function (resolve) {
+      if (!state.worker) { resolve(null); return; }
+      var reqId = ++state.snapshotReqId;
+      var settled = false;
+      var finish = function (payload) {
+        if (settled) return;
+        settled = true;
+        delete state.pendingSnapshotRequests[reqId];
+        resolve(payload || null);
+      };
+      state.pendingSnapshotRequests[reqId] = finish;
+      setTimeout(function () { finish(null); }, 4000);
+      try {
+        state.worker.postMessage({ type: 'getSnapshotSource', reqId: reqId });
+      } catch (error) {
+        finish(null);
+      }
+    });
+  }
+
+  function handleSnapshotSource(msg) {
+    var pending = state.pendingSnapshotRequests[msg.reqId];
+    if (!pending) return;
+    pending({
+      rows: msg.rows || null,
+      rowNumbers: msg.rowNumbers || null,
+      meta: msg.meta || null,
+      date1904: !!msg.date1904,
+      sheetName: msg.sheetName || ''
+    });
+  }
+
+  async function collectSnapshotPayload() {
+    var accurateSettings = cloneSettings(state.settings || DEFAULT_SETTINGS);
+    var accurate = {
+      branchCode: dom.branchCode ? dom.branchCode.value.trim() : '',
+      branchName: state.settings.branchName || '',
+      eximId: dom.eximId ? dom.eximId.value.trim() : '',
+      startingId: dom.startingId ? dom.startingId.value.trim() : '',
+      maxJv: dom.maxJv ? String(dom.maxJv.value || '') : '',
+      settings: accurateSettings
+    };
+
+    var rows = [];
+    var rowNumbers = [];
+    var sourceType = state.source;
+    var meta = {};
+    if (state.source === 'direct') {
+      for (var i = 0; i < state.directRows.length; i++) {
+        var row = state.directRows[i];
+        if (!row || Core.isBlankRow(row)) continue;
+        var tuple = [];
+        for (var c = 0; c < DIRECT_FIELDS.length; c++) {
+          var v = row[c] == null ? '' : row[c];
+          tuple.push(typeof v === 'number' ? v : String(v));
+        }
+        rows.push(tuple);
+        rowNumbers.push(i + 1);
+      }
+      meta = { name: 'Input langsung', type: 'direct', size: 0, sheetName: '' };
+      if (state.meta && state.meta.type && state.meta.type !== 'direct') meta = state.meta;
+    } else if (state.stagedFile || state.summary || state.phase === 'done') {
+      var workerSource = await requestSnapshotSource();
+      if (workerSource && Array.isArray(workerSource.rows) && workerSource.rows.length) {
+        for (var r = 0; r < workerSource.rows.length; r++) {
+          var wr = workerSource.rows[r] || [];
+          var out = [];
+          for (var col = 0; col < DIRECT_FIELDS.length; col++) {
+            var cell = wr[col] == null ? '' : wr[col];
+            out.push(typeof cell === 'number' ? cell : String(cell));
+          }
+          if (Core.isBlankRow(out)) continue;
+          rows.push(out);
+          rowNumbers.push(workerSource.rowNumbers && workerSource.rowNumbers[r] ? workerSource.rowNumbers[r] : r + 1);
+        }
+        meta = workerSource.meta || (state.stagedFile && state.stagedFile.meta) || state.meta || {};
+      } else {
+        meta = (state.stagedFile && state.stagedFile.meta) || state.meta || {};
+      }
+    }
+
+    var verification = {
+      done: !!state.summary,
+      summary: pickVerificationSummary(state.summary),
+      errors: (state.errors || []).slice(0, 300).map(function (err) {
+        return {
+          row: err.row,
+          rows: Array.isArray(err.rows) ? err.rows.slice(0, 20) : [],
+          jv: err.jv || '',
+          field: err.field || '',
+          columns: Array.isArray(err.columns) ? err.columns.slice() : [],
+          cell: err.cell || '',
+          message: err.message || ''
+        };
+      }),
+      errorsTruncated: !!(state.summary && state.summary.errorCount > Math.min(300, (state.errors || []).length))
+    };
+
+    var xml = { created: false, previewOnly: false, content: '', contentTruncated: false };
+    if (state.phase === 'done' && state.zip) {
+      var gm = state.zip.meta || {};
+      var generatedText = state.generatedXmlExcerpt || currentPreviewXmlText();
+      var clipped = clipSnapshotText(generatedText, 180000);
+      if (state.generatedXmlTruncated && clipped.text.length >= 180000) clipped.truncated = true;
+      xml = {
+        created: true,
+        previewOnly: false,
+        filename: state.zip.filename || gm.filename || '',
+        originalFilename: gm.filename || '',
+        zipBytes: gm.zipBytes || 0,
+        xmlBytes: gm.xmlBytes || 0,
+        compressedPayloadBytes: gm.compressedPayloadBytes || 0,
+        batchCount: gm.batchCount || 0,
+        jvCount: gm.jvCount || 0,
+        startingId: gm.startingId || 0,
+        endingId: gm.endingId || 0,
+        elapsedMs: gm.elapsedMs || 0,
+        generatedAt: gm.generatedAt || Date.now(),
+        content: clipped.text,
+        contentTruncated: clipped.truncated
+      };
+    } else if (state.summary) {
+      var previewText = currentPreviewXmlText();
+      if (previewText) {
+        var previewClip = clipSnapshotText(previewText, 120000);
+        xml = {
+          created: false,
+          previewOnly: true,
+          batchCount: Math.ceil((state.summary.validJvs || 0) / Math.max(1, Number(dom.maxJv && dom.maxJv.value) || 1000)),
+          jvCount: state.previewXmlTotal || state.summary.validJvs || 0,
+          loadedJvs: state.previewXmlLoaded || 0,
+          totalJvs: state.summary.validJvs || 0,
+          startingId: Number(dom.startingId && dom.startingId.value) || 0,
+          content: previewClip.text,
+          contentTruncated: previewClip.truncated
+        };
+      }
+    }
+
+    return {
+      schema: 1,
+      accurate: accurate,
+      source: {
+        type: sourceType,
+        kind: (meta && meta.type) ? meta.type : (sourceType === 'direct' ? 'direct' : 'excel'),
+        name: (meta && meta.name) || (sourceType === 'direct' ? 'Input langsung' : ''),
+        size: (meta && meta.size) || 0,
+        sheetName: (meta && meta.sheetName) || '',
+        skippedRows: (state.stagedFile && state.stagedFile.skippedRows) || 0,
+        rowCount: rows.length,
+        rows: rows,
+        rowNumbers: rowNumbers
+      },
+      verification: verification,
+      xml: xml,
+      rekeningKoran: {
+        available: false,
+        reason: 'Versi ini belum memiliki modul atau format impor rekening koran. Snapshot tidak memuat data rekening koran.'
+      }
+    };
+  }
+
+  async function captureAndSaveSnapshot(trigger, label) {
+    if (!History || !Storage || !Storage.supported()) return { saved: false, reason: 'unavailable' };
+    if (state.phase === 'parsing' || state.phase === 'validating' || state.phase === 'generating') {
+      return { saved: false, reason: 'busy' };
+    }
+    var seqAtStart = state.history.editSeq;
+    try {
+      var payload = await collectSnapshotPayload();
+      var acc = payload.accurate;
+      var result = await History.saveSnapshot({
+        payload: payload,
+        trigger: trigger || 'auto',
+        triggerLabel: label || triggerShortLabel(trigger),
+        source: {
+          type: payload.source.type,
+          kind: payload.source.kind,
+          name: payload.source.name,
+          rowCount: payload.source.rowCount,
+          sheetName: payload.source.sheetName
+        },
+        summary: payload.verification.summary || {},
+        verification: {
+          done: payload.verification.done,
+          errorCount: payload.verification.summary ? payload.verification.summary.errorCount : 0,
+          validJvs: payload.verification.summary ? payload.verification.summary.validJvs : 0,
+          totalJvs: payload.verification.summary ? payload.verification.summary.totalJvs : 0
+        },
+        xmlMeta: {
+          created: !!payload.xml.created,
+          previewOnly: !!payload.xml.previewOnly,
+          filename: payload.xml.filename || '',
+          batchCount: payload.xml.batchCount || 0,
+          jvCount: payload.xml.jvCount || 0,
+          zipBytes: payload.xml.zipBytes || 0
+        },
+        accurate: {
+          branchCode: acc.branchCode,
+          branchName: acc.branchName,
+          eximId: acc.eximId,
+          startingId: acc.startingId,
+          maxJv: acc.maxJv
+        }
+      });
+      if (result && result.saved) {
+        state.history.lastResult = 'Snapshot ' + triggerShortLabel(trigger) + ' disimpan · ' + formatBytes(result.record.compressedSize) +
+          (result.pruned > 0 ? ' · ' + result.pruned + ' snapshot lama dipangkas' : '');
+        if (seqAtStart === state.history.editSeq) state.history.dirty = false;
+        if (result.pruned > 0) {
+          addLog('HISTORI', 'Retensi 100 MB / 50 snapshot tercapai: ' + result.pruned + ' snapshot tertua dipangkas otomatis.', 'warn', { quiet: true });
+        }
+        if (trigger === 'before-xml' || trigger === 'after-xml' || trigger === 'restore') {
+          addLog('HISTORI', 'Snapshot "' + (label || triggerShortLabel(trigger)) + '" disimpan (' + formatBytes(result.record.compressedSize) + ', ' +
+            (result.record.encoding === 'gzip' ? 'gzip' : 'raw/fallback') + ').', 'ok', { quiet: true });
+        }
+        if (isSettingsOpen()) refreshHistoryList();
+      } else if (result && result.reason === 'identical') {
+        if (seqAtStart === state.history.editSeq) state.history.dirty = false;
+      }
+      return result;
+    } catch (error) {
+      addLog('HISTORI', 'Gagal menyimpan snapshot: ' + (error && error.message ? error.message : String(error)), 'warn', { quiet: true });
+      return { saved: false, error: error && error.message ? error.message : String(error) };
+    }
+  }
+
+  function enqueueHistorySnapshot(trigger, label) {
+    var run = function () { return captureAndSaveSnapshot(trigger, label); };
+    state.history.queue = state.history.queue.then(run, run).catch(function () { return { saved: false }; });
+    return state.history.queue;
+  }
+
+  function scheduleHistorySnapshot(trigger, label, opts) {
+    if (!History || !History.saveSnapshot) return;
+    opts = opts || {};
+    state.history.editSeq++;
+    state.history.dirty = true;
+    clearTimeout(state.history.debounceTimer);
+    var delay = typeof opts.delay === 'number' ? opts.delay : 800;
+    state.history.debounceTimer = setTimeout(function () {
+      state.history.debounceTimer = null;
+      enqueueHistorySnapshot(trigger || 'auto', label || triggerShortLabel(trigger));
+    }, delay);
+  }
+
+  function startHistoryPeriodic() {
+    if (state.history.periodicTimer) return;
+    state.history.periodicTimer = setInterval(function () {
+      if (!state.history.dirty || state.busy) return;
+      if (state.phase === 'parsing' || state.phase === 'validating' || state.phase === 'generating') return;
+      clearTimeout(state.history.debounceTimer);
+      state.history.debounceTimer = null;
+      enqueueHistorySnapshot('periodic', 'Snapshot berkala selama perubahan aktif');
+    }, 15000);
+  }
+
+  function updateHistoryNavCount(count) {
+    if (dom.settingsNavHistoryCount) dom.settingsNavHistoryCount.textContent = String(count || 0);
+  }
+
+  function renderHistoryMeta(stats, list) {
+    if (!dom.historyMetaPills) return;
+    dom.historyMetaPills.innerHTML = '';
+    function addPill(text, tone) {
+      var span = document.createElement('span');
+      span.className = 'pill pill--xs ' + (tone || 'pill--muted');
+      span.textContent = text;
+      dom.historyMetaPills.appendChild(span);
+    }
+    var count = stats ? stats.count : (list ? list.length : 0);
+    var bytes = stats ? stats.totalBytes : 0;
+    var maxBytes = stats ? stats.maxBytes : 100 * 1024 * 1024;
+    addPill(count + ' / ' + ((stats && stats.limit) || 50) + ' snapshot', count ? 'pill--teal' : 'pill--muted');
+    addPill(formatBytes(bytes) + ' / ' + formatBytes(maxBytes) + ' terkompresi', bytes > maxBytes * 0.85 ? 'pill--warn' : 'pill--ok');
+    addPill('Auto ±800 ms · berkala 15 dtk', 'pill--muted');
+    addPill('Prune tertua otomatis', 'pill--muted');
+    if (state.history.lastResult) {
+      var status = document.createElement('span');
+      status.className = 'history-last-status';
+      status.textContent = state.history.lastResult;
+      dom.historyMetaPills.appendChild(status);
+    }
+  }
+
+  function makeHistoryActionButton(label, action, id, tone) {
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn btn--sm history-row-btn' + (tone === 'danger' ? ' history-row-btn--danger' : ' btn--ghost');
+    btn.setAttribute('data-history-action', action);
+    btn.setAttribute('data-history-id', id);
+    btn.textContent = label;
+    return btn;
+  }
+
+  function renderHistoryTable(list) {
+    if (!dom.historyTableBody) return;
+    dom.historyTableBody.innerHTML = '';
+    var table = dom.historyTableBody.closest('table');
+    if (table) table.hidden = !list.length;
+    if (dom.historyEmpty) dom.historyEmpty.hidden = list.length > 0;
+    if (!list.length) return;
+    var frag = document.createDocumentFragment();
+    list.forEach(function (rec) {
+      var tr = document.createElement('tr');
+      tr.setAttribute('data-history-id', rec.id || '');
+
+      var tdTime = document.createElement('td');
+      tdTime.className = 'history-cell-time';
+      tdTime.setAttribute('data-label', 'Waktu backup');
+      var strong = document.createElement('strong');
+      strong.textContent = formatDateTime(rec.createdAt);
+      tdTime.appendChild(strong);
+      var sub = document.createElement('div');
+      sub.className = 'history-cell-sub';
+      sub.textContent = triggerShortLabel(rec.trigger);
+      tdTime.appendChild(sub);
+      var badges = document.createElement('div');
+      badges.className = 'history-cell-badges';
+      var triggerPill = document.createElement('span');
+      triggerPill.className = 'pill pill--xs pill--muted';
+      triggerPill.textContent = rec.triggerLabel || triggerShortLabel(rec.trigger);
+      badges.appendChild(triggerPill);
+      var compressionPill = document.createElement('span');
+      if (rec.compressionFallback) {
+        compressionPill.className = 'pill pill--xs pill--warn';
+        compressionPill.textContent = 'Fallback raw (non-gzip)';
+      } else if (rec.encoding === 'gzip') {
+        compressionPill.className = 'pill pill--xs pill--ok';
+        var pct = rec.originalSize > 0 ? Math.max(0, Math.round((1 - rec.compressedSize / rec.originalSize) * 100)) : 0;
+        compressionPill.textContent = 'gzip · -' + pct + '%';
+      } else {
+        compressionPill.className = 'pill pill--xs pill--muted';
+        compressionPill.textContent = 'raw';
+      }
+      badges.appendChild(compressionPill);
+      tdTime.appendChild(badges);
+      tr.appendChild(tdTime);
+
+      var tdSource = document.createElement('td');
+      tdSource.className = 'cell-wrap history-cell-source';
+      tdSource.setAttribute('data-label', 'Sumber & ringkasan');
+      var srcStrong = document.createElement('strong');
+      srcStrong.textContent = (rec.source && rec.source.name) || 'Tanpa nama';
+      tdSource.appendChild(srcStrong);
+      var srcLine = document.createElement('div');
+      srcLine.className = 'history-cell-sub';
+      var summary = rec.summary || {};
+      var parts = [sourceKindLabel(rec.source && rec.source.kind), Core.formatInteger(rec.source && rec.source.rowCount ? rec.source.rowCount : 0) + ' baris'];
+      if (summary.totalJvs) parts.push(Core.formatInteger(summary.totalJvs) + ' JV');
+      srcLine.textContent = parts.join(' · ');
+      tdSource.appendChild(srcLine);
+      var accLine = document.createElement('div');
+      accLine.className = 'history-cell-sub mono';
+      var acc = rec.accurate || {};
+      accLine.textContent = 'Cabang ' + (acc.branchCode || '—') + ' · EximID ' + (acc.eximId || '—') + ' · Start ' + (acc.startingId || '—');
+      tdSource.appendChild(accLine);
+      var sizeLine = document.createElement('div');
+      sizeLine.className = 'history-cell-sub';
+      sizeLine.textContent = formatBytes(rec.compressedSize || 0) + ' dari ' + formatBytes(rec.originalSize || 0) + ' (' + (rec.encoding || 'raw') + ')';
+      tdSource.appendChild(sizeLine);
+      tr.appendChild(tdSource);
+
+      var tdVer = document.createElement('td');
+      tdVer.setAttribute('data-label', 'Verifikasi');
+      var v = rec.verification || {};
+      if (!v.done) {
+        var pv = document.createElement('span');
+        pv.className = 'pill pill--xs pill--muted';
+        pv.textContent = 'Belum diverifikasi';
+        tdVer.appendChild(pv);
+      } else if ((v.errorCount || 0) > 0) {
+        var pe = document.createElement('span');
+        pe.className = 'pill pill--xs pill--danger';
+        pe.textContent = Core.formatInteger(v.errorCount) + ' error';
+        tdVer.appendChild(pe);
+        var ev = document.createElement('div');
+        ev.className = 'history-cell-sub';
+        ev.textContent = Core.formatInteger(v.validJvs || 0) + ' JV valid dari ' + Core.formatInteger(v.totalJvs || 0);
+        tdVer.appendChild(ev);
+      } else {
+        var po = document.createElement('span');
+        po.className = 'pill pill--xs pill--ok';
+        po.textContent = Core.formatInteger(v.validJvs || 0) + ' JV valid';
+        tdVer.appendChild(po);
+        var vo = document.createElement('div');
+        vo.className = 'history-cell-sub';
+        vo.textContent = 'Keseimbangan & sanitasi lolos';
+        tdVer.appendChild(vo);
+      }
+      tr.appendChild(tdVer);
+
+      var tdXml = document.createElement('td');
+      tdXml.setAttribute('data-label', 'XML');
+      var x = rec.xml || {};
+      if (x.created) {
+        var px = document.createElement('span');
+        px.className = 'pill pill--xs pill--ok';
+        px.textContent = 'ZIP XML dibuat';
+        tdXml.appendChild(px);
+        var xs = document.createElement('div');
+        xs.className = 'history-cell-sub';
+        xs.textContent = (x.batchCount || 0) + ' batch · ' + Core.formatInteger(x.jvCount || 0) + ' JV · ' + formatBytes(x.zipBytes || 0);
+        tdXml.appendChild(xs);
+        if (x.filename) {
+          var xf = document.createElement('div');
+          xf.className = 'history-cell-sub mono';
+          xf.textContent = x.filename;
+          tdXml.appendChild(xf);
+        }
+      } else if (x.previewOnly) {
+        var pp = document.createElement('span');
+        pp.className = 'pill pill--xs pill--teal';
+        pp.textContent = 'Pratinjau XML';
+        tdXml.appendChild(pp);
+        var ps = document.createElement('div');
+        ps.className = 'history-cell-sub';
+        ps.textContent = 'Belum diekspor ke ZIP';
+        tdXml.appendChild(ps);
+      } else {
+        var pn = document.createElement('span');
+        pn.className = 'pill pill--xs pill--muted';
+        pn.textContent = 'Belum ada XML';
+        tdXml.appendChild(pn);
+      }
+      tr.appendChild(tdXml);
+
+      var tdAct = document.createElement('td');
+      tdAct.className = 'history-cell-actions';
+      tdAct.setAttribute('data-label', 'Aksi');
+      var wrap = document.createElement('div');
+      wrap.className = 'history-actions';
+      wrap.appendChild(makeHistoryActionButton('Lihat', 'view', rec.id));
+      wrap.appendChild(makeHistoryActionButton('Pulihkan', 'restore', rec.id));
+      wrap.appendChild(makeHistoryActionButton('Hapus', 'delete', rec.id, 'danger'));
+      tdAct.appendChild(wrap);
+      tr.appendChild(tdAct);
+      frag.appendChild(tr);
+    });
+    dom.historyTableBody.appendChild(frag);
+  }
+
+  async function refreshHistoryList() {
+    if (!dom.historyTableBody) return;
+    if (!History || !Storage || !Storage.supported()) {
+      updateHistoryNavCount(0);
+      if (dom.historyMetaPills) {
+        dom.historyMetaPills.innerHTML = '<span class="pill pill--warn pill--xs">Histori tidak tersedia tanpa IndexedDB</span>';
+      }
+      if (dom.historyEmpty) {
+        dom.historyEmpty.hidden = false;
+        dom.historyEmpty.textContent = 'IndexedDB tidak tersedia di browser ini, sehingga snapshot histori tidak dapat disimpan.';
+      }
+      dom.historyTableBody.innerHTML = '';
+      var unavailableTable = dom.historyTableBody.closest('table');
+      if (unavailableTable) unavailableTable.hidden = true;
+      return;
+    }
+    if (state.history.listLoading) return;
+    state.history.listLoading = true;
+    try {
+      var list = await History.listSnapshots();
+      var stats = await History.stats();
+      updateHistoryNavCount(list.length);
+      renderHistoryMeta(stats, list);
+      renderHistoryTable(list);
+    } catch (error) {
+      if (dom.historyMetaPills) {
+        dom.historyMetaPills.innerHTML = '';
+        var errPill = document.createElement('span');
+        errPill.className = 'pill pill--danger pill--xs';
+        errPill.textContent = 'Gagal membaca histori: ' + (error && error.message ? error.message : String(error));
+        dom.historyMetaPills.appendChild(errPill);
+      }
+      if (dom.historyEmpty) {
+        dom.historyEmpty.hidden = false;
+        dom.historyEmpty.textContent = 'Histori tidak dapat dimuat: ' + (error && error.message ? error.message : String(error));
+      }
+    } finally {
+      state.history.listLoading = false;
+    }
+  }
+
+  function appendKv(dl, label, value) {
+    if (!dl) return;
+    var dt = document.createElement('dt');
+    dt.textContent = label;
+    var dd = document.createElement('dd');
+    dd.textContent = value == null || value === '' ? '—' : String(value);
+    dl.appendChild(dt);
+    dl.appendChild(dd);
+  }
+
+  function renderHistoryDetail(detail) {
+    var meta = detail.meta || {};
+    var payload = detail.payload || {};
+    var acc = payload.accurate || {};
+    var source = payload.source || {};
+    var verification = payload.verification || {};
+    var summary = verification.summary || null;
+    var xml = payload.xml || {};
+    if (dom.historyDetailTitle) dom.historyDetailTitle.textContent = 'Snapshot · ' + formatDateTime(meta.createdAt);
+
+    if (dom.historyDetailPills) {
+      dom.historyDetailPills.innerHTML = '';
+      function pill(text, tone) {
+        var span = document.createElement('span');
+        span.className = 'pill pill--xs ' + (tone || 'pill--muted');
+        span.textContent = text;
+        dom.historyDetailPills.appendChild(span);
+      }
+      pill(triggerShortLabel(meta.trigger), 'pill--teal');
+      pill(meta.triggerLabel || triggerShortLabel(meta.trigger), 'pill--muted');
+      if (meta.compressionFallback) pill('Fallback raw — CompressionStream tidak tersedia', 'pill--warn');
+      else if (meta.encoding === 'gzip') {
+        var ratio = meta.originalSize > 0 ? Math.max(0, Math.round((1 - meta.compressedSize / meta.originalSize) * 100)) : 0;
+        pill('gzip · -' + ratio + '%', 'pill--ok');
+      } else pill('raw', 'pill--muted');
+      pill(formatBytes(meta.compressedSize || 0) + ' / ' + formatBytes(meta.originalSize || 0), 'pill--muted');
+      if (meta.hash) pill('Hash ' + String(meta.hash).slice(0, 14), 'pill--muted');
+    }
+
+    if (dom.historyDetailStatuses) {
+      dom.historyDetailStatuses.innerHTML = '';
+      function statusChip(label, value, tone) {
+        var div = document.createElement('div');
+        div.className = 'history-status-chip';
+        var span = document.createElement('span');
+        span.textContent = label;
+        var strong = document.createElement('strong');
+        strong.textContent = value;
+        if (tone === 'ok') strong.className = 'is-ok';
+        if (tone === 'danger') strong.className = 'is-danger';
+        if (tone === 'warn') strong.className = 'is-warn';
+        div.appendChild(span);
+        div.appendChild(strong);
+        dom.historyDetailStatuses.appendChild(div);
+      }
+      statusChip('Snapshot', formatDateTime(meta.createdAt), '');
+      statusChip('Verifikasi', verification.done ? (summary && summary.errorCount ? summary.errorCount + ' error' : 'Valid') : 'Belum diverifikasi', verification.done ? (summary && summary.errorCount ? 'danger' : 'ok') : 'warn');
+      statusChip('XML', xml.created ? 'ZIP dibuat' : (xml.previewOnly ? 'Pratinjau' : 'Belum ada'), xml.created ? 'ok' : (xml.previewOnly ? 'warn' : ''));
+      statusChip('Rekening Koran', 'Belum tersedia', 'warn');
+    }
+
+    if (dom.historyDetailAccurate) {
+      dom.historyDetailAccurate.innerHTML = '';
+      appendKv(dom.historyDetailAccurate, 'Kode Cabang', acc.branchCode);
+      appendKv(dom.historyDetailAccurate, 'Nama Perusahaan Cabang', acc.branchName || '-');
+      appendKv(dom.historyDetailAccurate, 'EximID', acc.eximId);
+      appendKv(dom.historyDetailAccurate, 'Starting ID', acc.startingId);
+      appendKv(dom.historyDetailAccurate, 'Maks. JV / File', acc.maxJv);
+      var branchCount = acc.settings && Array.isArray(acc.settings.branches) ? acc.settings.branches.length : 1;
+      appendKv(dom.historyDetailAccurate, 'Identitas Tersimpan', branchCount + ' cabang');
+      appendKv(dom.historyDetailAccurate, 'Tema Tersimpan', (acc.settings && acc.settings.themeMode ? acc.settings.themeMode : 'auto') +
+        (acc.settings && acc.settings.skyAccent ? ' · langit' : ' · aksen ' + ((acc.settings && acc.settings.accent) || '#0F766E')));
+    }
+
+    if (dom.historyDetailInput) {
+      dom.historyDetailInput.innerHTML = '';
+      var info = document.createElement('p');
+      info.className = 'history-detail__info';
+      var rowCount = Array.isArray(source.rows) ? source.rows.length : 0;
+      info.textContent = 'Sumber: ' + sourceKindLabel(source.kind) + (source.name ? ' — "' + source.name + '"' : '') +
+        ' · ' + Core.formatInteger(rowCount) + ' baris data tersimpan' +
+        (source.sheetName ? ' · sheet "' + source.sheetName + '"' : '') +
+        (source.skippedRows ? ' · ' + Core.formatInteger(source.skippedRows) + ' baris kosong dilewati' : '') + '.';
+      dom.historyDetailInput.appendChild(info);
+      if (rowCount) {
+        var wrap = document.createElement('div');
+        wrap.className = 'table-scroll history-detail__table-wrap';
+        var table = document.createElement('table');
+        table.className = 'data-table history-rows-table';
+        var thead = document.createElement('thead');
+        var headRow = document.createElement('tr');
+        DIRECT_FIELDS.forEach(function (field) {
+          var th = document.createElement('th');
+          th.textContent = field;
+          headRow.appendChild(th);
+        });
+        thead.appendChild(headRow);
+        table.appendChild(thead);
+        var tbody = document.createElement('tbody');
+        var limit = Math.min(50, source.rows.length);
+        for (var i = 0; i < limit; i++) {
+          var srcRow = source.rows[i] || [];
+          var tr = document.createElement('tr');
+          for (var c = 0; c < DIRECT_FIELDS.length; c++) {
+            var td = document.createElement('td');
+            var val = srcRow[c] == null ? '' : String(srcRow[c]);
+            td.textContent = val === '' ? '—' : val;
+            if (fieldClass(c)) td.className = fieldClass(c);
+            tr.appendChild(td);
+          }
+          tbody.appendChild(tr);
+        }
+        table.appendChild(tbody);
+        wrap.appendChild(table);
+        dom.historyDetailInput.appendChild(wrap);
+        if (rowCount > limit) {
+          var more = document.createElement('p');
+          more.className = 'history-detail__info history-detail__muted';
+          more.textContent = 'Menampilkan ' + limit + ' dari ' + Core.formatInteger(rowCount) + ' baris. Seluruh baris tersimpan di snapshot dan ikut dipulihkan.';
+          dom.historyDetailInput.appendChild(more);
+        }
+      } else {
+        var emptyInput = document.createElement('p');
+        emptyInput.className = 'history-detail__empty';
+        emptyInput.textContent = 'Snapshot ini tidak memuat baris input (dibuat sebelum data diisi atau file belum dimuat).';
+        dom.historyDetailInput.appendChild(emptyInput);
+      }
+    }
+
+    if (dom.historyDetailRekening) {
+      dom.historyDetailRekening.innerHTML = '';
+      var rkTitle = document.createElement('strong');
+      rkTitle.textContent = 'Rekening Koran belum tersedia';
+      var rkText = document.createElement('p');
+      rkText.textContent = (payload.rekeningKoran && payload.rekeningKoran.reason) ||
+        'Versi ini belum memiliki modul atau format impor rekening koran. Snapshot tidak memuat data rekening koran.';
+      dom.historyDetailRekening.appendChild(rkTitle);
+      dom.historyDetailRekening.appendChild(rkText);
+    }
+
+    if (dom.historyDetailVerification) {
+      dom.historyDetailVerification.innerHTML = '';
+      if (!verification.done || !summary) {
+        var unv = document.createElement('p');
+        unv.className = 'history-detail__empty';
+        unv.textContent = 'Snapshot dibuat sebelum verifikasi dijalankan. Tidak ada ringkasan verifikasi yang tersimpan.';
+        dom.historyDetailVerification.appendChild(unv);
+      } else {
+        var grid = document.createElement('div');
+        grid.className = 'history-verify-grid';
+        function stat(label, value, tone) {
+          var div = document.createElement('div');
+          div.className = 'history-verify-item';
+          var span = document.createElement('span');
+          span.textContent = label;
+          var strong = document.createElement('strong');
+          strong.textContent = value;
+          if (tone) strong.className = tone;
+          div.appendChild(span);
+          div.appendChild(strong);
+          grid.appendChild(div);
+        }
+        stat('Baris', Core.formatInteger(summary.totalRows || 0));
+        stat('Total JV', Core.formatInteger(summary.totalJvs || 0));
+        stat('JV Valid', Core.formatInteger(summary.validJvs || 0), 'is-ok');
+        stat('Error', Core.formatInteger(summary.errorCount || 0), summary.errorCount ? 'is-danger' : 'is-ok');
+        stat('Total Debit', Core.formatMoneyIdr(summary.totalDebit || 0));
+        stat('Total Kredit', Core.formatMoneyIdr(summary.totalCredit || 0));
+        stat('Selisih', Core.formatMoneyIdr(summary.totalDiff || 0), summary.totalDiff ? 'is-danger' : 'is-ok');
+        dom.historyDetailVerification.appendChild(grid);
+        var errs = verification.errors || [];
+        if (summary.errorCount > 0) {
+          if (errs.length) {
+            var ewrap = document.createElement('div');
+            ewrap.className = 'table-scroll history-detail__table-wrap';
+            var etable = document.createElement('table');
+            etable.className = 'data-table history-errors-table';
+            var ethead = document.createElement('thead');
+            ethead.innerHTML = '<tr><th>Baris</th><th>JV</th><th>Field</th><th>Pesan</th></tr>';
+            etable.appendChild(ethead);
+            var etbody = document.createElement('tbody');
+            errs.slice(0, 50).forEach(function (err) {
+              var tr = document.createElement('tr');
+              var cells = [String(err.row || '—'), err.jv || '—', err.field || '—', err.message || ''];
+              cells.forEach(function (text, idx) {
+                var td = document.createElement('td');
+                td.textContent = text;
+                if (idx === 0 || idx === 1 || idx === 2) td.className = 'mono';
+                if (idx === 3) td.className = 'cell-wrap';
+                tr.appendChild(td);
+              });
+              etbody.appendChild(tr);
+            });
+            etable.appendChild(etbody);
+            ewrap.appendChild(etable);
+            dom.historyDetailVerification.appendChild(ewrap);
+          }
+          var errNote = document.createElement('p');
+          errNote.className = 'history-detail__info';
+          errNote.textContent = verification.errorsTruncated
+            ? 'Snapshot menyimpan ' + errs.length + ' dari ' + Core.formatInteger(summary.errorCount) + ' error (daftar dipotong untuk ukuran snapshot).'
+            : 'Total ' + Core.formatInteger(summary.errorCount) + ' error tercatat pada verifikasi snapshot ini.';
+          dom.historyDetailVerification.appendChild(errNote);
+        } else {
+          var okNote = document.createElement('p');
+          okNote.className = 'history-detail__info';
+          okNote.textContent = 'Semua JV seimbang, tanggal/nominal valid, dan teks lolos sanitasi XML.';
+          dom.historyDetailVerification.appendChild(okNote);
+        }
+      }
+    }
+
+    if (dom.historyDetailXml) {
+      dom.historyDetailXml.innerHTML = '';
+      if (xml.created || xml.previewOnly) {
+        var xdl = document.createElement('dl');
+        xdl.className = 'history-kv';
+        if (xml.created) {
+          appendKv(xdl, 'Status', 'Arsip ZIP XML sudah dibuat');
+          appendKv(xdl, 'Nama ZIP', xml.filename);
+          appendKv(xdl, 'Jumlah Batch XML', String(xml.batchCount || 0));
+          appendKv(xdl, 'Jumlah JV', Core.formatInteger(xml.jvCount || 0));
+          appendKv(xdl, 'Rentang TRANSACTIONID', (xml.startingId || 0) + ' – ' + (xml.endingId || 0));
+          appendKv(xdl, 'Ukuran ZIP', formatBytes(xml.zipBytes || 0));
+          appendKv(xdl, 'Ukuran XML mentah', formatBytes(xml.xmlBytes || 0));
+          appendKv(xdl, 'Payload terkompresi', formatBytes(xml.compressedPayloadBytes || 0));
+          appendKv(xdl, 'Waktu proses', ((xml.elapsedMs || 0) / 1000).toFixed(2).replace('.', ',') + ' dtk');
+          appendKv(xdl, 'Dibuat', formatDateTime(xml.generatedAt));
+        } else {
+          appendKv(xdl, 'Status', 'Pratinjau XML sebelum ekspor (belum dibuat arsip ZIP)');
+          appendKv(xdl, 'Rencana Batch', String(xml.batchCount || 0));
+          appendKv(xdl, 'JV dalam pratinjau', Core.formatInteger(xml.loadedJvs || 0) + ' dari ' + Core.formatInteger(xml.totalJvs || xml.jvCount || 0));
+          appendKv(xdl, 'Starting ID', String(xml.startingId || 0));
+        }
+        dom.historyDetailXml.appendChild(xdl);
+
+        if (xml.content) {
+          var xmlHead = document.createElement('div');
+          xmlHead.className = 'history-xml-head';
+          var xmlNote = document.createElement('span');
+          xmlNote.className = 'history-detail__info';
+          xmlNote.textContent = xml.created
+            ? 'Konten batch XML pertama yang tersimpan di snapshot.' + (xml.contentTruncated ? ' Dipotong agar snapshot tetap ringan.' : '')
+            : 'Pratinjau XML yang tampil saat snapshot dibuat.' + (xml.contentTruncated ? ' Dipotong agar snapshot tetap ringan.' : '');
+          xmlHead.appendChild(xmlNote);
+          var dlBtn = document.createElement('button');
+          dlBtn.type = 'button';
+          dlBtn.className = 'btn btn--secondary btn--sm';
+          dlBtn.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>Unduh XML</span>';
+          dlBtn.addEventListener('click', function () {
+            var base = 'snapshot-akuratxml';
+            if (xml.created && xml.filename) base = xml.filename.replace(/\.zip$/i, '') + '_snapshot';
+            if (!xml.created) base = 'pratinjau-akuratxml';
+            var blob = new Blob([xml.content], { type: 'application/xml' });
+            var url = URL.createObjectURL(blob);
+            triggerDownload(url, base + '.xml');
+            setTimeout(function () { try { URL.revokeObjectURL(url); } catch (error) { /* ignore */ } }, 4000);
+            addLog('HISTORI', 'Konten XML snapshot ' + formatDateTime(meta.createdAt) + ' diunduh.', 'ok', { quiet: true });
+          });
+          xmlHead.appendChild(dlBtn);
+          dom.historyDetailXml.appendChild(xmlHead);
+          var pre = document.createElement('pre');
+          pre.className = 'history-xml-preview';
+          pre.textContent = xml.content;
+          dom.historyDetailXml.appendChild(pre);
+          if (xml.previewOnly && xml.totalJvs && xml.loadedJvs < xml.totalJvs) {
+            var partial = document.createElement('p');
+            partial.className = 'history-detail__info history-detail__muted';
+            partial.textContent = 'Pratinjau berisi ' + Core.formatInteger(xml.loadedJvs) + ' dari ' + Core.formatInteger(xml.totalJvs) + ' JV. Ekspor ulang data untuk mendapatkan arsip XML lengkap.';
+            dom.historyDetailXml.appendChild(partial);
+          }
+        } else {
+          var noContent = document.createElement('p');
+          noContent.className = 'history-detail__empty';
+          noContent.textContent = 'Snapshot menyimpan metadata XML, tetapi tidak memuat konten XML (dibuat sebelum pratinjau selesai dimuat).';
+          dom.historyDetailXml.appendChild(noContent);
+        }
+      } else {
+        var noXml = document.createElement('p');
+        noXml.className = 'history-detail__empty';
+        noXml.textContent = 'Belum ada XML pada snapshot ini. Verifikasi data lalu buka pratinjau XML atau proses ekspor untuk menyimpan konten XML.';
+        dom.historyDetailXml.appendChild(noXml);
+      }
+    }
+
+    if (dom.historyDetailNote) {
+      dom.historyDetailNote.textContent = 'Payload ' + (meta.encoding === 'gzip' ? 'gzip ' : 'raw/fallback ') + formatBytes(meta.compressedSize || 0) +
+        ' di IndexedDB lokal · pulihkan menyalin baris ke Input Langsung + parameter Accurate.';
+    }
+  }
+
+  function fieldClass(col) {
+    if (col === 4 || col === 5 || col === 9) return 'num mono';
+    if (col === 1 || col === 3 || col === 10) return 'mono';
+    return '';
+  }
+
+  async function openHistoryDetail(id) {
+    if (!dom.historyDetailDialog || !History) return;
+    state.history.currentId = id;
+    state.history.currentDetail = null;
+    if (dom.historyDetailTitle) dom.historyDetailTitle.textContent = 'Snapshot Histori';
+    if (dom.historyDetailPills) dom.historyDetailPills.innerHTML = '';
+    if (dom.historyDetailLoading) dom.historyDetailLoading.hidden = false;
+    if (dom.historyDetailContent) dom.historyDetailContent.hidden = true;
+    if (dom.historyDetailDeleteBtn) dom.historyDetailDeleteBtn.disabled = true;
+    if (dom.historyDetailRestoreBtn) dom.historyDetailRestoreBtn.disabled = true;
+    if (dom.historyDetailNote) dom.historyDetailNote.textContent = 'Mendekompresi snapshot…';
+    openDialog(dom.historyDetailDialog);
+    try {
+      var detail = await History.getSnapshotDetail(id);
+      if (state.history.currentId !== id) return;
+      state.history.currentDetail = detail;
+      if (dom.historyDetailLoading) dom.historyDetailLoading.hidden = true;
+      if (dom.historyDetailContent) dom.historyDetailContent.hidden = false;
+      renderHistoryDetail(detail);
+      if (dom.historyDetailDeleteBtn) dom.historyDetailDeleteBtn.disabled = false;
+      if (dom.historyDetailRestoreBtn) dom.historyDetailRestoreBtn.disabled = false;
+    } catch (error) {
+      if (dom.historyDetailLoading) dom.historyDetailLoading.hidden = true;
+      if (dom.historyDetailContent) {
+        dom.historyDetailContent.hidden = false;
+        dom.historyDetailContent.innerHTML = '';
+        var p = document.createElement('p');
+        p.className = 'history-detail__empty';
+        p.textContent = 'Gagal membuka snapshot: ' + (error && error.message ? error.message : String(error));
+        dom.historyDetailContent.appendChild(p);
+      }
+      if (dom.historyDetailNote) dom.historyDetailNote.textContent = 'Snapshot tidak dapat didekompresi.';
+    }
+  }
+
+  function closeSettingsSafely() {
+    clearTimeout(state.settingsSaveTimer);
+    state.settingsSaveTimer = null;
+    state.settingsSaveSeq++;
+    state.draftSettings = null;
+    state.editingBranchId = null;
+    state.confirmOpen = false;
+    if (dom.resetConfirm) dom.resetConfirm.hidden = true;
+    if (dom.settingsDialog) {
+      dom.settingsDialog._saving = true;
+      if (dom.settingsDialog.open) dom.settingsDialog.close();
+      else dom.settingsDialog.removeAttribute('open');
+    }
+    hideSettingsLoading();
+  }
+
+  async function restoreHistorySnapshot(id) {
+    if (!History) return;
+    try {
+      var detail = await History.getSnapshotDetail(id);
+      var payload = detail.payload || {};
+      var acc = payload.accurate || {};
+      var settings = normalizeSettings(acc.settings || state.savedSettings || state.settings || DEFAULT_SETTINGS);
+      if (acc.branchCode) {
+        settings.branchCode = acc.branchCode;
+        if (!settings.branches.some(function (b) { return b.code === acc.branchCode; })) {
+          settings.branches.push({
+            id: 'br-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7),
+            code: acc.branchCode,
+            name: acc.branchName || ''
+          });
+        }
+        var activeBranch = settings.branches.filter(function (b) { return b.code === acc.branchCode; })[0];
+        if (activeBranch) {
+          if (acc.branchName != null && !activeBranch.name) activeBranch.name = acc.branchName;
+          settings.defaultBranchId = activeBranch.id;
+          settings.branchCode = activeBranch.code;
+          settings.branchName = activeBranch.name || '';
+        }
+      }
+      state.settings = cloneSettings(settings);
+      state.savedSettings = cloneSettings(settings);
+      state.draftSettings = null;
+      applyTheme(state.settings);
+      populateBranchSelect(state.settings.branchCode);
+      if (dom.eximId) dom.eximId.value = acc.eximId != null && acc.eximId !== '' ? String(acc.eximId) : Core.DEFAULTS.eximId;
+      if (dom.startingId) dom.startingId.value = acc.startingId != null && acc.startingId !== '' ? String(acc.startingId) : String(Core.DEFAULTS.startingId);
+      if (dom.maxJv) {
+        var maxValue = String(acc.maxJv != null && acc.maxJv !== '' ? acc.maxJv : Core.DEFAULTS.maxJv);
+        var hasOption = false;
+        for (var oi = 0; oi < dom.maxJv.options.length; oi++) {
+          if (String(dom.maxJv.options[oi].value) === maxValue) { hasOption = true; break; }
+        }
+        if (!hasOption) {
+          var opt = document.createElement('option');
+          opt.value = maxValue;
+          opt.textContent = Core.formatInteger(Number(maxValue) || maxValue);
+          dom.maxJv.appendChild(opt);
+        }
+        dom.maxJv.value = maxValue;
+      }
+      if (Storage && Storage.supported()) {
+        try { await Storage.saveSettings(state.settings); } catch (saveErr) { /* keep restored session in memory */ }
+      }
+      if (dom.historyDetailDialog && dom.historyDetailDialog.open) dom.historyDetailDialog.close();
+      if (isSettingsOpen()) closeSettingsSafely();
+
+      resetSession({ keepLogs: true });
+      var restoredRows = [];
+      var srcRows = payload.source && Array.isArray(payload.source.rows) ? payload.source.rows : [];
+      for (var i = 0; i < srcRows.length; i++) {
+        var row = srcRows[i] || [];
+        var out = [];
+        for (var c = 0; c < DIRECT_FIELDS.length; c++) {
+          out.push(row[c] == null ? '' : String(row[c]));
+        }
+        if (!Core.isBlankRow(out)) restoredRows.push(out);
+      }
+      state.directRows = restoredRows.length ? restoredRows : [emptyDirectRow(), emptyDirectRow(), emptyDirectRow()];
+      setSource('direct', true);
+      renderDirectTable();
+      state.phase = restoredRows.length ? 'staged' : 'idle';
+      clearDirectMarks();
+      onConfigChanged();
+      updatePlan();
+      updateGenerateState();
+      updateStepper();
+      updateValidateState();
+      scrollToSection(2, { noScroll: false, silent: true });
+      addLog('HISTORI', 'Snapshot ' + formatDateTime(detail.meta.createdAt) + ' dipulihkan ke Input Langsung: ' + restoredRows.length +
+        ' baris, cabang ' + (acc.branchCode || '-') + ', EximID ' + (acc.eximId || '-') + ', Starting ID ' + (acc.startingId || '-') + '.', 'ok');
+      showToast('Snapshot dipulihkan: ' + restoredRows.length + ' baris ke Input Langsung. Tekan Verifikasi Data untuk memproses ulang.');
+      announce('Snapshot dipulihkan. ' + restoredRows.length + ' baris siap diverifikasi.');
+      scheduleHistorySnapshot('restore', 'Setelah pemulihan snapshot', { delay: 0 });
+    } catch (error) {
+      showToast('Gagal memulihkan snapshot: ' + (error && error.message ? error.message : String(error)));
+      addLog('HISTORI', 'Gagal memulihkan snapshot: ' + (error && error.message ? error.message : String(error)), 'error');
+    }
+  }
+
+  async function deleteHistorySnapshot(id, quiet) {
+    if (!History) return;
+    try {
+      await History.deleteSnapshot(id);
+      if (state.history.currentId === id) {
+        state.history.currentId = null;
+        state.history.currentDetail = null;
+      }
+      await refreshHistoryList();
+      if (isSettingsOpen()) refreshIdbTree();
+      addLog('HISTORI', 'Satu snapshot histori dihapus.', 'warn', { quiet: true });
+      if (!quiet) showToast('Snapshot histori dihapus.');
+    } catch (error) {
+      showToast('Gagal menghapus snapshot: ' + (error && error.message ? error.message : String(error)));
+    }
+  }
+
+  function disarmHistoryClear() {
+    state.history.clearArmed = false;
+    clearTimeout(state.history.clearTimer);
+    state.history.clearTimer = null;
+    if (dom.historyClearBtn) {
+      dom.historyClearBtn.classList.remove('is-armed');
+      var label = dom.historyClearBtn.querySelector('span');
+      if (label) label.textContent = 'Bersihkan Semua';
+    }
+  }
+
+  async function clearAllHistory() {
+    if (!History) return;
+    try {
+      await History.clearSnapshots();
+      disarmHistoryClear();
+      state.history.currentId = null;
+      state.history.currentDetail = null;
+      state.history.dirty = false;
+      state.history.lastResult = '';
+      await refreshHistoryList();
+      if (isSettingsOpen()) refreshIdbTree();
+      addLog('HISTORI', 'Seluruh snapshot histori backup dihapus.', 'warn', { quiet: true });
+      showToast('Semua snapshot histori berhasil dihapus.');
+    } catch (error) {
+      showToast('Gagal membersihkan histori: ' + (error && error.message ? error.message : String(error)));
+    }
+  }
+
+  function handleHistoryAction(event) {
+    var btn = event.target.closest ? event.target.closest('[data-history-action]') : null;
+    if (!btn) return;
+    var action = btn.getAttribute('data-history-action');
+    var id = btn.getAttribute('data-history-id');
+    if (!id) return;
+    if (action === 'view') openHistoryDetail(id);
+    else if (action === 'restore') restoreHistorySnapshot(id);
+    else if (action === 'delete') deleteHistorySnapshot(id);
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* PWA lifecycle, install prompt + dynamic About metadata              */
+  /* ------------------------------------------------------------------ */
+  function fallbackAppMeta() {
+    return {
+      name: 'AkuratXML',
+      shortName: 'AkuratXML',
+      tagline: 'Accurate 5 Exim Builder',
+      version: '1.0.0',
+      build: '2026.12.26',
+      description: 'Alat bantu lokal untuk mengubah jurnal Excel template atau input langsung menjadi batch XML Accurate 5 siap impor.',
+      features: [
+        'Impor XML transaksi terakhir Accurate 5 untuk parameter global secara atomik',
+        'Verifikasi keseimbangan debit–kredit, tanggal, nominal, kurs, dan sanitasi XML',
+        'Pemecahan batch XML dan pengemasan ZIP dengan penamaan tervalidasi',
+        'Histori backup terkompresi otomatis di IndexedDB dengan pemulihan data',
+        'Progressive Web App installable dan siap digunakan secara offline'
+      ],
+      technologies: ['HTML5', 'CSS Glassmorphism', 'Vanilla JavaScript', 'Web Worker', 'IndexedDB', 'Compression Streams (gzip)', 'Service Worker & Web App Manifest', 'SheetJS (vendor lokal)'],
+      author: 'Hattaakim',
+      repository: 'https://github.com/Hattaakim/Accurate-Bulk-Insert-XML',
+      license: 'Open source'
+    };
+  }
+
+  function renderAboutMeta(meta) {
+    var info = meta || fallbackAppMeta();
+    state.appMeta = info;
+    if (dom.aboutTagline) dom.aboutTagline.textContent = info.tagline || '';
+    if (dom.aboutName) dom.aboutName.textContent = info.name || 'AkuratXML';
+    if (dom.aboutDescription) dom.aboutDescription.textContent = info.description || '';
+    if (dom.aboutVersion) dom.aboutVersion.textContent = info.version || '—';
+    if (dom.aboutBuild) dom.aboutBuild.textContent = info.build || '—';
+    if (dom.aboutLicense) dom.aboutLicense.textContent = info.license || '—';
+    if (dom.aboutAuthor) dom.aboutAuthor.textContent = (info.author || '—') + (info.shortName ? ' · ' + (info.name || info.shortName) : '');
+    if (dom.aboutRepoLink) {
+      dom.aboutRepoLink.href = info.repository || '#';
+      dom.aboutRepoLink.textContent = info.repository ? info.repository.replace(/^https?:\/\//, '') : 'Repositori proyek';
+    }
+    if (dom.aboutMetaSource) dom.aboutMetaSource.textContent = info._fallback ? 'app-meta.json (fallback lokal)' : 'app-meta.json';
+    if (dom.aboutFeatures) {
+      dom.aboutFeatures.innerHTML = '';
+      (info.features || []).forEach(function (feature) {
+        var li = document.createElement('li');
+        li.textContent = feature;
+        dom.aboutFeatures.appendChild(li);
+      });
+    }
+    if (dom.aboutTech) {
+      dom.aboutTech.innerHTML = '';
+      (info.technologies || []).forEach(function (tech) {
+        var span = document.createElement('span');
+        span.className = 'about-tech__chip';
+        span.textContent = tech;
+        dom.aboutTech.appendChild(span);
+      });
+    }
+    document.title = (info.name || 'AkuratXML') + ' — Excel JV ke XML Accurate 5';
+    updatePwaStatus();
+  }
+
+  function loadAppMeta() {
+    return fetch('app-meta.json', { cache: 'no-store' })
+      .then(function (response) {
+        if (!response.ok) throw new Error('Metadata tidak tersedia (' + response.status + ')');
+        return response.json();
+      })
+      .then(function (meta) {
+        renderAboutMeta(meta);
+        return meta;
+      })
+      .catch(function () {
+        var fallback = fallbackAppMeta();
+        fallback._fallback = true;
+        renderAboutMeta(fallback);
+        return fallback;
+      });
+  }
+
+  function isStandalonePwa() {
+    if (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) return true;
+    return !!navigator.standalone;
+  }
+
+  function updatePwaStatus() {
+    var standalone = isStandalonePwa() || state.pwaInstalled;
+    var statusText = '';
+    var tone = 'pill--teal';
+    if (!('serviceWorker' in navigator)) {
+      statusText = 'Browser tidak mendukung Service Worker; aplikasi tetap berjalan online.';
+      tone = 'pill--warn';
+      state.swStatus = 'unsupported';
+    } else if (navigator.serviceWorker.controller) {
+      statusText = 'Aktif — Service Worker mengontrol halaman ini dan app shell siap offline.';
+      tone = 'pill--ok';
+      state.swStatus = 'active';
+    } else if (state.swRegistration) {
+      statusText = 'Service Worker terdaftar; menunggu aktivasi otomatis…';
+      state.swStatus = 'registered';
+    } else {
+      statusText = 'Service Worker belum terdaftar.';
+      tone = 'pill--muted';
+      state.swStatus = 'none';
+    }
+    if (standalone) statusText += ' Aplikasi berjalan dalam mode terpasang (standalone).';
+    if (dom.aboutPwaStatus) dom.aboutPwaStatus.textContent = statusText;
+    if (dom.aboutPwaPill) {
+      dom.aboutPwaPill.className = 'pill pill--xs ' + tone;
+      dom.aboutPwaPill.textContent = standalone ? 'Terpasang' : (state.swStatus === 'active' ? 'PWA Offline' : 'PWA');
+    }
+    if (dom.aboutCacheNote) {
+      dom.aboutCacheNote.textContent = state.swCacheName
+        ? 'Cache aktif: ' + state.swCacheName + ' (versi otomatis dari app-meta.json).'
+        : (state.swRegistration ? 'Cache versioned dibuat saat instalasi Service Worker.' : 'Cache aplikasi belum terdaftar.');
+    }
+    var canInstall = !!state.deferredInstallPrompt && !standalone;
+    if (dom.installAppBtn) dom.installAppBtn.hidden = !canInstall;
+    if (dom.aboutInstallBtn) dom.aboutInstallBtn.hidden = !canInstall;
+  }
+
+  async function promptPwaInstall() {
+    if (!state.deferredInstallPrompt) return;
+    var promptEvent = state.deferredInstallPrompt;
+    state.deferredInstallPrompt = null;
+    try {
+      promptEvent.prompt();
+      var choice = await promptEvent.userChoice;
+      if (choice && choice.outcome === 'accepted') {
+        addLog('PWA', 'Aplikasi dipasang melalui dialog instalasi browser.', 'ok', { quiet: true });
+        showToast('AkuratXML sedang dipasang sebagai aplikasi.');
+      } else {
+        addLog('PWA', 'Instalasi aplikasi ditunda oleh pengguna.', 'info', { quiet: true });
+      }
+    } catch (error) {
+      showToast('Instalasi aplikasi tidak dapat dilakukan saat ini.');
+    }
+    updatePwaStatus();
+  }
+
+  function setupPwa() {
+    window.addEventListener('beforeinstallprompt', function (event) {
+      event.preventDefault();
+      state.deferredInstallPrompt = event;
+      updatePwaStatus();
+    });
+    window.addEventListener('appinstalled', function () {
+      state.deferredInstallPrompt = null;
+      state.pwaInstalled = true;
+      updatePwaStatus();
+      showToast('AkuratXML berhasil dipasang sebagai aplikasi.');
+      addLog('PWA', 'Aplikasi berhasil dipasang (appinstalled).', 'ok', { quiet: true });
+    });
+    if (dom.installAppBtn) dom.installAppBtn.addEventListener('click', promptPwaInstall);
+    if (dom.aboutInstallBtn) dom.aboutInstallBtn.addEventListener('click', promptPwaInstall);
+
+    loadAppMeta().then(function (meta) {
+      if (!('serviceWorker' in navigator)) {
+        updatePwaStatus();
+        return;
+      }
+      var token = encodeURIComponent(String(meta.version || '1.0.0') + '-' + String(meta.build || '0'));
+      navigator.serviceWorker.register('service-worker.js?v=' + token, { scope: './' })
+        .then(function (registration) {
+          state.swRegistration = registration;
+          updatePwaStatus();
+          var activateWaiting = function () {
+            if (registration.waiting) {
+              try { registration.waiting.postMessage({ type: 'SKIP_WAITING' }); } catch (error) { /* ignore */ }
+            }
+          };
+          activateWaiting();
+          registration.addEventListener('updatefound', function () {
+            var installing = registration.installing;
+            if (!installing) return;
+            installing.addEventListener('statechange', function () {
+              if (installing.state === 'installed') activateWaiting();
+              updatePwaStatus();
+            });
+          });
+          if (navigator.serviceWorker.ready) {
+            navigator.serviceWorker.ready.then(function (readyReg) {
+              state.swRegistration = readyReg;
+              if (readyReg.waiting) {
+                try { readyReg.waiting.postMessage({ type: 'SKIP_WAITING' }); } catch (error) { /* ignore */ }
+              }
+              var worker = navigator.serviceWorker.controller || readyReg.active;
+              if (worker) {
+                try { worker.postMessage({ type: 'GET_CACHE_NAME' }); } catch (error) { /* ignore */ }
+              }
+              updatePwaStatus();
+            }).catch(function () { /* ignore */ });
+          }
+          if (typeof registration.update === 'function') registration.update().catch(function () { /* offline first load */ });
+        })
+        .catch(function (error) {
+          state.swStatus = 'error';
+          if (dom.aboutPwaStatus) dom.aboutPwaStatus.textContent = 'Registrasi Service Worker gagal: ' + (error && error.message ? error.message : String(error));
+          if (dom.aboutPwaPill) {
+            dom.aboutPwaPill.className = 'pill pill--xs pill--warn';
+            dom.aboutPwaPill.textContent = 'PWA terbatas';
+          }
+        });
+
+      if (navigator.serviceWorker.addEventListener) {
+        navigator.serviceWorker.addEventListener('message', function (event) {
+          var data = event.data || {};
+          if (data.type === 'CACHE_NAME' && data.cacheName) {
+            state.swCacheName = data.cacheName;
+            updatePwaStatus();
+          }
+        });
+        navigator.serviceWorker.addEventListener('controllerchange', function () {
+          state.swCacheName = '';
+          var worker = navigator.serviceWorker.controller;
+          if (worker) {
+            try { worker.postMessage({ type: 'GET_CACHE_NAME' }); } catch (error) { /* ignore */ }
+          }
+          updatePwaStatus();
+        });
+      }
+    });
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState !== 'visible') return;
+      if (state.swRegistration && typeof state.swRegistration.update === 'function') {
+        state.swRegistration.update().catch(function () { /* ignore offline */ });
+      }
+    });
+    updatePwaStatus();
+  }
+
+  /* ------------------------------------------------------------------ */
   /* App loading animation + IndexedDB bootstrap                         */
   /* ------------------------------------------------------------------ */
   function setLoader(percent, text) {
@@ -4370,6 +5758,12 @@
     }
     setLoader(88, 'Menyiapkan antarmuka…');
     updateStepper();
+    state.initialized = true;
+    startHistoryPeriodic();
+    if (History && History.seedLastHash) {
+      try { await History.seedLastHash(); } catch (seedError) { /* ignore */ }
+    }
+    scheduleHistorySnapshot('init', 'Sesi dibuka', { delay: 450 });
     finishLoader();
   }
 
@@ -4678,6 +6072,46 @@
     }
     if (dom.branchCancelEditBtn) dom.branchCancelEditBtn.addEventListener('click', resetBranchForm);
 
+    // Compressed history controls.
+    if (dom.historyRefreshBtn) dom.historyRefreshBtn.addEventListener('click', function () { refreshHistoryList(); showToast('Daftar histori disegarkan.'); });
+    if (dom.historyClearBtn) {
+      dom.historyClearBtn.addEventListener('click', function () {
+        if (!state.history.clearArmed) {
+          state.history.clearArmed = true;
+          dom.historyClearBtn.classList.add('is-armed');
+          var label = dom.historyClearBtn.querySelector('span');
+          if (label) label.textContent = 'Klik lagi untuk hapus semua';
+          showToast('Klik sekali lagi untuk menghapus seluruh snapshot histori.');
+          clearTimeout(state.history.clearTimer);
+          state.history.clearTimer = setTimeout(disarmHistoryClear, 4500);
+          return;
+        }
+        clearAllHistory();
+      });
+    }
+    if (dom.historyTableBody) dom.historyTableBody.addEventListener('click', handleHistoryAction);
+    if (dom.historyDetailDeleteBtn) {
+      dom.historyDetailDeleteBtn.addEventListener('click', function () {
+        var id = state.history.currentId;
+        if (!id) return;
+        deleteHistorySnapshot(id).then(function () {
+          if (dom.historyDetailDialog && dom.historyDetailDialog.open) dom.historyDetailDialog.close();
+        });
+      });
+    }
+    if (dom.historyDetailRestoreBtn) {
+      dom.historyDetailRestoreBtn.addEventListener('click', function () {
+        var id = state.history.currentId;
+        if (id) restoreHistorySnapshot(id);
+      });
+    }
+    if (dom.historyDetailDialog) {
+      dom.historyDetailDialog.addEventListener('close', function () {
+        state.history.currentId = null;
+        state.history.currentDetail = null;
+      });
+    }
+
     // Hard reset confirmation.
     if (dom.hardResetBtn) dom.hardResetBtn.addEventListener('click', openResetConfirm);
     if (dom.resetConfirmCancel) dom.resetConfirmCancel.addEventListener('click', closeResetConfirm);
@@ -4865,6 +6299,9 @@
     window.addEventListener('beforeunload', function () {
       clearTimeout(state.skyTimer);
       clearTimeout(state.idbRefreshTimer);
+      clearTimeout(state.history.debounceTimer);
+      clearTimeout(state.history.clearTimer);
+      if (state.history.periodicTimer) clearInterval(state.history.periodicTimer);
       if (state.zip && state.zip.url) {
         try { URL.revokeObjectURL(state.zip.url); } catch (error) { /* ignore */ }
       }
@@ -4905,6 +6342,7 @@
     setPreviewTab('data');
     setLoader(18, 'Memuat modul aplikasi…');
     createWorker();
+    setupPwa();
 
     if (window.matchMedia) {
       var mq = window.matchMedia('(prefers-color-scheme: dark)');
