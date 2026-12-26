@@ -34,33 +34,54 @@ Aplikasi web statis untuk mengonversi tabel jurnal dari template Excel `.xlsx` a
 - **Pratinjau terpadu**: pratinjau data dan XML tampil otomatis di bagian Unggah & Verifikasi setelah verifikasi selesai. Tersedia tab Data dan XML, opsi **Pretty Print XML**, serta lazy-load bertahap untuk baris data maupun blok JV XML saat area pratinjau digulir (ditambah tombol muat bertahap/semua).
 - **Pemecahan batch & ZIP terpisah**: XML dipecah menjadi `batch_001.xml`, `batch_002.xml`, dst. sesuai *Maks. JV per File*, lalu dikemas ke satu arsip ZIP. Tombol **Proses ZIP XML** berubah menjadi progress bar beranimasi, dan tombol **Download** baru tersedia setelah arsip selesai dibuat. Nama file dapat diatur lewat dialog dengan token default `{tanggal}`, `{waktu}`, `{jumlah_jv}`, dan `{jumlah_file}`; tombol **Simpan ke Perangkat** baru muncul setelah nama file valid. Validasi Windows memblokir karakter `<>:"/\|?*`, karakter kontrol, spasi/titik di akhir, nama reserved, serta memastikan ekstensi `.zip`. Arsip yang sama dapat diunduh ulang dengan nama berbeda tanpa memproses ulang.
 - **Log notification widget**: ikon lonceng di samping Pengaturan/Panduan menampilkan log proses terkini, bergetar singkat saat ada log baru, dan menyimpan riwayat di IndexedDB.
-- **Pengaturan aplikasi**: jendela **fullscreen** bergaya Windows 11 dengan kategori Identitas Accurate, Tema Aplikasi, Informasi IndexedDB, dan Reset Data. Perubahan tema/identitas disimpan otomatis ke IndexedDB dan diterapkan saat jendela ditutup. Tersedia warna aksen kustom atau mengikuti warna langit sesuai jam perangkat, serta mode gelap/terang/otomatis.
+- **Histori backup terkompresi**: snapshot otomatis dibuat setelah perubahan data (debounce ±800 ms), berkala saat perubahan aktif, serta sebelum dan sesudah proses pembuatan XML. Snapshot identik berturut-turut dilewati. Payload berisi parameter Accurate, baris input/sumber (Excel atau input langsung), hasil verifikasi, serta metadata dan konten XML yang tersedia (pratinjau atau batch pertama hasil ekspor). Retensi gabungan maksimum **50 snapshot / 100 MB** dengan pemangkasan snapshot tertua otomatis. Dari panel **Histori Backup** pengguna dapat **Lihat**, **Pulihkan** (menyalin baris ke Input Langsung beserta parameter Accurate), **Hapus**, dan **Bersihkan Semua**.
+- **Kompresi di Web Worker**: serialisasi JSON, hashing, dan kompresi gzip (`CompressionStream`) snapshot dijalankan di `js/history-worker.js` agar UI tidak membeku saat data besar. Jika `CompressionStream` atau worker tidak tersedia, snapshot tetap disimpan dalam format `raw` dan ditandai sebagai **Fallback raw (non-gzip)**. Detail snapshot juga menyatakan bahwa modul/format impor **rekening koran belum tersedia** pada versi ini.
+- **Tentang Aplikasi dinamis**: nama, tagline, versi, build, deskripsi, daftar fitur, teknologi, penulis, lisensi, dan tautan repositori dibaca dari `app-meta.json` (dengan fallback lokal), termasuk status Service Worker, nama cache aktif, dan tombol pemasangan aplikasi.
+- **PWA installable & offline-ready**: `manifest.webmanifest`, logo orisinal, ikon 192/512 (termasuk maskable), `favicon.svg`, dan `apple-touch-icon` disediakan lokal. Service Worker (`service-worker.js`) mem-precache app shell, SheetJS, manifest, metadata, logo, dan ikon; dokumen HTML serta `app-meta.json` memakai strategi **network-first** dengan fallback cache, sedangkan aset lain **cache-first**. Nama cache mengikuti `version` + `build` dari `app-meta.json` secara otomatis dan cache lama dibersihkan saat aktivasi. Service Worker didaftarkan otomatis, memperbarui diri saat aplikasi kembali terlihat, dan tombol **Pasang** muncul saat browser menawarkan instalasi.
+- **Pengaturan aplikasi**: jendela **fullscreen** bergaya Windows 11 dengan kategori Identitas Accurate, Histori Backup, Tema Aplikasi, Tentang Aplikasi, Informasi IndexedDB, dan Reset Data. Perubahan tema/identitas disimpan otomatis ke IndexedDB dan diterapkan saat jendela ditutup. Tersedia warna aksen kustom atau mengikuti warna langit sesuai jam perangkat, serta mode gelap/terang/otomatis.
+- **Optimisasi proses berat**: parsing Excel, verifikasi, perakitan XML, dan ZIP tetap di Web Worker; selain itu histori dikompresi di worker terpisah, tempel TSV pada Input Langsung hanya memperbarui baris yang terdampak (tidak membangun ulang seluruh tabel), dan TreeView IndexedDB tidak lagi memuat payload snapshot terkompresi (`historyData`) ke memori.
 - **Template Excel**: tombol unduh template dengan sheet `JURNAL` dan `PETUNJUK`.
 - **Laporan error**: ringkasan, dialog laporan berhalaman, dan unduhan **PDF** A4 landscape multi-halaman yang merinci baris, `JV_NUMBER`, kolom, sel, serta pesan error. Ekspor dikunci total selama masih ada error — tidak ada opsi untuk melewati JV bermasalah.
 - **Glassmorphism dinamis**: efek kaca diterapkan pada topbar, kartu, stepper, dialog, dan panel log dengan sorotan cahaya mengikuti kursor serta animasi hover, hover-leave, tekan, dan klik/ripple tanpa membebani rendering tabel besar.
-- **Offline-ready**: SheetJS (`vendor/xlsx.full.min.js`) dan seluruh aset dilayani secara lokal; tidak ada panggilan CDN atau jaringan saat runtime. IndexedDB hanya menyimpan preferensi, log, dan metadata sesi terakhir — isi file jurnal tidak disimpan.
+- **Privasi data**: SheetJS (`vendor/xlsx.full.min.js`) dan seluruh aset dilayani secara lokal; tidak ada panggilan CDN maupun unggahan ke server. Preferensi, log, metadata sesi, dan snapshot histori terkompresi disimpan di IndexedDB perangkat dan dapat dihapus kapan saja lewat **Reset Data** atau **Bersihkan Semua** pada panel histori.
 
 ### Tangkapan layar
 
-Perbandingan **sebelum** dan **sesudah** peningkatan fitur, tata letak Pengaturan Windows 11 fullscreen, pemisahan proses ZIP/Download, serta desain glassmorphism dinamis.
+Perbandingan **sebelum** (`docs/screenshots/before/`) dan **sesudah** (`docs/screenshots/after/`) untuk desktop 1440×1000 dan mobile 390×844, termasuk halaman Tentang Aplikasi dan Histori Backup yang baru.
 
-| Halaman utama — sebelum | Halaman utama — sesudah |
+| Halaman utama desktop — sebelum | Halaman utama desktop — sesudah |
 | --- | --- |
-| ![Halaman utama sebelum](docs/screenshots/before/01-main.png) | ![Halaman utama sesudah](docs/screenshots/after/01-main.png) |
+| ![Halaman utama desktop sebelum](docs/screenshots/before/desktop-main.png) | ![Halaman utama desktop sesudah](docs/screenshots/after/desktop-main.png) |
 
-| Pengaturan — sebelum | Pengaturan fullscreen — sesudah |
+| Identitas Accurate — sebelum | Identitas Accurate — sesudah |
 | --- | --- |
-| ![Pengaturan sebelum](docs/screenshots/before/02-settings.png) | ![Pengaturan sesudah](docs/screenshots/after/02-settings.png) |
+| ![Identitas Accurate sebelum](docs/screenshots/before/desktop-settings-branch.png) | ![Identitas Accurate sesudah](docs/screenshots/after/desktop-settings-branch.png) |
 
-| Ekspor & ZIP — sebelum | ZIP siap diunduh — sesudah |
+| Tema Aplikasi — sebelum | Tema Aplikasi — sesudah |
 | --- | --- |
-| ![Ekspor sebelum](docs/screenshots/before/04-export-ready.png) | ![ZIP siap diunduh](docs/screenshots/after/04b-zip-ready.png) |
+| ![Tema sebelum](docs/screenshots/before/desktop-settings-theme.png) | ![Tema sesudah](docs/screenshots/after/desktop-settings-theme.png) |
 
-| Dialog nama ZIP | Validasi nama ilegal | Tampilan mobile |
+| Histori Backup terkompresi (baru) | Detail snapshot & pemulihan (baru) |
+| --- | --- |
+| ![Histori Backup](docs/screenshots/after/desktop-settings-history.png) | ![Detail histori](docs/screenshots/after/desktop-history-detail.png) |
+
+| Tentang Aplikasi & status PWA (baru) | Informasi IndexedDB — sesudah |
+| --- | --- |
+| ![Tentang Aplikasi](docs/screenshots/after/desktop-settings-about.png) | ![Informasi IndexedDB](docs/screenshots/after/desktop-settings-idb.png) |
+
+| Reset Data — sebelum | Reset Data — sesudah |
+| --- | --- |
+| ![Reset Data sebelum](docs/screenshots/before/desktop-settings-danger.png) | ![Reset Data sesudah](docs/screenshots/after/desktop-settings-danger.png) |
+
+| Mobile utama — sebelum | Mobile utama — sesudah |
+| --- | --- |
+| ![Mobile utama sebelum](docs/screenshots/before/mobile-main.png) | ![Mobile utama sesudah](docs/screenshots/after/mobile-main.png) |
+
+| Mobile Histori Backup | Mobile Detail Histori | Mobile Tentang Aplikasi |
 | --- | --- | --- |
-| ![Dialog nama ZIP](docs/screenshots/after/07-zip-dialog.png) | ![Validasi nama ZIP](docs/screenshots/after/07b-zip-invalid.png) | ![Tampilan mobile](docs/screenshots/after/05-mobile.png) |
+| ![Mobile histori](docs/screenshots/after/mobile-settings-history.png) | ![Mobile detail histori](docs/screenshots/after/mobile-history-detail.png) | ![Mobile tentang](docs/screenshots/after/mobile-settings-about.png) |
 
-Seluruh tangkapan layar sebelum tersimpan di `docs/screenshots/before/` dan sesudah di `docs/screenshots/after/`.
+Tangkapan layar pengaturan lain tersedia di folder yang sama: `desktop-settings-idb.png`, `mobile-settings-branch.png`, `mobile-settings-theme.png`, `mobile-settings-idb.png`, dan `mobile-settings-danger.png` (masing-masing juga memiliki versi `before`).
 
 ### Menjalankan
 
@@ -72,7 +93,7 @@ python3 -m http.server 8080
 npx serve .
 ```
 
-Lalu buka `http://localhost:8080`. Web Worker membutuhkan HTTP/HTTPS (bukan `file://`).
+Lalu buka `http://localhost:8080`. Web Worker dan Service Worker membutuhkan HTTP/HTTPS (bukan `file://`); gunakan `localhost` atau HTTPS agar PWA dapat dipasang dan diuji offline. Untuk merilis versi baru, perbarui `version`/`build` di `app-meta.json` agar nama cache Service Worker berganti otomatis dan halaman Tentang Aplikasi menampilkan metadata terbaru.
 
 ### Format Excel (flat table)
 
@@ -94,15 +115,32 @@ Unggah hanya file `.xlsx` resmi: sheet wajib bernama `JURNAL`, header di baris 1
 
 Tabel **input langsung** di halaman Unggah & Verifikasi menerima kolom yang sama (termasuk `CUSTOMER_NO`) dan mendukung tempel data TSV dari Excel.
 
+### Histori backup & rekening koran
+
+- Setiap snapshot menyimpan parameter Accurate (cabang, `EximID`, `Starting ID`, `Maks. JV/File`, pengaturan), baris input/sumber beserta nomor barisnya, ringkasan verifikasi dan daftar error (hingga 300 entri), serta metadata XML (pratinjau pra-ekspor atau batch XML pertama pasca-ekspor, dipotong agar tetap ringan).
+- Payload diserialisasi dan dikompresi di Web Worker (`js/history-worker.js`) memakai `CompressionStream('gzip')`; bila tidak tersedia atau gagal, snapshot disimpan apa adanya (`raw`) dengan penanda fallback. Dekompresi juga berjalan di worker dengan fallback main thread.
+- Batas retensi adalah 50 entri **atau** total 100 MB ukuran terkompresi, mana pun yang tercapai lebih dulu; snapshot tertua dipangkas otomatis. Snapshot dengan hash identik berturut-turut tidak disimpan dua kali.
+- **Pemulihan** menyalin seluruh baris snapshot ke tab **Input Langsung** dan mengembalikan parameter Accurate ke formulir, lalu pengguna dapat menekan **Verifikasi Data** untuk memproses ulang. XML lengkap tidak dipulihkan otomatis sebagai arsip ZIP; gunakan pratinjau/unduh XML di detail snapshot atau ekspor ulang.
+- **Rekening koran belum tersedia**: versi ini belum memiliki modul maupun format impor rekening koran, sehingga tidak ada data rekening koran yang dapat disimpan atau dipulihkan. Detail histori menampilkan status tersebut secara eksplisit.
+
 ### Struktur proyek
 
 ```
-index.html          Antarmuka aplikasi
-css/styles.css      Gaya responsif, glassmorphism ringan, serta tema gelap/terang
-js/core.js          Mesin verifikasi, parser XML Accurate 5, rekomendasi batch, validasi nama ZIP, dan generator XML (dipakai worker & Node)
-js/storage.js       Lapisan IndexedDB lokal: pengaturan, log, metadata sesi, dump TreeView
-js/worker.js        Worker: baca file, verifikasi, susun batch XML, ZIP (STORE/DEFLATE)
-js/app.js           Controller UI: bagian satu halaman, identitas, input langsung, verifikasi manual, pratinjau, tema, log, laporan PDF, unduhan
-vendor/             SheetJS lokal
+index.html             Antarmuka aplikasi, PWA meta, dan dialog histori
+app-meta.json          Metadata dinamis untuk Tentang Aplikasi dan versi cache PWA
+manifest.webmanifest   Manifest Web App instalabel
+service-worker.js      Precaching berversi + network-first HTML/metadata + cache fallback
+css/styles.css         Gaya responsif, glassmorphism ringan, tema gelap/terang, kartu histori mobile
+js/core.js             Mesin verifikasi, parser XML Accurate 5, rekomendasi batch, validasi nama ZIP, dan generator XML (dipakai worker & Node)
+js/storage.js          Lapisan IndexedDB v2: pengaturan, log, metadata sesi, histori + payload terkompresi, dump TreeView
+js/history.js          Koordinator snapshot: deduplikasi hash, pemanggilan worker, retensi, pemulihan
+js/history-worker.js   Worker kompresi/dekompresi gzip dan hashing snapshot
+js/worker.js           Worker: baca file, verifikasi, susun batch XML, ZIP (STORE/DEFLATE)
+js/app.js              Controller UI: alur satu halaman, input langsung, verifikasi, pratinjau, histori, PWA, tema, log, laporan PDF
+assets/                Logo monogram A/X orisinal dan versi maskable (SVG)
+icons/                 Ikon PWA PNG 192/512, maskable, dan apple-touch-icon
+favicon.svg            Favicon aplikasi
+vendor/                SheetJS lokal
+docs/screenshots/      Tangkapan layar before/after desktop dan mobile
 ```
 

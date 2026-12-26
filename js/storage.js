@@ -9,8 +9,10 @@
   'use strict';
 
   var DB_NAME = 'akuratxml';
-  var DB_VERSION = 1;
+  var DB_VERSION = 2;
   var LOG_LIMIT = 250;
+  var HISTORY_LIMIT = 50;
+  var HISTORY_MAX_BYTES = 100 * 1024 * 1024;
   var dbPromise = null;
 
   function supported() {
@@ -38,6 +40,12 @@
         }
         if (!db.objectStoreNames.contains('sessions')) {
           db.createObjectStore('sessions', { keyPath: 'key' });
+        }
+        if (!db.objectStoreNames.contains('history')) {
+          db.createObjectStore('history', { keyPath: 'id' });
+        }
+        if (!db.objectStoreNames.contains('historyData')) {
+          db.createObjectStore('historyData', { keyPath: 'id' });
         }
       };
       request.onsuccess = function () { resolve(request.result); };
@@ -202,11 +210,107 @@
 
   async function resetAll() {
     var db = await open();
-    var tx = db.transaction(['settings', 'logs', 'sessions'], 'readwrite');
+    var tx = db.transaction(['settings', 'logs', 'sessions', 'history', 'historyData'], 'readwrite');
     tx.objectStore('settings').clear();
     tx.objectStore('logs').clear();
     tx.objectStore('sessions').clear();
+    tx.objectStore('history').clear();
+    tx.objectStore('historyData').clear();
     await transactionDone(tx);
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Compressed backup history                                           */
+  /* ------------------------------------------------------------------ */
+  function byteSize(value) {
+    if (!value) return 0;
+    if (typeof value.byteLength === 'number') return value.byteLength;
+    if (typeof value.length === 'number') return value.length;
+    return 0;
+  }
+
+  async function pruneHistory(db, limits) {
+    var maxEntries = (limits && limits.maxEntries) || HISTORY_LIMIT;
+    var maxBytes = (limits && limits.maxBytes) || HISTORY_MAX_BYTES;
+    var tx = db.transaction(['history', 'historyData'], 'readwrite');
+    var metaStore = tx.objectStore('history');
+    var dataStore = tx.objectStore('historyData');
+    var records = await requestResult(metaStore.getAll());
+    records.sort(function (a, b) { return (a.createdAt || 0) - (b.createdAt || 0); });
+    var total = 0;
+    for (var i = 0; i < records.length; i++) total += Number(records[i].compressedSize) || 0;
+    var pruned = 0;
+    var idx = 0;
+    while (idx < records.length && (records.length - idx > maxEntries || total > maxBytes)) {
+      var victim = records[idx];
+      metaStore.delete(victim.id);
+      dataStore.delete(victim.id);
+      total -= Number(victim.compressedSize) || 0;
+      pruned++;
+      idx++;
+    }
+    await transactionDone(tx);
+    return { pruned: pruned, totalBytes: total, remaining: records.length - pruned };
+  }
+
+  async function addHistory(meta, data, limits) {
+    var db = await open();
+    var buffer = data;
+    if (data && !(data instanceof ArrayBuffer)) {
+      if (ArrayBuffer.isView(data)) buffer = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
+      else buffer = new ArrayBuffer(0);
+    }
+    var storedBytes = byteSize(buffer);
+    var record = Object.assign({}, meta, {
+      compressedSize: Number(meta.compressedSize != null ? meta.compressedSize : storedBytes) || storedBytes,
+      storedBytes: storedBytes
+    });
+    var tx = db.transaction(['history', 'historyData'], 'readwrite');
+    tx.objectStore('history').put(record);
+    tx.objectStore('historyData').put({ id: record.id, data: buffer });
+    await transactionDone(tx);
+    var prune = await pruneHistory(db, limits);
+    return { record: record, pruned: prune.pruned, totalBytes: prune.totalBytes, remaining: prune.remaining };
+  }
+
+  async function listHistory() {
+    var records = await getAll('history');
+    records.sort(function (a, b) { return (b.createdAt || 0) - (a.createdAt || 0); });
+    return records;
+  }
+
+  async function getHistoryRecord(id) {
+    var db = await open();
+    var tx = db.transaction(['history', 'historyData'], 'readonly');
+    var metaReq = tx.objectStore('history').get(id);
+    var dataReq = tx.objectStore('historyData').get(id);
+    var meta = await requestResult(metaReq);
+    var payload = await requestResult(dataReq);
+    if (!meta) return null;
+    return { meta: meta, data: payload ? payload.data : null };
+  }
+
+  async function deleteHistory(id) {
+    var db = await open();
+    var tx = db.transaction(['history', 'historyData'], 'readwrite');
+    tx.objectStore('history').delete(id);
+    tx.objectStore('historyData').delete(id);
+    await transactionDone(tx);
+  }
+
+  async function clearHistory() {
+    var db = await open();
+    var tx = db.transaction(['history', 'historyData'], 'readwrite');
+    tx.objectStore('history').clear();
+    tx.objectStore('historyData').clear();
+    await transactionDone(tx);
+  }
+
+  async function getHistoryStats() {
+    var records = await listHistory();
+    var total = 0;
+    for (var i = 0; i < records.length; i++) total += Number(records[i].compressedSize) || 0;
+    return { count: records.length, totalBytes: total, limit: HISTORY_LIMIT, maxBytes: HISTORY_MAX_BYTES };
   }
 
   /* ------------------------------------------------------------------ */
@@ -269,21 +373,56 @@
   /* ------------------------------------------------------------------ */
   async function dump() {
     var db = await open();
-    var names = ['settings', 'logs', 'sessions'];
+    var names = ['settings', 'logs', 'sessions', 'history', 'historyData'];
     var stores = [];
     for (var i = 0; i < names.length; i++) {
       var name = names[i];
+      if (name === 'historyData') {
+        // Only keys are needed for the TreeView; never load compressed ArrayBuffers here.
+        var db2 = await open();
+        var keyTx = db2.transaction('historyData', 'readonly');
+        var keys = await requestResult(keyTx.objectStore('historyData').getAllKeys());
+        keys.sort();
+        stores.push({
+          name: name,
+          count: keys.length,
+          records: keys.map(function (key) {
+            return {
+              key: String(key),
+              value: {
+                id: key,
+                note: 'Payload snapshot terkompresi tidak dimuat di TreeView.'
+              }
+            };
+          })
+        });
+        continue;
+      }
       var records = await getAll(name);
       records.sort(function (a, b) {
         if (name === 'logs') return (b.id || 0) - (a.id || 0);
-        var ka = a.key || '';
-        var kb = b.key || '';
+        var ka = name === 'history' || name === 'historyData' ? (a.id || '') : (a.key || '');
+        var kb = name === 'history' || name === 'historyData' ? (b.id || '') : (b.key || '');
+        if (name === 'history' || name === 'historyData') return kb < ka ? -1 : kb > ka ? 1 : 0;
         return ka < kb ? -1 : ka > kb ? 1 : 0;
       });
       stores.push({
         name: name,
         count: records.length,
         records: records.map(function (rec) {
+          if (name === 'historyData') {
+            return {
+              key: String(rec.id || ''),
+              value: {
+                id: rec.id,
+                storedBytes: rec.data ? byteSize(rec.data) : 0,
+                note: 'Payload snapshot terkompresi tidak ditampilkan di TreeView.'
+              }
+            };
+          }
+          if (name === 'history') {
+            return { key: String(rec.id || ''), value: rec };
+          }
           return {
             key: name === 'logs' ? '#' + rec.id : String(rec.key),
             value: name === 'logs' ? rec : (rec.value || {})
@@ -302,6 +441,8 @@
     DB_NAME: DB_NAME,
     DB_VERSION: DB_VERSION,
     LOG_LIMIT: LOG_LIMIT,
+    HISTORY_LIMIT: HISTORY_LIMIT,
+    HISTORY_MAX_BYTES: HISTORY_MAX_BYTES,
     supported: supported,
     open: open,
     readSettings: readSettings,
@@ -312,6 +453,12 @@
     clearLogs: clearLogs,
     saveSession: saveSession,
     clearSessions: clearSessions,
+    addHistory: addHistory,
+    listHistory: listHistory,
+    getHistoryRecord: getHistoryRecord,
+    deleteHistory: deleteHistory,
+    clearHistory: clearHistory,
+    getHistoryStats: getHistoryStats,
     dump: dump
   };
 });

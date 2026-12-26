@@ -5,8 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="AkuratXML — konversi jurnal Excel template atau input langsung menjadi batch XML Accurate 5 yang siap diimpor. 100% diproses di browser, tanpa unggah data.">
   <meta name="theme-color" content="#0F172A">
+  <meta name="application-name" content="AkuratXML">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="AkuratXML">
   <title>AkuratXML — Excel JV ke XML Accurate 5</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="stylesheet" href="css/styles.css">
 </head>
 <body>
@@ -15,7 +22,7 @@
     <div class="app-loader__inner">
       <div class="app-loader__mark" aria-hidden="true">
         <span class="app-loader__ring"></span>
-        <span class="app-loader__code">&lt;/&gt;</span>
+        <img class="app-loader__logo" src="assets/logo.svg" alt="" width="68" height="68">
       </div>
       <p class="app-loader__name">Akurat<span>XML</span></p>
       <p class="app-loader__sub">Accurate 5 Exim Builder</p>
@@ -67,7 +74,7 @@
   <header class="topbar">
     <div class="topbar__inner">
       <a class="brand" href="./" aria-label="AkuratXML — halaman utama">
-        <span class="brand__mark" aria-hidden="true"><span>&lt;/&gt;</span></span>
+        <span class="brand__mark" aria-hidden="true"><img src="assets/logo.svg" alt="" width="34" height="34"></span>
         <span class="brand__name">Akurat<span>XML</span></span>
         <span class="brand__tag">Accurate 5 Exim Builder</span>
       </a>
@@ -89,6 +96,9 @@
           </section>
         </div>
 
+        <button class="btn btn--primary btn--sm topbar-action install-app-btn" id="installAppBtn" type="button" title="Pasang sebagai aplikasi" aria-label="Pasang AkuratXML sebagai aplikasi" hidden>
+          <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>Pasang</span>
+        </button>
         <button class="btn btn--ghost btn--sm topbar-action" id="settingsBtn" type="button" title="Pengaturan aplikasi" aria-label="Pengaturan aplikasi" aria-haspopup="dialog">
           <svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>Pengaturan</span>
         </button>
@@ -592,7 +602,7 @@
     <div class="settings-win__shell">
       <aside class="settings-side" aria-label="Navigasi pengaturan">
         <div class="settings-side__profile">
-          <span class="settings-side__avatar" aria-hidden="true"><svg class="icon"><use href="#i-settings"/></svg></span>
+          <span class="settings-side__avatar" aria-hidden="true"><img src="assets/logo.svg" alt="" width="40" height="40"></span>
           <div>
             <strong>AkuratXML</strong>
             <span>Pengaturan aplikasi</span>
@@ -604,9 +614,18 @@
             <span>Identitas Accurate</span>
             <span class="settings-nav__count" id="settingsNavBranchCount">1</span>
           </button>
+          <button class="settings-nav__item" type="button" role="tab" id="settingsTabHistory" data-settings-cat="history" aria-controls="settingsPaneHistory" aria-selected="false" tabindex="-1">
+            <svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg>
+            <span>Histori Backup</span>
+            <span class="settings-nav__count" id="settingsNavHistoryCount">0</span>
+          </button>
           <button class="settings-nav__item" type="button" role="tab" id="settingsTabTheme" data-settings-cat="theme" aria-controls="settingsPaneTheme" aria-selected="false" tabindex="-1">
             <svg class="icon" aria-hidden="true"><use href="#i-palette"/></svg>
             <span>Tema Aplikasi</span>
+          </button>
+          <button class="settings-nav__item" type="button" role="tab" id="settingsTabAbout" data-settings-cat="about" aria-controls="settingsPaneAbout" aria-selected="false" tabindex="-1">
+            <svg class="icon" aria-hidden="true"><use href="#i-info"/></svg>
+            <span>Tentang Aplikasi</span>
           </button>
           <button class="settings-nav__item" type="button" role="tab" id="settingsTabIdb" data-settings-cat="idb" aria-controls="settingsPaneIdb" aria-selected="false" tabindex="-1">
             <svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg>
@@ -672,6 +691,30 @@
           </form>
         </section>
 
+        <section class="settings-section settings-section--history settings-pane" id="settingsPaneHistory" data-widget="history" data-settings-pane="history" role="tabpanel" aria-labelledby="settingsTabHistory" hidden>
+          <div class="settings-section__head">
+            <div>
+              <h3><span class="settings-icon" aria-hidden="true"><svg class="icon icon--sm"><use href="#i-clock"/></svg></span>Histori Backup Terkompresi</h3>
+              <p>Snapshot otomatis dibuat saat data berubah (debounce + berkala) serta sebelum dan sesudah proses XML. Payload disimpan gzip di IndexedDB dengan batas <strong>50 snapshot</strong> dan total <strong>100 MB</strong>; snapshot tertua dipangkas otomatis.</p>
+            </div>
+            <div class="history-head-actions">
+              <button class="btn btn--secondary btn--sm" id="historyRefreshBtn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg><span>Segarkan</span></button>
+              <button class="btn btn--danger btn--sm" id="historyClearBtn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg><span>Bersihkan Semua</span></button>
+            </div>
+          </div>
+          <div class="history-meta" id="historyMetaPills"><span class="pill pill--muted pill--xs">Memuat…</span></div>
+          <div class="history-table-wrap table-scroll">
+            <table class="data-table history-table">
+              <thead>
+                <tr><th>Waktu Backup</th><th>Sumber &amp; Ringkasan</th><th>Verifikasi</th><th>XML</th><th class="num">Aksi</th></tr>
+              </thead>
+              <tbody id="historyTableBody"></tbody>
+            </table>
+            <p class="history-empty" id="historyEmpty" hidden>Belum ada snapshot histori. Perubahan data, unggah template, verifikasi, atau proses XML akan otomatis membuat backup terkompresi.</p>
+          </div>
+          <p class="settings-hint history-hint"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-info"/></svg><span>Pilih baris histori untuk membuka detail input, data Accurate, status verifikasi, serta pratinjau/unduh XML yang tersimpan. Data rekening koran ditampilkan sebagai metadata yang belum tersedia pada versi ini.</span></p>
+        </section>
+
         <section class="settings-section settings-section--theme settings-pane" id="settingsPaneTheme" data-widget="theme" data-settings-pane="theme" role="tabpanel" aria-labelledby="settingsTabTheme" hidden>
           <div class="settings-section__head">
             <div>
@@ -716,6 +759,59 @@
               <label><input type="radio" name="themeMode" value="auto"><span>Otomatis</span></label>
             </div>
             <p class="settings-hint" id="themeModeHint">Mode <strong>Otomatis</strong> mengikuti preferensi tema sistem operasi Anda.</p>
+          </div>
+        </section>
+
+        <section class="settings-section settings-section--about settings-pane" id="settingsPaneAbout" data-widget="about" data-settings-pane="about" role="tabpanel" aria-labelledby="settingsTabAbout" hidden>
+          <div class="settings-section__head">
+            <div>
+              <h3><span class="settings-icon" aria-hidden="true"><svg class="icon icon--sm"><use href="#i-info"/></svg></span>Tentang Aplikasi</h3>
+              <p>Informasi berikut dibaca dinamis dari metadata proyek <span class="mono">app-meta.json</span> dan Web App Manifest.</p>
+            </div>
+            <span class="pill pill--teal pill--xs" id="aboutPwaPill">PWA</span>
+          </div>
+          <div class="about-hero">
+            <img class="about-logo" id="aboutLogo" src="assets/logo.svg" alt="Logo AkuratXML" width="88" height="88">
+            <div class="about-hero__copy">
+              <p class="about-kicker" id="aboutTagline">Accurate 5 Exim Builder</p>
+              <h4 class="about-name" id="aboutName">AkuratXML</h4>
+              <p class="about-desc" id="aboutDescription">Memuat metadata aplikasi…</p>
+              <div class="about-meta">
+                <span class="about-meta__item"><span>Versi</span><strong class="mono" id="aboutVersion">—</strong></span>
+                <span class="about-meta__item"><span>Build</span><strong class="mono" id="aboutBuild">—</strong></span>
+                <span class="about-meta__item"><span>Lisensi</span><strong id="aboutLicense">—</strong></span>
+              </div>
+            </div>
+          </div>
+          <div class="about-status-grid">
+            <div class="about-status-card">
+              <span class="about-status-card__icon" aria-hidden="true"><svg class="icon"><use href="#i-download"/></svg></span>
+              <div>
+                <strong>Status PWA</strong>
+                <p id="aboutPwaStatus">Memeriksa dukungan Service Worker…</p>
+                <p class="about-status-note" id="aboutCacheNote">Cache aplikasi belum terdaftar.</p>
+              </div>
+              <button class="btn btn--primary btn--sm" id="aboutInstallBtn" type="button" hidden><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>Pasang Aplikasi</span></button>
+            </div>
+            <div class="about-status-card">
+              <span class="about-status-card__icon" aria-hidden="true"><svg class="icon"><use href="#i-code"/></svg></span>
+              <div>
+                <strong>Sumber Proyek</strong>
+                <p id="aboutAuthor">—</p>
+                <a class="about-link" id="aboutRepoLink" href="#" target="_blank" rel="noopener noreferrer">Repositori GitHub</a>
+              </div>
+            </div>
+          </div>
+          <div class="about-columns">
+            <section class="about-block">
+              <h5>Fitur Utama</h5>
+              <ul class="about-list" id="aboutFeatures"></ul>
+            </section>
+            <section class="about-block">
+              <h5>Teknologi</h5>
+              <div class="about-tech" id="aboutTech"></div>
+              <p class="about-generated">Metadata dinamis · <span id="aboutMetaSource" class="mono">app-meta.json</span></p>
+            </section>
           </div>
         </section>
 
@@ -958,12 +1054,58 @@
     </form>
   </dialog>
 
+  <!-- ============================ HISTORY DETAIL DIALOG ============================ -->
+  <dialog class="modal modal--wide modal--history" id="historyDetailDialog" aria-labelledby="historyDetailTitle">
+    <div class="modal__head">
+      <div>
+        <p class="modal__kicker">Detail histori backup</p>
+        <h2 id="historyDetailTitle">Snapshot Histori</h2>
+      </div>
+      <button class="icon-btn" type="button" data-close-dialog aria-label="Tutup detail histori"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="modal__body history-detail" id="historyDetailBody">
+      <div class="history-detail__pills" id="historyDetailPills"></div>
+      <div class="history-detail__loading" id="historyDetailLoading" hidden>
+        <span class="spinner" aria-hidden="true"></span><span>Mendekompresi snapshot…</span>
+      </div>
+      <div id="historyDetailContent" hidden>
+        <div class="history-detail__status" id="historyDetailStatuses"></div>
+        <section class="history-detail__section">
+          <h3><svg class="icon icon--sm" aria-hidden="true"><use href="#i-database"/></svg>Data Accurate</h3>
+          <dl class="history-kv" id="historyDetailAccurate"></dl>
+        </section>
+        <section class="history-detail__section">
+          <h3><svg class="icon icon--sm" aria-hidden="true"><use href="#i-table"/></svg>Data Input Pengguna &amp; Rekening Koran</h3>
+          <div id="historyDetailInput"></div>
+          <div class="history-rekening" id="historyDetailRekening"></div>
+        </section>
+        <section class="history-detail__section">
+          <h3><svg class="icon icon--sm" aria-hidden="true"><use href="#i-check-circle"/></svg>Status Verifikasi</h3>
+          <div id="historyDetailVerification"></div>
+        </section>
+        <section class="history-detail__section">
+          <h3><svg class="icon icon--sm" aria-hidden="true"><use href="#i-code"/></svg>Status &amp; Konten XML</h3>
+          <div id="historyDetailXml"></div>
+        </section>
+      </div>
+    </div>
+    <div class="modal__foot history-detail__foot">
+      <span class="modal__foot-note" id="historyDetailNote">Snapshot terkompresi di IndexedDB lokal.</span>
+      <div class="modal__foot-actions">
+        <button class="btn btn--danger btn--sm" id="historyDetailDeleteBtn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg><span>Hapus</span></button>
+        <button class="btn btn--secondary btn--sm" id="historyDetailRestoreBtn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-reset"/></svg><span>Pulihkan Data</span></button>
+        <button class="btn btn--primary btn--sm" type="button" data-close-dialog>Tutup</button>
+      </div>
+    </div>
+  </dialog>
+
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
   <div class="sr-only" id="srAnnounce" aria-live="polite" aria-atomic="true"></div>
 
   <script src="vendor/xlsx.full.min.js" defer></script>
   <script src="js/core.js" defer></script>
   <script src="js/storage.js" defer></script>
+  <script src="js/history.js" defer></script>
   <script src="js/app.js" defer></script>
 </body>
 </html>
