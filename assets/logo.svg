@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="AkuratXML">
+  <defs>
+    <linearGradient id="akx-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0F172A"/>
+      <stop offset="0.58" stop-color="#123B47"/>
+      <stop offset="1" stop-color="#0F766E"/>
+    </linearGradient>
+    <radialGradient id="akx-glow" cx="0.22" cy="0.12" r="0.85">
+      <stop offset="0" stop-color="#5EEAD4" stop-opacity="0.42"/>
+      <stop offset="0.55" stop-color="#5EEAD4" stop-opacity="0.08"/>
+      <stop offset="1" stop-color="#5EEAD4" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="akx-white" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#D5F7F0"/>
+    </linearGradient>
+    <linearGradient id="akx-mint" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#2DD4BF"/>
+      <stop offset="1" stop-color="#99F6E4"/>
+    </linearGradient>
+    <linearGradient id="akx-sheen" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.2"/>
+      <stop offset="0.45" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="116" fill="url(#akx-bg)"/>
+  <rect width="512" height="512" rx="116" fill="url(#akx-glow)"/>
+  <rect x="1.5" y="1.5" width="509" height="509" rx="114.5" fill="none" stroke="url(#akx-sheen)" stroke-width="3"/>
+  <g opacity="0.16" fill="none" stroke="#CCFBF1" stroke-width="8" stroke-linecap="round">
+    <path d="M104 398h304"/>
+    <path d="M136 428h240"/>
+  </g>
+  <path d="M150 372 244 148q12-30 24 0l94 224" fill="none" stroke="url(#akx-white)" stroke-width="46" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M181 296 238 240l34 33 58-65" fill="none" stroke="url(#akx-mint)" stroke-width="27" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M304 209 L333 207 L331 236" fill="none" stroke="url(#akx-mint)" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="182" cy="296" r="18" fill="#5EEAD4"/>
+  <circle cx="316" cy="378" r="13" fill="#99F6E4" opacity="0.85"/>
+  <circle cx="196" cy="378" r="13" fill="#99F6E4" opacity="0.55"/>
+</svg>
