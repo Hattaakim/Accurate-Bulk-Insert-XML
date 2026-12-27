@@ -24,9 +24,9 @@ Aplikasi web statis untuk mengonversi tabel jurnal dari template Excel `.xlsx` a
 
 ### Fitur
 
-- **Format sumber**: hanya file Excel template `.xlsx` resmi dengan sheet `JURNAL` dan 10 kolom template (plus kolom opsional `CUSTOMER_NO`), atau **input langsung** lewat tabel di browser. CSV dan file non-template ditolak dengan pesan yang mudah dipahami beserta detail teknis untuk debugging.
+- **Format sumber**: hanya file Excel template `.xlsx` resmi dengan sheet `JURNAL` dan 10 kolom template Accurate (`Voucher No.`, `Date`, `Description`, `Account No.`, `DEBIT`, `CREDIT`, `VENDOR_NO`, `Memo`, `CURRENCY`, `Nilai Tukar`, plus kolom opsional `CUSTOMER_NO`; header lama tetap diterima sebagai alias), atau **input langsung** lewat tabel di browser. CSV dan file non-template ditolak dengan pesan yang mudah dipahami beserta detail teknis untuk debugging.
 - **Verifikasi manual**: data dibaca dan disiapkan lebih dulu, lalu verifikasi baru berjalan setelah tombol **Verifikasi Data** ditekan. Panel progres menampilkan ringkasan, checklist, serta error yang menunjuk baris, kolom, dan sel.
-- **Verifikasi pre-flight**: keseimbangan debit/kredit per `JV_NUMBER`, minimal 2 baris akun (debit dan kredit), verifikasi tanggal (termasuk serial Excel seperti `46354`), verifikasi nominal dan kurs, verifikasi `CURRENCY` (3 huruf kapital atau kosong), kode akun, sanitasi XML, serta deteksi deskripsi/tanggal yang tidak konsisten dalam satu JV.
+- **Verifikasi pre-flight**: keseimbangan debit/kredit per `Voucher No.`, minimal 2 baris akun (debit dan kredit), verifikasi `Date` (termasuk serial Excel seperti `46354`), verifikasi nominal dan `Nilai Tukar`, verifikasi `CURRENCY` (3 huruf kapital atau kosong), `Account No.`, sanitasi XML, serta deteksi `Description`/`Date` yang tidak konsisten dalam satu Voucher No.
 - **Pemrosesan non-blocking**: parsing, verifikasi, perakitan XML, dan kompresi ZIP dijalankan di Web Worker. UI tetap responsif dengan animasi loading saat aplikasi dibuka.
 - **Alur satu halaman**: bagian **Konfigurasi → Unggah & Verifikasi → Ekspor** tersusun dalam satu halaman dengan navigasi bagian sticky yang menandai posisi aktif. Konfigurasi mencakup pemilihan/registrasi identitas Accurate (`BranchCode` + nama), `EximID`, `Starting TRANSACTIONID`, dan batas JV per file.
 - **Impor XML transaksi terakhir Accurate 5**: unggah file XML Exim terakhir untuk mengisi otomatis Identitas Tersimpan (`BranchCode`), `EximID`, dan `Starting ID` dari nilai maksimum `TRANSACTIONID + 1`. Struktur divalidasi secara atomik sebelum diterapkan, dengan peringatan untuk ID duplikat atau urutan tidak berurutan. Identitas baru default `PT. Tanpa Nama` disimpan ke IndexedDB.
@@ -40,8 +40,8 @@ Aplikasi web statis untuk mengonversi tabel jurnal dari template Excel `.xlsx` a
 - **PWA installable & offline-ready**: `manifest.webmanifest`, logo orisinal, ikon 192/512 (termasuk maskable), `favicon.svg`, dan `apple-touch-icon` disediakan lokal. Service Worker (`service-worker.js`) mem-precache app shell, SheetJS, manifest, metadata, logo, dan ikon; dokumen HTML serta `app-meta.json` memakai strategi **network-first** dengan fallback cache, sedangkan aset lain **cache-first**. Nama cache mengikuti `version` + `build` dari `app-meta.json` secara otomatis dan cache lama dibersihkan saat aktivasi. Service Worker didaftarkan otomatis, memperbarui diri saat aplikasi kembali terlihat, dan tombol **Pasang** muncul saat browser menawarkan instalasi.
 - **Pengaturan aplikasi**: jendela **fullscreen** bergaya Windows 11 dengan kategori Identitas Accurate, Histori Backup, Tema Aplikasi, Tentang Aplikasi, Informasi IndexedDB, dan Reset Data. Perubahan tema/identitas disimpan otomatis ke IndexedDB dan diterapkan saat jendela ditutup. Tersedia warna aksen kustom atau mengikuti warna langit sesuai jam perangkat, serta mode gelap/terang/otomatis.
 - **Optimisasi proses berat**: parsing Excel, verifikasi, perakitan XML, dan ZIP tetap di Web Worker; selain itu histori dikompresi di worker terpisah, tempel TSV pada Input Langsung hanya memperbarui baris yang terdampak (tidak membangun ulang seluruh tabel), dan TreeView IndexedDB tidak lagi memuat payload snapshot terkompresi (`historyData`) ke memori.
-- **Template Excel**: tombol unduh template dengan sheet `JURNAL` dan `PETUNJUK`.
-- **Laporan error**: ringkasan, dialog laporan berhalaman, dan unduhan **PDF** A4 landscape multi-halaman yang merinci baris, `JV_NUMBER`, kolom, sel, serta pesan error. Ekspor dikunci total selama masih ada error — tidak ada opsi untuk melewati JV bermasalah.
+- **Template Excel**: tombol unduh template dengan sheet `JURNAL` dan `PETUNJUK`. Header menggunakan label Accurate (`Voucher No.`, `Date`, `Description`, `Account No.`, `DEBIT`, `CREDIT`, `VENDOR_NO`, `Memo`, `CURRENCY`, `Nilai Tukar`) dan kolom `Account No.` diformat **Text (`@`)** mulai baris 2 agar nilai seperti `0101`, `1-1001`, `1101.01`, serta angka panjang tidak berubah oleh Excel.
+- **Laporan error**: ringkasan, dialog laporan berhalaman, dan unduhan **PDF** A4 landscape multi-halaman yang merinci baris, `Voucher No.`, kolom, sel, serta pesan error. Ekspor dikunci total selama masih ada error — tidak ada opsi untuk melewati JV bermasalah.
 - **Glassmorphism dinamis**: efek kaca diterapkan pada topbar, kartu, stepper, dialog, dan panel log dengan sorotan cahaya mengikuti kursor serta animasi hover, hover-leave, tekan, dan klik/ripple tanpa membebani rendering tabel besar.
 - **Privasi data**: SheetJS (`vendor/xlsx.full.min.js`) dan seluruh aset dilayani secara lokal; tidak ada panggilan CDN maupun unggahan ke server. Preferensi, log, metadata sesi, dan snapshot histori terkompresi disimpan di IndexedDB perangkat dan dapat dihapus kapan saja lewat **Reset Data** atau **Bersihkan Semua** pada panel histori.
 
@@ -89,6 +89,14 @@ Perbandingan **sebelum** (`docs/screenshots/before/`) dan **sesudah** (`docs/scr
 | --- | --- |
 | ![Mobile dialog hapus](docs/screenshots/after/backup-delete-dialog-mobile.png) | ![Mobile detail histori](docs/screenshots/after/mobile-history-detail.png) | ![Mobile tentang](docs/screenshots/after/mobile-settings-about.png) |
 
+| Input Transaksi desktop — sebelum | Input Transaksi desktop — sesudah |
+| --- | --- |
+| ![Input Transaksi desktop sebelum](docs/screenshots/before/input-transaksi-desktop.png) | ![Input Transaksi desktop sesudah](docs/screenshots/after/input-transaksi-desktop.png) |
+
+| Input Transaksi mobile — sebelum | Input Transaksi mobile — sesudah |
+| --- | --- |
+| ![Input Transaksi mobile sebelum](docs/screenshots/before/input-transaksi-mobile.png) | ![Input Transaksi mobile sesudah](docs/screenshots/after/input-transaksi-mobile.png) |
+
 Tangkapan layar pengaturan lain tersedia di folder yang sama: `desktop-settings-idb.png`, `mobile-settings-branch.png`, `mobile-settings-theme.png`, `mobile-settings-idb.png`, dan `mobile-settings-danger.png` (masing-masing juga memiliki versi `before`).
 
 ### Menjalankan
@@ -105,23 +113,23 @@ Lalu buka `http://localhost:8080`. Web Worker dan Service Worker membutuhkan HTT
 
 ### Format Excel (flat table)
 
-Unggah hanya file `.xlsx` resmi: sheet wajib bernama `JURNAL`, header di baris 1 harus berisi 10 kolom template di bawah ini (urutan bebas), dan `CUSTOMER_NO` boleh ditambahkan. Satu baris mewakili satu `<ACCOUNTLINE>`. Baris dengan `JV_NUMBER` yang sama digabung menjadi satu blok `<JV>`, meskipun tidak berurutan.
+Unggah hanya file `.xlsx` resmi: sheet wajib bernama `JURNAL`, header di baris 1 harus berisi 10 kolom template di bawah ini (urutan bebas), dan `CUSTOMER_NO` boleh ditambahkan. Satu baris mewakili satu `<ACCOUNTLINE>`. Baris dengan `Voucher No.` yang sama digabung menjadi satu blok `<JV>`, meskipun tidak berurutan.
 
-| Kolom | Wajib | Keterangan |
-| --- | --- | --- |
-| `JV_NUMBER` | Ya | Nomor bukti jurnal; kunci grup. |
-| `TRANS_DATE` | Ya | `YYYY-MM-DD`, `DD/MM/YYYY`, `YYYYMMDD`, atau serial date Excel. |
-| `TRANS_DESCRIPTION` | Ya | Deskripsi utama; harus sama untuk semua baris dalam satu JV. |
-| `GL_ACCOUNT` | Ya | Kode akun perkiraan (COA): huruf/angka/titik/garis bawah/tanda hubung. |
-| `DEBIT` | Kondisional | Nominal positif; isi hanya salah satu dari DEBIT/CREDIT. |
-| `CREDIT` | Kondisional | Nominal positif; menjadi `GLAMOUNT` negatif di XML. |
-| `VENDOR_NO` | Tidak | Jika terisi, mencetak `<VENDORNO>` tepat setelah `<GLAMOUNT>`. |
-| `LINE_DESCRIPTION` | Tidak | Jika kosong, mencetak `<DESCRIPTION/>`. |
-| `CURRENCY` | Tidak | Harus 3 huruf kapital (mis. `IDR`, `USD`); jika kosong mencetak `<CURRENCYNAME/>`. |
-| `RATE` | Tidak | Default `1`; untuk valas `PRIMEAMOUNT = GLAMOUNT / RATE`. |
-| `CUSTOMER_NO` | Tidak | Opsional; jika terisi, mencetak `<CUSTOMERNO>`. |
+| Kolom | Alias lama | Wajib | Keterangan |
+| --- | --- | --- | --- |
+| `Voucher No.` | `JV_NUMBER` | Ya | Nomor bukti jurnal; kunci grup. |
+| `Date` | `TRANS_DATE` | Ya | `YYYY-MM-DD`, `DD/MM/YYYY`, `YYYYMMDD`, atau serial date Excel. |
+| `Description` | `TRANS_DESCRIPTION` | Ya | Deskripsi utama; harus sama untuk semua baris dalam satu JV. |
+| `Account No.` | `GL_ACCOUNT` | Ya | Kode akun perkiraan (COA): huruf/angka/titik/garis bawah/tanda hubung. Sel template diformat **Text (`@`)** agar `0101`, `1-1001`, `1101.01`, dan angka panjang tidak berubah menjadi angka/tanggal. Parser juga memulihkan angka berformat khusus (mis. `0000` → `0101`) dan menolak nilai yang telanjur menjadi tanggal. |
+| `DEBIT` | — | Kondisional | Nominal positif; isi hanya salah satu dari DEBIT/CREDIT. |
+| `CREDIT` | — | Kondisional | Nominal positif; menjadi `GLAMOUNT` negatif di XML. |
+| `VENDOR_NO` | — | Tidak | Jika terisi, mencetak `<VENDORNO>` tepat setelah `<GLAMOUNT>`. |
+| `Memo` | `LINE_DESCRIPTION` | Tidak | Jika kosong, mencetak `<DESCRIPTION/>`. |
+| `CURRENCY` | — | Tidak | Harus 3 huruf kapital (mis. `IDR`, `USD`); jika kosong mencetak `<CURRENCYNAME/>`. |
+| `Nilai Tukar` | `RATE` | Tidak | Default `1`; untuk valas `PRIMEAMOUNT = GLAMOUNT / RATE`. |
+| `CUSTOMER_NO` | — | Tidak | Opsional; jika terisi, mencetak `<CUSTOMERNO>`. |
 
-Tabel **input langsung** di halaman Unggah & Verifikasi menerima kolom yang sama (termasuk `CUSTOMER_NO`) dan mendukung tempel data TSV dari Excel.
+Header lama tetap diterima sebagai alias agar template yang sudah dibuat sebelumnya tidak rusak. Tabel **input langsung** di halaman Unggah & Verifikasi menggunakan label Accurate yang sama (termasuk `CUSTOMER_NO`) dan mendukung tempel data TSV dari Excel. Kode internal/XML tidak berubah sehingga tag Accurate seperti `JVNUMBER`, `TRANSDATE`, `GLACCOUNT`, `DESCRIPTION`, dan `RATE` tetap dihasilkan seperti semula.
 
 ### Histori backup & rekening koran
 

@@ -330,7 +330,7 @@
 
                 <div class="upload-foot" id="uploadFoot">
                   <p>Belum punya file? <button class="link-btn link-btn--inline" id="loadDemoBtn" type="button">Muat data contoh (7 JV)</button></p>
-                  <p class="upload-foot__spec">Template resmi · 10 kolom · <span class="mono">JV_NUMBER</span> menjadi kunci grup</p>
+                  <p class="upload-foot__spec">Template resmi · 10 kolom · <span class="mono">Voucher No.</span> menjadi kunci grup</p>
                 </div>
               </div>
 
@@ -351,16 +351,16 @@
                     <thead>
                       <tr>
                         <th class="direct-col-num">#</th>
-                        <th data-field="JV_NUMBER">JV_NUMBER</th>
-                        <th data-field="TRANS_DATE">TRANS_DATE</th>
-                        <th data-field="TRANS_DESCRIPTION">TRANS_DESCRIPTION</th>
-                        <th data-field="GL_ACCOUNT">GL_ACCOUNT</th>
+                        <th data-field="JV_NUMBER">Voucher No.</th>
+                        <th data-field="TRANS_DATE">Date</th>
+                        <th data-field="TRANS_DESCRIPTION">Description</th>
+                        <th data-field="GL_ACCOUNT">Account No.</th>
                         <th class="num" data-field="DEBIT">DEBIT</th>
                         <th class="num" data-field="CREDIT">CREDIT</th>
                         <th data-field="VENDOR_NO">VENDOR_NO</th>
-                        <th data-field="LINE_DESCRIPTION">LINE_DESCRIPTION</th>
+                        <th data-field="LINE_DESCRIPTION">Memo</th>
                         <th data-field="CURRENCY">CURRENCY</th>
-                        <th class="num" data-field="RATE">RATE</th>
+                        <th class="num" data-field="RATE">Nilai Tukar</th>
                         <th data-field="CUSTOMER_NO">CUSTOMER_NO</th>
                         <th></th>
                       </tr>
@@ -421,7 +421,7 @@
                 <div class="stat">
                   <p class="stat__label">Transaksi JV</p>
                   <p class="stat__value mono" id="statJvs">—</p>
-                  <p class="stat__sub" id="statJvsSub">grup JV_NUMBER unik</p>
+                  <p class="stat__sub" id="statJvsSub">grup Voucher No. unik</p>
                 </div>
                 <div class="stat">
                   <p class="stat__label">Total Debit</p>
@@ -438,7 +438,7 @@
               <div class="summary-empty" id="summaryEmpty">
                 <p class="summary-empty__title">Verifikasi hanya berjalan setelah Anda menekan <strong>Verifikasi Data</strong></p>
                 <ul class="check-list">
-                  <li><svg class="icon icon--sm" aria-hidden="true"><use href="#i-check-circle"/></svg><span><strong>Keseimbangan per JV</strong> — total DEBIT harus sama dengan total KREDIT untuk setiap <span class="mono">JV_NUMBER</span>.</span></li>
+                  <li><svg class="icon icon--sm" aria-hidden="true"><use href="#i-check-circle"/></svg><span><strong>Keseimbangan per JV</strong> — total DEBIT harus sama dengan total KREDIT untuk setiap <span class="mono">Voucher No.</span>.</span></li>
                   <li><svg class="icon icon--sm" aria-hidden="true"><use href="#i-check-circle"/></svg><span><strong>Tanggal &amp; angka</strong> — serial date Excel seperti <span class="mono">46354</span> dikonversi ke <span class="mono">YYYY-MM-DD</span>; nominal dibaca hingga 2 desimal.</span></li>
                   <li><svg class="icon icon--sm" aria-hidden="true"><use href="#i-check-circle"/></svg><span><strong>Sanitasi XML</strong> — karakter <span class="mono">&amp; &lt; &gt; " '</span> di-escape otomatis pada semua teks.</span></li>
                 </ul>
@@ -486,7 +486,7 @@
                 <div class="table-scroll" id="previewDataWrap" hidden>
                   <table class="data-table preview-table">
                     <thead>
-                      <tr><th>JV_NUMBER</th><th>TRANS_DATE</th><th>GL_ACCOUNT</th><th class="num">DEBIT</th><th class="num">CREDIT</th><th>VENDOR_NO</th><th>CURRENCY</th><th class="num">RATE</th></tr>
+                      <tr><th>Voucher No.</th><th>Date</th><th>Account No.</th><th class="num">DEBIT</th><th class="num">CREDIT</th><th>VENDOR_NO</th><th>CURRENCY</th><th class="num">Nilai Tukar</th></tr>
                     </thead>
                     <tbody id="previewDataBody"></tbody>
                   </table>
@@ -891,31 +891,32 @@
 
       <section class="guide__section">
         <h3>2. Struktur template Excel (flat table)</h3>
-        <p>Unggah hanya file <span class="mono">.xlsx</span> hasil template resmi. Sheet wajib bernama <span class="mono">JURNAL</span> dengan 10 kolom template di baris 1. Setiap baris mewakili satu <span class="mono">&lt;ACCOUNTLINE&gt;</span>; baris dengan <span class="mono">JV_NUMBER</span> yang sama digabung menjadi satu blok <span class="mono">&lt;JV&gt;</span> meskipun tidak berurutan.</p>
+        <p>Unggah hanya file <span class="mono">.xlsx</span> hasil template resmi. Sheet wajib bernama <span class="mono">JURNAL</span> dengan 10 kolom template di baris 1. Setiap baris mewakili satu <span class="mono">&lt;ACCOUNTLINE&gt;</span>; baris dengan <span class="mono">Voucher No.</span> yang sama digabung menjadi satu blok <span class="mono">&lt;JV&gt;</span> meskipun tidak berurutan.</p>
         <div class="table-scroll">
           <table class="data-table guide-table">
             <thead><tr><th>Kolom</th><th>Wajib</th><th>Keterangan</th></tr></thead>
             <tbody>
-              <tr><td class="mono">JV_NUMBER</td><td><span class="pill pill--danger pill--xs">Wajib</span></td><td>Nomor bukti jurnal, contoh <span class="mono">BM/BCA-713/26/11099</span>.</td></tr>
-              <tr><td class="mono">TRANS_DATE</td><td><span class="pill pill--danger pill--xs">Wajib</span></td><td><span class="mono">YYYY-MM-DD</span>, <span class="mono">DD/MM/YYYY</span>, atau serial Excel (mis. <span class="mono">46354</span> → <span class="mono">2026-11-28</span>).</td></tr>
-              <tr><td class="mono">TRANS_DESCRIPTION</td><td><span class="pill pill--danger pill--xs">Wajib</span></td><td>Keterangan utama JV; harus sama untuk semua baris dalam satu JV.</td></tr>
-              <tr><td class="mono">GL_ACCOUNT</td><td><span class="pill pill--danger pill--xs">Wajib</span></td><td>Kode akun perkiraan sesuai database Accurate 5.</td></tr>
-              <tr><td class="mono">DEBIT</td><td><span class="pill pill--muted pill--xs">Kondisional</span></td><td>Nominal positif. Isi salah satu saja: DEBIT atau CREDIT.</td></tr>
-              <tr><td class="mono">CREDIT</td><td><span class="pill pill--muted pill--xs">Kondisional</span></td><td>Nominal positif; saat XML dibuat menjadi <span class="mono">GLAMOUNT</span> negatif.</td></tr>
-              <tr><td class="mono">VENDOR_NO</td><td><span class="pill pill--teal pill--xs">Opsional</span></td><td>Jika terisi, tag <span class="mono">&lt;VENDORNO&gt;</span> muncul tepat setelah <span class="mono">&lt;GLAMOUNT&gt;</span>. Jika kosong, tag tidak dicetak.</td></tr>
-              <tr><td class="mono">LINE_DESCRIPTION</td><td><span class="pill pill--teal pill--xs">Opsional</span></td><td>Keterangan per baris akun. Jika kosong, dicetak <span class="mono">&lt;DESCRIPTION/&gt;</span>.</td></tr>
-              <tr><td class="mono">CURRENCY</td><td><span class="pill pill--teal pill--xs">Opsional</span></td><td>Kode 3 huruf seperti <span class="mono">IDR</span> atau <span class="mono">USD</span>. Jika kosong, dicetak <span class="mono">&lt;CURRENCYNAME/&gt;</span>.</td></tr>
-              <tr><td class="mono">RATE</td><td><span class="pill pill--teal pill--xs">Opsional</span></td><td>Default <span class="mono">1</span>. Untuk valas, <span class="mono">PRIMEAMOUNT = GLAMOUNT ÷ RATE</span>.</td></tr>
+              <tr><td>Voucher No.</td><td><span class="pill pill--danger pill--xs">Wajib</span></td><td>Nomor bukti jurnal, contoh <span class="mono">BM/BCA-713/26/11099</span>.</td></tr>
+              <tr><td>Date</td><td><span class="pill pill--danger pill--xs">Wajib</span></td><td><span class="mono">YYYY-MM-DD</span>, <span class="mono">DD/MM/YYYY</span>, atau serial Excel (mis. <span class="mono">46354</span> → <span class="mono">2026-11-28</span>).</td></tr>
+              <tr><td>Description</td><td><span class="pill pill--danger pill--xs">Wajib</span></td><td>Keterangan utama JV; harus sama untuk semua baris dalam satu JV.</td></tr>
+              <tr><td>Account No.</td><td><span class="pill pill--danger pill--xs">Wajib</span></td><td>Kode akun perkiraan sesuai database Accurate 5. Kolom ini diformat <strong>Text (@)</strong> di template; simpan nilai seperti <span class="mono">0101</span>, <span class="mono">1-1001</span>, <span class="mono">1101.01</span>, dan angka panjang sebagai teks.</td></tr>
+              <tr><td>DEBIT</td><td><span class="pill pill--muted pill--xs">Kondisional</span></td><td>Nominal positif. Isi salah satu saja: DEBIT atau CREDIT.</td></tr>
+              <tr><td>CREDIT</td><td><span class="pill pill--muted pill--xs">Kondisional</span></td><td>Nominal positif; saat XML dibuat menjadi <span class="mono">GLAMOUNT</span> negatif.</td></tr>
+              <tr><td>VENDOR_NO</td><td><span class="pill pill--teal pill--xs">Opsional</span></td><td>Jika terisi, tag <span class="mono">&lt;VENDORNO&gt;</span> muncul tepat setelah <span class="mono">&lt;GLAMOUNT&gt;</span>. Jika kosong, tag tidak dicetak.</td></tr>
+              <tr><td>Memo</td><td><span class="pill pill--teal pill--xs">Opsional</span></td><td>Keterangan per baris akun. Jika kosong, dicetak <span class="mono">&lt;DESCRIPTION/&gt;</span>.</td></tr>
+              <tr><td>CURRENCY</td><td><span class="pill pill--teal pill--xs">Opsional</span></td><td>Kode 3 huruf seperti <span class="mono">IDR</span> atau <span class="mono">USD</span>. Jika kosong, dicetak <span class="mono">&lt;CURRENCYNAME/&gt;</span>.</td></tr>
+              <tr><td>Nilai Tukar</td><td><span class="pill pill--teal pill--xs">Opsional</span></td><td>Default <span class="mono">1</span>. Untuk valas, <span class="mono">PRIMEAMOUNT = GLAMOUNT ÷ RATE</span>.</td></tr>
             </tbody>
           </table>
         </div>
-        <p class="guide__note">Kolom tambahan <span class="mono">CUSTOMER_NO</span> boleh ditambahkan secara manual di kolom K; jika terisi, tag <span class="mono">&lt;CUSTOMERNO&gt;</span> dicetak setelah <span class="mono">&lt;GLAMOUNT&gt;</span> (atau setelah <span class="mono">&lt;VENDORNO&gt;</span>). Header lain di luar daftar resmi ditolak saat upload.</p>
+        <p class="guide__note">Kolom tambahan <span class="mono">CUSTOMER_NO</span> boleh ditambahkan secara manual di kolom K; jika terisi, tag <span class="mono">&lt;CUSTOMERNO&gt;</span> dicetak setelah <span class="mono">&lt;GLAMOUNT&gt;</span> (atau setelah <span class="mono">&lt;VENDORNO&gt;</span>). Header lama (<span class="mono">JV_NUMBER</span>, <span class="mono">TRANS_DATE</span>, <span class="mono">TRANS_DESCRIPTION</span>, <span class="mono">GL_ACCOUNT</span>, <span class="mono">LINE_DESCRIPTION</span>, <span class="mono">RATE</span>) tetap dikenali sebagai alias untuk kompatibilitas template lama. Header lain di luar daftar resmi ditolak saat upload.</p>
+        <p class="guide__note"><strong>Tips Account No.:</strong> gunakan template resmi agar kolom <span class="mono">Account No.</span> sudah berformat Text (<span class="mono">@</span>). Jika menempel dari sumber lain, awali dengan apostrof (<span class="mono">'</span>) atau atur format sel ke Text sebelum mengetik agar <span class="mono">0101</span> tidak menjadi <span class="mono">101</span>, <span class="mono">1-1001</span> tidak berubah menjadi tanggal, dan <span class="mono">1101.01</span> tidak berubah menjadi <span class="mono">1101.010000</span>.</p>
       </section>
 
       <section class="guide__section">
         <h3>3. Aturan verifikasi</h3>
         <div class="guide-grid">
-          <div class="guide-card"><strong>Keseimbangan per JV</strong><p>Setiap <span class="mono">JV_NUMBER</span> wajib memiliki minimal 2 baris akun (debit dan kredit) dengan total debit = total kredit, hingga ketelitian 2 desimal.</p></div>
+          <div class="guide-card"><strong>Keseimbangan per JV</strong><p>Setiap <span class="mono">Voucher No.</span> wajib memiliki minimal 2 baris akun (debit dan kredit) dengan total debit = total kredit, hingga ketelitian 2 desimal.</p></div>
           <div class="guide-card"><strong>Nilai &amp; mata uang</strong><p>DEBIT dan CREDIT harus ≥ 0 dan hanya salah satu yang bernilai &gt; 0. Format <span class="mono">43.944.900</span>, <span class="mono">43,944,900.00</span>, dan <span class="mono">43944900</span> dikenali.</p></div>
           <div class="guide-card"><strong>Jika ada error</strong><p>Ekspor dikunci total selama masih ada error. Tidak ada opsi untuk melewati JV bermasalah; perbaiki semua error lalu jalankan verifikasi ulang.</p></div>
           <div class="guide-card"><strong>Pemecahan batch</strong><p>XML dipecah setiap <em>Maks. JV per File</em> dengan nama <span class="mono">batch_001.xml</span>, <span class="mono">batch_002.xml</span>, dst., lalu dikemas ke satu arsip ZIP.</p></div>
@@ -954,7 +955,7 @@
           <li>Gunakan <strong>XLSX</strong> dari template resmi dengan satu sheet <span class="mono">JURNAL</span>; hindari rumus yang belum memiliki nilai tersimpan.</li>
           <li>Untuk 200.000–500.000+ baris, biarkan tab tetap terbuka sampai proses selesai. Pekerjaan berat berjalan di Web Worker sehingga antarmuka tetap responsif.</li>
           <li>Batch 1.000–2.500 JV per file biasanya aman untuk impor Accurate 5 Desktop. Mulai dari batch kecil untuk uji coba pertama.</li>
-          <li>Simpan kode akun dan <span class="mono">JV_NUMBER</span> sebagai teks agar nol di depan atau karakter khusus tidak berubah.</li>
+          <li>Simpan <span class="mono">Account No.</span> dan <span class="mono">Voucher No.</span> sebagai teks agar nol di depan atau karakter khusus tidak berubah.</li>
           <li>Pratinjau data dan XML dimuat bertahap otomatis saat area pratinjau digulir; tombol “Muat semua baris” / “Muat semua XML” tetap tersedia bila diperlukan.</li>
         </ul>
       </section>
@@ -981,7 +982,7 @@
       </div>
       <div class="table-scroll error-table-wrap">
         <table class="data-table error-table">
-          <thead><tr><th>Baris</th><th>JV_NUMBER</th><th>Kolom</th><th>Sel</th><th>Masalah</th></tr></thead>
+          <thead><tr><th>Baris</th><th>Voucher No.</th><th>Kolom</th><th>Sel</th><th>Masalah</th></tr></thead>
           <tbody id="errorTableBody"></tbody>
         </table>
       </div>

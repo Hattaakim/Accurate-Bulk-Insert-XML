@@ -33,6 +33,40 @@
 
   var OPTIONAL_COLUMNS = ['VENDOR_NO', 'CUSTOMER_NO', 'LINE_DESCRIPTION', 'CURRENCY', 'RATE'];
 
+  // Accurate-style labels used by the UI, validation messages, and Excel template.
+  // Internal field keys stay stable so XML generation and legacy templates keep working.
+  var COLUMN_LABELS = Object.freeze({
+    JV_NUMBER: 'Voucher No.',
+    TRANS_DATE: 'Date',
+    TRANS_DESCRIPTION: 'Description',
+    GL_ACCOUNT: 'Account No.',
+    DEBIT: 'DEBIT',
+    CREDIT: 'CREDIT',
+    VENDOR_NO: 'VENDOR_NO',
+    LINE_DESCRIPTION: 'Memo',
+    CURRENCY: 'CURRENCY',
+    RATE: 'Nilai Tukar',
+    CUSTOMER_NO: 'CUSTOMER_NO'
+  });
+
+  var TEMPLATE_HEADERS = COLUMNS.map(function (name) { return COLUMN_LABELS[name]; });
+
+  // Accepted normalized header tokens. New Accurate labels are canonical; old
+  // AkuratXML template headers remain accepted for backward compatibility.
+  var HEADER_ALIASES = {
+    JV_NUMBER: ['VOUCHER_NO', 'JV_NUMBER'],
+    TRANS_DATE: ['DATE', 'TRANS_DATE'],
+    TRANS_DESCRIPTION: ['DESCRIPTION', 'TRANS_DESCRIPTION'],
+    GL_ACCOUNT: ['ACCOUNT_NO', 'GL_ACCOUNT'],
+    DEBIT: ['DEBIT'],
+    CREDIT: ['CREDIT'],
+    VENDOR_NO: ['VENDOR_NO'],
+    LINE_DESCRIPTION: ['MEMO', 'LINE_DESCRIPTION'],
+    CURRENCY: ['CURRENCY'],
+    RATE: ['NILAI_TUKAR', 'RATE'],
+    CUSTOMER_NO: ['CUSTOMER_NO']
+  };
+
   var DEFAULTS = Object.freeze({
     branchCode: '257511105',
     eximId: '3',
@@ -98,54 +132,69 @@
       .replace(/[^A-Z0-9_]/g, '');
   }
 
+  function fieldLabel(field) {
+    if (field === 'JV') return COLUMN_LABELS.JV_NUMBER;
+    if (field === 'DEBIT/CREDIT') return 'DEBIT / CREDIT';
+    return COLUMN_LABELS[field] || String(field == null ? '' : field);
+  }
+
+  function matchHeaderField(normalized) {
+    if (!normalized) return null;
+    var fields = Object.keys(HEADER_ALIASES);
+    for (var i = 0; i < fields.length; i++) {
+      var field = fields[i];
+      if (HEADER_ALIASES[field].indexOf(normalized) >= 0) return field;
+    }
+    return null;
+  }
+
   /**
    * Strict template header validation. A valid AkuratXML template has all ten
-   * canonical columns, no duplicates, and only the optional CUSTOMER_NO extra.
+   * canonical columns (new Accurate labels or legacy headers), no duplicate
+   * canonical fields, and only the optional CUSTOMER_NO extra.
    */
   function validateTemplateHeaders(rawHeaders) {
-    var normalized = [];
     var raw = rawHeaders || [];
-    for (var i = 0; i < raw.length; i++) {
-      var n = normalizeHeader(raw[i]);
-      if (n) normalized.push(n);
-    }
-    var counts = {};
-    for (var c = 0; c < normalized.length; c++) {
-      counts[normalized[c]] = (counts[normalized[c]] || 0) + 1;
-    }
-    var missing = COLUMNS.filter(function (name) { return !counts[name]; });
-    var duplicates = Object.keys(counts).filter(function (name) { return counts[name] > 1; });
-    var allowed = COLUMNS.concat(['CUSTOMER_NO']);
-    var unknown = normalized.filter(function (name, index, arr) {
-      return allowed.indexOf(name) === -1 && arr.indexOf(name) === index;
-    });
     var mapped = mapHeaders(raw);
+    var missing = COLUMNS.filter(function (name) { return mapped.map[name] === undefined; });
+    var unknown = [];
+    for (var i = 0; i < raw.length; i++) {
+      var rawText = String(raw[i] == null ? '' : raw[i]).replace(/^\uFEFF/, '').trim();
+      var normalized = normalizeHeader(raw[i]);
+      if (!normalized) continue;
+      if (!matchHeaderField(normalized) && unknown.indexOf(rawText || normalized) === -1) {
+        unknown.push(rawText || normalized);
+      }
+    }
     return {
-      ok: missing.length === 0 && duplicates.length === 0 && unknown.length === 0,
-      missing: missing,
-      duplicates: duplicates,
+      ok: missing.length === 0 && mapped.duplicates.length === 0 && unknown.length === 0,
+      missing: missing.map(fieldLabel),
+      missingFields: missing,
+      duplicates: mapped.duplicates.map(fieldLabel),
+      duplicateFields: mapped.duplicates,
       unknown: unknown,
       map: mapped.map
     };
   }
 
   /**
-   * Map a raw header row to canonical column positions.
-   * Returns { map, missing, present, headerNames }.
+   * Map a raw header row to internal field positions.
+   * Returns { map, missing, duplicates, headerNames }.
    */
   function mapHeaders(rawHeaders) {
     var normalized = [];
-    for (var i = 0; i < rawHeaders.length; i++) normalized.push(normalizeHeader(rawHeaders[i]));
     var map = {};
-    for (var c = 0; c < COLUMNS.length; c++) {
-      var idx = normalized.indexOf(COLUMNS[c]);
-      if (idx >= 0) map[COLUMNS[c]] = idx;
+    var duplicates = [];
+    for (var i = 0; i < rawHeaders.length; i++) {
+      var token = normalizeHeader(rawHeaders[i]);
+      normalized.push(token);
+      var field = matchHeaderField(token);
+      if (!field) continue;
+      if (map[field] === undefined) map[field] = i;
+      else if (duplicates.indexOf(field) === -1) duplicates.push(field);
     }
-    // Optional customer column (not part of the default template, but accepted if added manually).
-    var customerIdx = normalized.indexOf('CUSTOMER_NO');
-    if (customerIdx >= 0) map.CUSTOMER_NO = customerIdx;
     var missing = REQUIRED_COLUMNS.filter(function (name) { return map[name] === undefined; });
-    return { map: map, missing: missing, headerNames: normalized };
+    return { map: map, missing: missing, duplicates: duplicates, headerNames: normalized };
   }
 
   function toText(value) {
@@ -261,20 +310,20 @@
   function parseRateValue(raw) {
     if (raw === null || raw === undefined) return { rate: 1, text: '1', error: null };
     if (typeof raw === 'number') {
-      if (!Number.isFinite(raw) || raw <= 0) return { rate: 1, text: '1', error: 'RATE harus berupa angka lebih besar dari 0.' };
+      if (!Number.isFinite(raw) || raw <= 0) return { rate: 1, text: '1', error: 'Nilai Tukar harus berupa angka lebih besar dari 0.' };
       return { rate: raw, text: formatDecimalText(raw), error: null };
     }
     var s = String(raw).trim();
     if (!s) return { rate: 1, text: '1', error: null };
     var normalized = normalizeDecimalString(s);
-    if (!normalized || normalized.negative) return { rate: 1, text: '1', error: 'RATE harus berupa angka lebih besar dari 0.' };
+    if (!normalized || normalized.negative) return { rate: 1, text: '1', error: 'Nilai Tukar harus berupa angka lebih besar dari 0.' };
     var rawValue = normalized.value;
     var parts = rawValue.split('.');
     var whole = parts[0].replace(/^0+(?=\d)/, '');
     var frac = (parts[1] || '').replace(/0+$/, '');
     var text = frac ? whole + '.' + frac : whole;
     var rate = Number(text);
-    if (!Number.isFinite(rate) || rate <= 0) return { rate: 1, text: '1', error: 'RATE harus berupa angka lebih besar dari 0.' };
+    if (!Number.isFinite(rate) || rate <= 0) return { rate: 1, text: '1', error: 'Nilai Tukar harus berupa angka lebih besar dari 0.' };
     return { rate: rate, text: text, error: null };
   }
 
@@ -336,13 +385,13 @@
    * Returns { iso, error }.
    */
   function parseDateValue(raw, date1904) {
-    if (raw === null || raw === undefined || raw === '') return { iso: null, error: 'TRANS_DATE wajib diisi.' };
+    if (raw === null || raw === undefined || raw === '') return { iso: null, error: 'Date wajib diisi.' };
     if (raw instanceof Date) {
-      if (isNaN(raw.getTime())) return { iso: null, error: 'Tanggal tidak valid.' };
+      if (isNaN(raw.getTime())) return { iso: null, error: 'Date tidak valid.' };
       return { iso: raw.getUTCFullYear() + '-' + pad2(raw.getUTCMonth() + 1) + '-' + pad2(raw.getUTCDate()), error: null };
     }
     if (typeof raw === 'number') {
-      if (!Number.isFinite(raw)) return { iso: null, error: 'Tanggal tidak valid.' };
+      if (!Number.isFinite(raw)) return { iso: null, error: 'Date tidak valid.' };
       // 20261201 typed as a number is treated as YYYYMMDD, otherwise Excel serial.
       if (Number.isInteger(raw) && raw >= 19000101 && raw <= 99991231) {
         var isoNum = makeIso(Math.floor(raw / 10000), Math.floor((raw % 10000) / 100), raw % 100);
@@ -350,34 +399,34 @@
       }
       var serialIso = serialToIso(raw, date1904);
       if (serialIso) return { iso: serialIso, error: null };
-      return { iso: null, error: 'Tanggal tidak valid. Gunakan format YYYY-MM-DD atau serial date Excel.' };
+      return { iso: null, error: 'Date tidak valid. Gunakan format YYYY-MM-DD atau serial date Excel.' };
     }
     var s = String(raw).trim();
-    if (!s) return { iso: null, error: 'TRANS_DATE wajib diisi.' };
+    if (!s) return { iso: null, error: 'Date wajib diisi.' };
 
     var m = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[ T].*)?$/.exec(s);
     if (m) {
       var iso = makeIso(Number(m[1]), Number(m[2]), Number(m[3]));
       if (iso) return { iso: iso, error: null };
-      return { iso: null, error: 'Tanggal tidak valid: "' + s + '".' };
+      return { iso: null, error: 'Date tidak valid: "' + s + '".' };
     }
     m = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/.exec(s);
     if (m) {
       // Day-first (Indonesian convention): 28/11/2026 -> 2026-11-28.
       var isoDmy = makeIso(Number(m[3]), Number(m[2]), Number(m[1]));
       if (isoDmy) return { iso: isoDmy, error: null };
-      return { iso: null, error: 'Tanggal tidak valid: "' + s + '".' };
+      return { iso: null, error: 'Date tidak valid: "' + s + '".' };
     }
     if (/^\d{8}$/.test(s)) {
       var isoCompact = makeIso(Number(s.slice(0, 4)), Number(s.slice(4, 6)), Number(s.slice(6, 8)));
       if (isoCompact) return { iso: isoCompact, error: null };
-      return { iso: null, error: 'Tanggal tidak valid: "' + s + '".' };
+      return { iso: null, error: 'Date tidak valid: "' + s + '".' };
     }
     if (/^\d+(\.\d+)?$/.test(s)) {
       var numericIso = serialToIso(Number(s), date1904);
       if (numericIso) return { iso: numericIso, error: null };
     }
-    return { iso: null, error: 'Format tanggal tidak dikenali: "' + s + '". Gunakan YYYY-MM-DD atau serial date Excel.' };
+    return { iso: null, error: 'Format Date tidak dikenali: "' + s + '". Gunakan YYYY-MM-DD atau serial date Excel.' };
   }
 
   /* ------------------------------------------------------------------ */
@@ -459,25 +508,25 @@
     var rowErrors = [];
     function addErr(field, message) { rowErrors.push([field, message]); }
 
-    if (!jv) addErr('JV_NUMBER', 'JV_NUMBER wajib diisi.');
+    if (!jv) addErr('JV_NUMBER', 'Voucher No. wajib diisi.');
     else {
-      if (hasIllegalXmlChars(jv)) addErr('JV_NUMBER', 'JV_NUMBER mengandung karakter kontrol yang tidak diizinkan XML.');
-      if (jv.length > 200) addErr('JV_NUMBER', 'JV_NUMBER terlalu panjang (maksimal 200 karakter).');
+      if (hasIllegalXmlChars(jv)) addErr('JV_NUMBER', 'Voucher No. mengandung karakter kontrol yang tidak diizinkan XML.');
+      if (jv.length > 200) addErr('JV_NUMBER', 'Voucher No. terlalu panjang (maksimal 200 karakter).');
     }
 
     var dateRes = parseDateValue(dateRaw, ds.date1904);
     if (dateRes.error) addErr('TRANS_DATE', dateRes.error);
 
-    if (!desc) addErr('TRANS_DESCRIPTION', 'TRANS_DESCRIPTION wajib diisi.');
+    if (!desc) addErr('TRANS_DESCRIPTION', 'Description wajib diisi.');
     else {
-      if (hasIllegalXmlChars(desc)) addErr('TRANS_DESCRIPTION', 'TRANS_DESCRIPTION mengandung karakter kontrol yang tidak diizinkan XML.');
-      if (desc.length > 1000) addErr('TRANS_DESCRIPTION', 'TRANS_DESCRIPTION terlalu panjang (maksimal 1.000 karakter).');
+      if (hasIllegalXmlChars(desc)) addErr('TRANS_DESCRIPTION', 'Description mengandung karakter kontrol yang tidak diizinkan XML.');
+      if (desc.length > 1000) addErr('TRANS_DESCRIPTION', 'Description terlalu panjang (maksimal 1.000 karakter).');
     }
 
-    if (!account) addErr('GL_ACCOUNT', 'GL_ACCOUNT wajib diisi.');
-    else if (hasIllegalXmlChars(account)) addErr('GL_ACCOUNT', 'GL_ACCOUNT mengandung karakter kontrol yang tidak diizinkan XML.');
+    if (!account) addErr('GL_ACCOUNT', 'Account No. wajib diisi.');
+    else if (hasIllegalXmlChars(account)) addErr('GL_ACCOUNT', 'Account No. mengandung karakter kontrol yang tidak diizinkan XML.');
     else if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(account)) {
-      addErr('GL_ACCOUNT', 'GL_ACCOUNT tidak valid. Gunakan huruf, angka, titik, garis bawah, atau tanda hubung (contoh 1000.03.02).');
+      addErr('GL_ACCOUNT', 'Account No. tidak valid. Gunakan huruf, angka, titik, garis bawah, atau tanda hubung (contoh 0101, 1-1001, atau 1000.03.02).');
     }
 
     var debitRes = parseAmountValue(debitRaw);
@@ -506,7 +555,7 @@
     var textChecks = [
       ['VENDOR_NO', vendor, 100, 'VENDOR_NO'],
       ['CUSTOMER_NO', customer, 100, 'CUSTOMER_NO'],
-      ['LINE_DESCRIPTION', lineDesc, 500, 'LINE_DESCRIPTION']
+      ['LINE_DESCRIPTION', lineDesc, 500, 'Memo']
     ];
     for (var t = 0; t < textChecks.length; t++) {
       var check = textChecks[t];
@@ -524,6 +573,7 @@
 
     var rateRes = parseRateValue(rateRaw);
     if (rateRes.error) addErr('RATE', rateRes.error);
+    // Keep internal field keys stable; user-facing messages use Accurate labels.
 
     // Totals always reflect parsed numeric cells, even when another column is invalid.
     if (amount > 0) ds.totalDebit += amount;
@@ -593,7 +643,7 @@
           group.date = dateRes.iso;
           group.dateSet = true;
         } else if (group.date !== dateRes.iso) {
-          addErr('TRANS_DATE', 'Tanggal berbeda dengan baris lain pada JV ' + jv + ' (seharusnya ' + group.date + ').');
+          addErr('TRANS_DATE', 'Date berbeda dengan baris lain pada Voucher No. ' + jv + ' (seharusnya ' + group.date + ').');
         }
       }
       if (desc) {
@@ -601,7 +651,7 @@
           group.desc = desc;
           group.descSet = true;
         } else if (group.desc !== desc) {
-          addErr('TRANS_DESCRIPTION', 'TRANS_DESCRIPTION berbeda dengan baris lain pada JV ' + jv + '.');
+          addErr('TRANS_DESCRIPTION', 'Description berbeda dengan baris lain pada Voucher No. ' + jv + '.');
         }
       }
     }
@@ -1227,11 +1277,16 @@
     COLUMNS: COLUMNS,
     REQUIRED_COLUMNS: REQUIRED_COLUMNS,
     OPTIONAL_COLUMNS: OPTIONAL_COLUMNS,
+    COLUMN_LABELS: COLUMN_LABELS,
+    TEMPLATE_HEADERS: TEMPLATE_HEADERS,
+    HEADER_ALIASES: HEADER_ALIASES,
     DEFAULTS: DEFAULTS,
     ERROR_LIMIT: ERROR_LIMIT,
     XML_DECLARATION: XML_DECLARATION,
     XML_FOOTER: XML_FOOTER,
     normalizeHeader: normalizeHeader,
+    fieldLabel: fieldLabel,
+    matchHeaderField: matchHeaderField,
     validateTemplateHeaders: validateTemplateHeaders,
     hasIllegalXmlChars: hasIllegalXmlChars,
     isBlankRow: isBlankRow,
