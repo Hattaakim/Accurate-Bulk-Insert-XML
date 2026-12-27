@@ -185,6 +185,7 @@
         skyAccent: !!settings.skyAccent,
         accentBag: accentBag,
         lastAccent: settings.lastAccent || accent,
+        transactionsPerPage: Number(settings.transactionsPerPage) || 5,
         updatedAt: updatedAt
       },
       updatedAt: updatedAt
@@ -256,6 +257,7 @@
       defaultBranchId: defaultId,
       branchCode: defaultBranch.code,
       branchName: defaultBranch.name,
+      transactionsPerPage: Number(app.transactionsPerPage) || 5,
       updatedAt: Math.max(app.updatedAt || 0, branch.updatedAt || 0, identities.updatedAt || 0)
     };
   }

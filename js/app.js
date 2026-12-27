@@ -57,10 +57,18 @@
     definitionStatusText: $('definitionStatusText'), definitionStatusPill: $('definitionStatusPill'),
     definitionErrors: $('definitionErrors'), accountLivePanel: $('accountLivePanel'),
     accountLiveMeta: $('accountLiveMeta'), accountLiveBody: $('accountLiveBody'),
+    accountLiveDialog: $('accountLiveDialog'), accountLiveError: $('accountLiveError'),
+    accountReportDialog: $('accountReportDialog'), accountReportMeta: $('accountReportMeta'),
+    accountReportFeedback: $('accountReportFeedback'), accountReportError: $('accountReportError'),
+    downloadAccountReportExcelBtn: $('downloadAccountReportExcelBtn'),
+    downloadAccountReportPdfBtn: $('downloadAccountReportPdfBtn'),
     bulkSetPanel: $('bulkSetPanel'), bulkCompositionSelect: $('bulkCompositionSelect'),
     bulkSetSlots: $('bulkSetSlots'), bulkSetSummary: $('bulkSetSummary'), bulkApplyBtn: $('bulkApplyBtn'),
     definitionGroupsMeta: $('definitionGroupsMeta'), definitionGroups: $('definitionGroups'),
-    definitionMore: $('definitionMore'), definitionLoadMoreBtn: $('definitionLoadMoreBtn'),
+    definitionEmpty: $('definitionEmpty'), definitionPager: $('definitionPager'),
+    definitionPageInfo: $('definitionPageInfo'), definitionPagerNav: $('definitionPagerNav'),
+    definitionPrevBtn: $('definitionPrevBtn'), definitionNextBtn: $('definitionNextBtn'),
+    definitionPageIndicator: $('definitionPageIndicator'),
     accountNameOptions: $('accountNameOptions'),
 
     validationPanel: $('validationPanel'), validationRing: $('validationRing'),
@@ -114,6 +122,7 @@
     accentSwatches: $('accentSwatches'), accentCurrentDot: $('accentCurrentDot'), accentCurrentHex: $('accentCurrentHex'),
     palettePreview: $('palettePreview'),
     settingAccentColor: $('settingAccentColor'), settingSkyAccent: $('settingSkyAccent'), skyDescription: $('skyDescription'),
+    settingTransactionsPerPage: $('settingTransactionsPerPage'), settingPageSizePill: $('settingPageSizePill'),
     themeRadios: document.querySelectorAll('input[name="themeMode"]'), themeModeGroup: $('themeModeGroup'),
     themeModeLock: $('themeModeLock'), themeModeHint: $('themeModeHint'),
     refreshIdbBtn: $('refreshIdbBtn'), idbMeta: $('idbMeta'), idbSummary: $('idbSummary'), idbTree: $('idbTree'),
@@ -169,6 +178,8 @@
   var PALETTE_WIDGET_LABELS = ['Konfigurasi', 'Unggah', 'Ringkasan', 'Pratinjau', 'Ekspor', 'Log', 'Pengaturan', 'Cabang'];
   var DEFAULT_BRANCH_ID = 'branch-default';
   var DEFAULT_BRANCH_CODE = Core ? Core.DEFAULTS.branchCode : '257511105';
+  var TRANSACTIONS_PER_PAGE_OPTIONS = [5, 10, 20, 50];
+  var DEFAULT_TRANSACTIONS_PER_PAGE = 5;
 
   // Internal direct-input rows keep 11 slots for worker/XML compatibility;
   // slot 3 (GL_ACCOUNT) is hidden and filled from the account definition UI.
@@ -223,7 +234,7 @@
       assignments: {},
       entryText: {},
       lineByRow: {},
-      visibleGroups: 40,
+      page: 1,
       bulkKey: '',
       bulkSlots: {},
       staleSummary: false
@@ -244,7 +255,8 @@
       branches: [makeDefaultBranch()],
       defaultBranchId: DEFAULT_BRANCH_ID,
       branchCode: DEFAULT_BRANCH_CODE,
-      branchName: ''
+      branchName: '',
+      transactionsPerPage: DEFAULT_TRANSACTIONS_PER_PAGE
     };
   }
 
@@ -285,7 +297,7 @@
     validationRunId: 0,
     pendingStagedRequests: {},
     stagedRowsReqId: 0,
-    accountLiveOpen: true,
+    accountReportBusy: false,
     accountCatalog: makeEmptyCatalog(),
     definitions: makeEmptyDefinitions(),
     directRows: [],
@@ -1839,8 +1851,12 @@
     }
     if (dom.accountCard) dom.accountCard.hidden = true;
     if (dom.definitionGroups) dom.definitionGroups.innerHTML = '';
+    if (dom.definitionEmpty) dom.definitionEmpty.hidden = true;
+    if (dom.definitionPager) dom.definitionPager.hidden = true;
     if (dom.definitionErrors) { dom.definitionErrors.hidden = true; dom.definitionErrors.innerHTML = ''; }
     if (dom.accountLiveBody) dom.accountLiveBody.innerHTML = '';
+    if (dom.accountLiveDialog && dom.accountLiveDialog.open) dom.accountLiveDialog.close();
+    if (dom.accountReportDialog && dom.accountReportDialog.open) dom.accountReportDialog.close();
     if (dom.bulkSetSlots) dom.bulkSetSlots.innerHTML = '';
     if (dom.bulkCompositionSelect) dom.bulkCompositionSelect.innerHTML = '';
     updateApplyState();
@@ -1915,7 +1931,7 @@
       state.definitions = makeEmptyDefinitions();
       state.definitions.applied = true;
       state.definitions.data = data;
-      state.definitions.visibleGroups = 40;
+      state.definitions.page = 1;
       for (var g = 0; g < data.groups.length; g++) {
         for (var r = 0; r < data.groups[g].rows.length; r++) {
           var line = data.groups[g].rows[r];
@@ -1925,7 +1941,6 @@
         }
       }
       if (state.summary) invalidateValidatedForEdit();
-      state.accountLiveOpen = true;
       if (dom.accountCard) dom.accountCard.hidden = false;
       if (dom.accountFeedback) { dom.accountFeedback.hidden = true; dom.accountFeedback.textContent = ''; }
       refreshAccountCatalogUI();
@@ -2244,15 +2259,51 @@
     updateBulkSummary();
   }
 
+  function effectiveTransactionsPerPage() {
+    var raw = state.settings ? Number(state.settings.transactionsPerPage) : NaN;
+    return TRANSACTIONS_PER_PAGE_OPTIONS.indexOf(raw) !== -1 ? raw : DEFAULT_TRANSACTIONS_PER_PAGE;
+  }
+
+  function definitionPageCount() {
+    var groups = state.definitions.applied && state.definitions.data ? (state.definitions.data.groups || []) : [];
+    return Math.max(1, Math.ceil(groups.length / effectiveTransactionsPerPage()));
+  }
+
+  function updateDefinitionPagerButtons() {
+    var page = Math.min(Math.max(1, Number(state.definitions.page) || 1), definitionPageCount());
+    if (dom.definitionPrevBtn) dom.definitionPrevBtn.disabled = state.busy || page <= 1;
+    if (dom.definitionNextBtn) dom.definitionNextBtn.disabled = state.busy || page >= definitionPageCount();
+  }
+
   function renderDefinitionGroups() {
     if (!dom.definitionGroups) return;
     dom.definitionGroups.innerHTML = '';
-    if (!state.definitions.applied || !state.definitions.data) return;
+    if (!state.definitions.applied || !state.definitions.data) {
+      if (dom.definitionEmpty) dom.definitionEmpty.hidden = true;
+      if (dom.definitionPager) dom.definitionPager.hidden = true;
+      updateDefinitionPagerButtons();
+      return;
+    }
     var groups = state.definitions.data.groups || [];
-    var limit = Math.min(groups.length, state.definitions.visibleGroups || 40);
+    var total = groups.length;
+    if (!total) {
+      if (dom.definitionEmpty) dom.definitionEmpty.hidden = false;
+      if (dom.definitionPager) dom.definitionPager.hidden = true;
+      updateDefinitionPagerButtons();
+      return;
+    }
+    if (dom.definitionEmpty) dom.definitionEmpty.hidden = true;
+    if (dom.definitionPager) dom.definitionPager.hidden = false;
+
+    var pageSize = effectiveTransactionsPerPage();
+    var pages = Math.max(1, Math.ceil(total / pageSize));
+    var page = Math.min(Math.max(1, Number(state.definitions.page) || 1), pages);
+    state.definitions.page = page;
+    var startIndex = (page - 1) * pageSize;
+    var endIndex = Math.min(total, startIndex + pageSize);
     var defs = state.definitions;
     var frag = document.createDocumentFragment();
-    for (var gi = 0; gi < limit; gi++) {
+    for (var gi = startIndex; gi < endIndex; gi++) {
       var grp = groups[gi];
       var card = document.createElement('section');
       card.className = 'definition-group' + (grp.balanced ? '' : ' is-unbalanced');
@@ -2382,12 +2433,16 @@
       frag.appendChild(card);
     }
     dom.definitionGroups.appendChild(frag);
-    if (dom.definitionMore) {
-      dom.definitionMore.hidden = groups.length <= limit;
-      if (dom.definitionLoadMoreBtn) {
-        dom.definitionLoadMoreBtn.textContent = 'Muat lebih banyak transaksi (' + Core.formatInteger(groups.length - limit) + ' tersisa)';
-      }
+
+    if (dom.definitionPageInfo) {
+      dom.definitionPageInfo.textContent = 'Menampilkan ' + Core.formatInteger(startIndex + 1) + '–' +
+        Core.formatInteger(endIndex) + ' dari ' + Core.formatInteger(total) + ' transaksi';
     }
+    if (dom.definitionPagerNav) dom.definitionPagerNav.hidden = false;
+    if (dom.definitionPageIndicator) dom.definitionPageIndicator.textContent = 'Halaman ' + page + ' / ' + pages;
+    if (dom.definitionPrevBtn) dom.definitionPrevBtn.hidden = total <= pageSize;
+    if (dom.definitionNextBtn) dom.definitionNextBtn.hidden = total <= pageSize;
+    updateDefinitionPagerButtons();
   }
 
   function handleDefinitionInput(event) {
@@ -2433,185 +2488,540 @@
 
   function renderAccountLive() {
     if (!dom.accountLivePanel || !dom.accountLiveBody) return;
-    var open = !!state.accountLiveOpen;
-    dom.accountLivePanel.hidden = !open;
-    if (dom.accountBalanceBtn) {
-      dom.accountBalanceBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
-      var span = dom.accountBalanceBtn.querySelector('span');
-      if (span) span.textContent = open ? 'Tutup Saldo Live' : 'Lihat Saldo Live';
-    }
-    if (!open || !state.definitions.applied) return;
-    var defs = state.definitions;
-    var accounts = activeAccounts();
-    var entries = [];
-    var groups = defs.data ? (defs.data.groups || []) : [];
-    for (var g = 0; g < groups.length; g++) {
-      for (var i = 0; i < groups[g].rows.length; i++) {
-        var line = groups[g].rows[i];
-        var asg = defs.assignments[String(line.rowNumber)];
-        if (!asg) continue;
-        entries.push({
-          accountNo: asg.accountNo,
-          debitCents: line.debitCents || 0,
-          creditCents: line.creditCents || 0
-        });
-      }
-    }
-    var balances = Core.computeAccountBalances(accounts, entries);
-    if (dom.accountLiveMeta) {
-      dom.accountLiveMeta.textContent = activeAccountLabel() + ' · ' + Core.formatInteger(accounts.length) + ' akun · ' +
-        Core.formatInteger(entries.length) + ' baris terpetakan · Total Debit ' + Core.formatMoneyIdr(balances.totals.debitCents) +
-        ' · Total Kredit ' + Core.formatMoneyIdr(balances.totals.creditCents) +
-        ' · Saldo Akhir ' + Core.formatSignedMoneyIdr(balances.totals.balanceCents);
-    }
-    dom.accountLiveBody.innerHTML = '';
-    var frag = document.createDocumentFragment();
-    for (var gi = 0; gi < balances.groups.length; gi++) {
-      var grp = balances.groups[gi];
-      var typeRow = document.createElement('tr');
-      typeRow.className = 'account-live-type';
-      var typeCell = document.createElement('td');
-      typeCell.colSpan = 5;
-      typeCell.textContent = grp.type + ' · ' + Core.formatInteger(grp.accounts.length) + ' akun';
-      typeRow.appendChild(typeCell);
-      frag.appendChild(typeRow);
-      for (var ai = 0; ai < grp.accounts.length; ai++) {
-        var acc = grp.accounts[ai];
-        var tr = document.createElement('tr');
-        if (acc.lines > 0) tr.className = 'is-used';
-        var cells = [
-          acc.no,
-          acc.name,
-          Core.formatMoneyIdr(acc.debitCents),
-          Core.formatMoneyIdr(acc.creditCents),
-          Core.formatSignedMoneyIdr(acc.balanceCents)
-        ];
-        for (var ci = 0; ci < cells.length; ci++) {
-          var td = document.createElement('td');
-          td.textContent = cells[ci];
-          if (ci === 0) td.className = 'mono';
-          if (ci >= 2) td.className = (td.className ? td.className + ' ' : '') + 'num mono';
-          if ((ci === 2 && !acc.debitCents) || (ci === 3 && !acc.creditCents)) td.classList.add('cell-zero');
-          tr.appendChild(td);
-        }
-        frag.appendChild(tr);
-      }
-    }
-    dom.accountLiveBody.appendChild(frag);
-  }
-
-  function downloadAccountReport() {
-    if (typeof XLSX === 'undefined') {
-      showToast('Library Excel belum termuat. Coba muat ulang halaman.');
+    if (!dom.accountLiveDialog || !dom.accountLiveDialog.open) return;
+    if (dom.accountLiveError) { dom.accountLiveError.hidden = true; dom.accountLiveError.textContent = ''; }
+    if (!state.definitions.applied) {
+      dom.accountLiveBody.innerHTML = '';
       return;
     }
     try {
       var defs = state.definitions;
       var accounts = activeAccounts();
       var entries = [];
-      if (defs.applied && defs.data) {
-        var groups = defs.data.groups || [];
-        for (var g = 0; g < groups.length; g++) {
-          for (var i = 0; i < groups[g].rows.length; i++) {
-            var line = groups[g].rows[i];
-            var asg = defs.assignments[String(line.rowNumber)];
-            if (!asg) continue;
-            entries.push({ accountNo: asg.accountNo, debitCents: line.debitCents || 0, creditCents: line.creditCents || 0 });
-          }
+      var groups = defs.data ? (defs.data.groups || []) : [];
+      for (var g = 0; g < groups.length; g++) {
+        for (var i = 0; i < groups[g].rows.length; i++) {
+          var line = groups[g].rows[i];
+          var asg = defs.assignments[String(line.rowNumber)];
+          if (!asg) continue;
+          entries.push({
+            accountNo: asg.accountNo,
+            debitCents: line.debitCents || 0,
+            creditCents: line.creditCents || 0
+          });
         }
       }
       var balances = Core.computeAccountBalances(accounts, entries);
-      var stats = getDefinitionStats();
-      var rows = [['No. Akun', 'Nama Akun', 'Tipe Induk', 'Saldo Awal', 'Debit', 'Kredit', 'Saldo Akhir', 'Baris Terpetakan', 'Sumber']];
-      var sourceLabel = activeAccountLabel();
-      for (var a = 0; a < balances.accounts.length; a++) {
-        var acc = balances.accounts[a];
-        rows.push([
-          acc.no,
-          acc.name,
-          acc.type,
-          acc.openingBalanceCents / 100,
-          acc.debitCents / 100,
-          acc.creditCents / 100,
-          acc.balanceCents / 100,
-          acc.lines,
-          sourceLabel
-        ]);
+      if (dom.accountLiveMeta) {
+        dom.accountLiveMeta.textContent = activeAccountLabel() + ' · ' + Core.formatInteger(accounts.length) + ' akun · ' +
+          Core.formatInteger(entries.length) + ' baris terpetakan · Total Debit ' + Core.formatMoneyIdr(balances.totals.debitCents) +
+          ' · Total Kredit ' + Core.formatMoneyIdr(balances.totals.creditCents) +
+          ' · Saldo Akhir ' + Core.formatSignedMoneyIdr(balances.totals.balanceCents);
       }
-      rows.push([
-        'TOTAL', '', '', balances.totals.openingBalanceCents / 100,
-        balances.totals.debitCents / 100, balances.totals.creditCents / 100,
-        balances.totals.balanceCents / 100, entries.length, ''
-      ]);
-      var ws = XLSX.utils.aoa_to_sheet(rows);
-      ws['!cols'] = [{ wch: 14 }, { wch: 34 }, { wch: 28 }, { wch: 16 }, { wch: 16 }, { wch: 16 }, { wch: 18 }, { wch: 15 }, { wch: 42 }];
-      for (var r = 1; r < rows.length; r++) {
-        for (var c = 3; c <= 6; c++) {
-          var addr = XLSX.utils.encode_cell({ r: r, c: c });
-          if (ws[addr] && ws[addr].t === 'n') ws[addr].z = '#,##0.00';
-        }
-      }
-      var summary = [
-        ['LAPORAN DAFTAR AKUN & SALDO AKHIR'],
-        ['Sumber daftar akun', activeAccountLabel()],
-        ['Nama file unggahan', state.accountCatalog.activeSource === 'user' ? state.accountCatalog.userFileName : 'Default Akun Ind.xls'],
-        ['Waktu laporan', new Date().toLocaleString('id-ID')],
-        ['Jumlah akun aktif', accounts.length],
-        ['Status definisi', stats.complete ? 'Lengkap' : (stats.assigned + ' / ' + stats.total + ' baris')],
-        ['Total Debit', balances.totals.debitCents / 100],
-        ['Total Kredit', balances.totals.creditCents / 100],
-        ['Total Saldo Akhir', balances.totals.balanceCents / 100],
-        [],
-        ['Catatan', 'Saldo default selalu 0. Saldo upload dibaca dari kolom Saldo/Saldo Akhir file ekspor Accurate 5. Saldo Akhir = Saldo Awal + Debit - Kredit.']
-      ];
-      var wsSummary = XLSX.utils.aoa_to_sheet(summary);
-      wsSummary['!cols'] = [{ wch: 28 }, { wch: 80 }];
-      [6, 7, 8].forEach(function (rowIdx) {
-        var cellAddr = XLSX.utils.encode_cell({ r: rowIdx, c: 1 });
-        if (wsSummary[cellAddr] && wsSummary[cellAddr].t === 'n') wsSummary[cellAddr].z = '#,##0.00';
-      });
-      var typeRows = [['Tipe Induk', 'Jumlah Akun', 'Saldo Awal', 'Debit', 'Kredit', 'Saldo Akhir']];
-      var typeOpening = 0;
+      dom.accountLiveBody.innerHTML = '';
+      var frag = document.createDocumentFragment();
       for (var gi = 0; gi < balances.groups.length; gi++) {
         var grp = balances.groups[gi];
-        var groupOpening = 0;
-        for (var ga = 0; ga < grp.accounts.length; ga++) {
-          groupOpening += grp.accounts[ga].openingBalanceCents;
+        var typeRow = document.createElement('tr');
+        typeRow.className = 'account-live-type';
+        var typeCell = document.createElement('td');
+        typeCell.colSpan = 5;
+        typeCell.textContent = grp.type + ' · ' + Core.formatInteger(grp.accounts.length) + ' akun';
+        typeRow.appendChild(typeCell);
+        frag.appendChild(typeRow);
+        for (var ai = 0; ai < grp.accounts.length; ai++) {
+          var acc = grp.accounts[ai];
+          var tr = document.createElement('tr');
+          if (acc.lines > 0) tr.className = 'is-used';
+          var cells = [
+            acc.no,
+            acc.name,
+            Core.formatMoneyIdr(acc.debitCents),
+            Core.formatMoneyIdr(acc.creditCents),
+            Core.formatSignedMoneyIdr(acc.balanceCents)
+          ];
+          for (var ci = 0; ci < cells.length; ci++) {
+            var td = document.createElement('td');
+            td.textContent = cells[ci];
+            if (ci === 0) td.className = 'mono';
+            if (ci >= 2) td.className = (td.className ? td.className + ' ' : '') + 'num mono';
+            if ((ci === 2 && !acc.debitCents) || (ci === 3 && !acc.creditCents)) td.classList.add('cell-zero');
+            tr.appendChild(td);
+          }
+          frag.appendChild(tr);
         }
-        typeOpening += groupOpening;
-        typeRows.push([
-          grp.type || 'Tanpa Tipe', grp.accounts.length,
-          groupOpening / 100, grp.debitCents / 100, grp.creditCents / 100, grp.balanceCents / 100
-        ]);
       }
-      typeRows.push([
-        'TOTAL', accounts.length, typeOpening / 100,
-        balances.totals.debitCents / 100, balances.totals.creditCents / 100, balances.totals.balanceCents / 100
-      ]);
-      var wsType = XLSX.utils.aoa_to_sheet(typeRows);
-      wsType['!cols'] = [{ wch: 34 }, { wch: 13 }, { wch: 16 }, { wch: 16 }, { wch: 16 }, { wch: 18 }];
-      for (var trIdx = 1; trIdx < typeRows.length; trIdx++) {
-        for (var tcIdx = 2; tcIdx <= 5; tcIdx++) {
-          var tAddr = XLSX.utils.encode_cell({ r: trIdx, c: tcIdx });
-          if (wsType[tAddr] && wsType[tAddr].t === 'n') wsType[tAddr].z = '#,##0.00';
-        }
-      }
-      var wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, 'Daftar Akun');
-      XLSX.utils.book_append_sheet(wb, wsType, 'Per Tipe Induk');
-      XLSX.utils.book_append_sheet(wb, wsSummary, 'Ringkasan');
-      var out = XLSX.write(wb, { bookType: 'xlsx', type: 'array', compression: true });
-      var blob = new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-      var url = URL.createObjectURL(blob);
-      var filename = 'Laporan_Daftar_Akun_' + nowStamp() + '.xlsx';
-      triggerDownload(url, filename);
-      setTimeout(function () { try { URL.revokeObjectURL(url); } catch (error) { /* ignore */ } }, 10000);
-      addLog('AKUN', 'Laporan daftar akun diunduh: ' + filename + ' (' + Core.formatInteger(accounts.length) + ' akun, ' +
-        Core.formatInteger(entries.length) + ' baris terpetakan).', 'ok');
-      showToast('Laporan daftar akun diunduh: ' + filename);
+      dom.accountLiveBody.appendChild(frag);
     } catch (error) {
-      addLog('ERROR', 'Gagal membuat laporan daftar akun: ' + (error && error.message ? error.message : String(error)), 'error');
+      var message = error && error.message ? error.message : String(error);
+      if (dom.accountLiveBody) dom.accountLiveBody.innerHTML = '';
+      if (dom.accountLiveError) {
+        dom.accountLiveError.hidden = false;
+        dom.accountLiveError.textContent = 'Gagal menghitung saldo live: ' + message;
+      }
+    }
+  }
+
+  function openAccountLiveDialog() {
+    if (!state.definitions.applied) {
+      showToast('Terapkan data terlebih dahulu untuk melihat saldo live.');
+      return;
+    }
+    if (!dom.accountLiveDialog) return;
+    if (dom.accountLiveError) { dom.accountLiveError.hidden = true; dom.accountLiveError.textContent = ''; }
+    openDialog(dom.accountLiveDialog);
+    if (dom.accountBalanceBtn) dom.accountBalanceBtn.setAttribute('aria-expanded', 'true');
+    renderAccountLive();
+  }
+
+  function accountReportData() {
+    var defs = state.definitions;
+    var accounts = activeAccounts();
+    var entries = [];
+    if (defs.applied && defs.data) {
+      var groups = defs.data.groups || [];
+      for (var g = 0; g < groups.length; g++) {
+        for (var i = 0; i < groups[g].rows.length; i++) {
+          var line = groups[g].rows[i];
+          var asg = defs.assignments[String(line.rowNumber)];
+          if (!asg) continue;
+          entries.push({ accountNo: asg.accountNo, debitCents: line.debitCents || 0, creditCents: line.creditCents || 0 });
+        }
+      }
+    }
+    return {
+      accounts: accounts,
+      entries: entries,
+      balances: Core.computeAccountBalances(accounts, entries),
+      stats: getDefinitionStats()
+    };
+  }
+
+  function updateAccountReportMeta() {
+    if (!dom.accountReportMeta) return;
+    var data = accountReportData();
+    var status = data.stats.complete
+      ? 'definisi lengkap'
+      : Core.formatInteger(data.stats.assigned) + ' / ' + Core.formatInteger(data.stats.total) + ' baris terpetakan';
+    dom.accountReportMeta.textContent = activeAccountLabel() + ' · ' + Core.formatInteger(data.accounts.length) +
+      ' akun · ' + status + ' · ' + Core.formatInteger(data.entries.length) + ' baris terpakai';
+  }
+
+  function clearAccountReportMessages() {
+    if (dom.accountReportFeedback) { dom.accountReportFeedback.hidden = true; dom.accountReportFeedback.textContent = ''; }
+    if (dom.accountReportError) { dom.accountReportError.hidden = true; dom.accountReportError.textContent = ''; }
+  }
+
+  function updateAccountReportBusyUI() {
+    var busy = state.accountReportBusy || '';
+    var buttons = [
+      { el: dom.downloadAccountReportExcelBtn, kind: 'excel' },
+      { el: dom.downloadAccountReportPdfBtn, kind: 'pdf' }
+    ];
+    buttons.forEach(function (item) {
+      if (!item.el) return;
+      var active = busy === item.kind;
+      item.el.disabled = !!busy;
+      item.el.classList.toggle('is-busy', active);
+      item.el.setAttribute('aria-busy', active ? 'true' : 'false');
+      var spinner = item.el.querySelector('.account-report-option__spinner');
+      if (spinner) spinner.hidden = !active;
+    });
+    if (dom.accountReportDialog) dom.accountReportDialog.setAttribute('aria-busy', busy ? 'true' : 'false');
+  }
+
+  function openAccountReportDialog() {
+    if (!dom.accountReportDialog) return;
+    updateAccountReportMeta();
+    clearAccountReportMessages();
+    updateAccountReportBusyUI();
+    openDialog(dom.accountReportDialog);
+  }
+
+  function buildAccountReportExcelBlob(data) {
+    var accounts = data.accounts;
+    var entries = data.entries;
+    var balances = data.balances;
+    var stats = data.stats;
+    var rows = [['No. Akun', 'Nama Akun', 'Tipe Induk', 'Saldo Awal', 'Debit', 'Kredit', 'Saldo Akhir', 'Baris Terpetakan', 'Sumber']];
+    var sourceLabel = activeAccountLabel();
+    for (var a = 0; a < balances.accounts.length; a++) {
+      var acc = balances.accounts[a];
+      rows.push([
+        acc.no,
+        acc.name,
+        acc.type,
+        acc.openingBalanceCents / 100,
+        acc.debitCents / 100,
+        acc.creditCents / 100,
+        acc.balanceCents / 100,
+        acc.lines,
+        sourceLabel
+      ]);
+    }
+    rows.push([
+      'TOTAL', '', '', balances.totals.openingBalanceCents / 100,
+      balances.totals.debitCents / 100, balances.totals.creditCents / 100,
+      balances.totals.balanceCents / 100, entries.length, ''
+    ]);
+    var ws = XLSX.utils.aoa_to_sheet(rows);
+    ws['!cols'] = [{ wch: 14 }, { wch: 34 }, { wch: 28 }, { wch: 16 }, { wch: 16 }, { wch: 16 }, { wch: 18 }, { wch: 15 }, { wch: 42 }];
+    for (var r = 1; r < rows.length; r++) {
+      for (var c = 3; c <= 6; c++) {
+        var addr = XLSX.utils.encode_cell({ r: r, c: c });
+        if (ws[addr] && ws[addr].t === 'n') ws[addr].z = '#,##0.00';
+      }
+    }
+    var summary = [
+      ['LAPORAN DAFTAR AKUN & SALDO AKHIR'],
+      ['Sumber daftar akun', activeAccountLabel()],
+      ['Nama file unggahan', state.accountCatalog.activeSource === 'user' ? state.accountCatalog.userFileName : 'Default Akun Ind.xls'],
+      ['Waktu laporan', new Date().toLocaleString('id-ID')],
+      ['Jumlah akun aktif', accounts.length],
+      ['Status definisi', stats.complete ? 'Lengkap' : (stats.assigned + ' / ' + stats.total + ' baris')],
+      ['Total Debit', balances.totals.debitCents / 100],
+      ['Total Kredit', balances.totals.creditCents / 100],
+      ['Total Saldo Akhir', balances.totals.balanceCents / 100],
+      [],
+      ['Catatan', 'Saldo default selalu 0. Saldo upload dibaca dari kolom Saldo/Saldo Akhir file ekspor Accurate 5. Saldo Akhir = Saldo Awal + Debit - Kredit.']
+    ];
+    var wsSummary = XLSX.utils.aoa_to_sheet(summary);
+    wsSummary['!cols'] = [{ wch: 28 }, { wch: 80 }];
+    [6, 7, 8].forEach(function (rowIdx) {
+      var cellAddr = XLSX.utils.encode_cell({ r: rowIdx, c: 1 });
+      if (wsSummary[cellAddr] && wsSummary[cellAddr].t === 'n') wsSummary[cellAddr].z = '#,##0.00';
+    });
+    var typeRows = [['Tipe Induk', 'Jumlah Akun', 'Saldo Awal', 'Debit', 'Kredit', 'Saldo Akhir']];
+    var typeOpening = 0;
+    for (var gi = 0; gi < balances.groups.length; gi++) {
+      var grp = balances.groups[gi];
+      var groupOpening = 0;
+      for (var ga = 0; ga < grp.accounts.length; ga++) {
+        groupOpening += grp.accounts[ga].openingBalanceCents;
+      }
+      typeOpening += groupOpening;
+      typeRows.push([
+        grp.type || 'Tanpa Tipe', grp.accounts.length,
+        groupOpening / 100, grp.debitCents / 100, grp.creditCents / 100, grp.balanceCents / 100
+      ]);
+    }
+    typeRows.push([
+      'TOTAL', accounts.length, typeOpening / 100,
+      balances.totals.debitCents / 100, balances.totals.creditCents / 100, balances.totals.balanceCents / 100
+    ]);
+    var wsType = XLSX.utils.aoa_to_sheet(typeRows);
+    wsType['!cols'] = [{ wch: 34 }, { wch: 13 }, { wch: 16 }, { wch: 16 }, { wch: 16 }, { wch: 18 }];
+    for (var trIdx = 1; trIdx < typeRows.length; trIdx++) {
+      for (var tcIdx = 2; tcIdx <= 5; tcIdx++) {
+        var tAddr = XLSX.utils.encode_cell({ r: trIdx, c: tcIdx });
+        if (wsType[tAddr] && wsType[tAddr].t === 'n') wsType[tAddr].z = '#,##0.00';
+      }
+    }
+    var wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Daftar Akun');
+    XLSX.utils.book_append_sheet(wb, wsType, 'Per Tipe Induk');
+    XLSX.utils.book_append_sheet(wb, wsSummary, 'Ringkasan');
+    var out = XLSX.write(wb, { bookType: 'xlsx', type: 'array', compression: true });
+    return {
+      blob: new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+      filename: 'Laporan_Daftar_Akun_' + nowStamp() + '.xlsx'
+    };
+  }
+
+  function buildAccountReportPdfBlob(data) {
+    var balances = data.balances;
+    var accounts = data.accounts;
+    var entries = data.entries;
+    var stats = data.stats;
+    var PAGE_W = 842;
+    var PAGE_H = 595;
+    var MARGIN = 32;
+    var CONTENT_W = PAGE_W - MARGIN * 2;
+    var FOOTER_LINE_TOP = PAGE_H - 30;
+    var CONTENT_BOTTOM = FOOTER_LINE_TOP - 10;
+    var COLORS = {
+      ink: [0.059, 0.090, 0.165],
+      muted: [0.392, 0.455, 0.545],
+      line: [0.886, 0.910, 0.941],
+      soft: [0.973, 0.980, 0.988],
+      white: [1, 1, 1]
+    };
+    var pages = [];
+    var page = null;
+    var generatedAt = new Date();
+
+    function newPage() {
+      page = { cmds: [] };
+      pages.push(page);
+      return page;
+    }
+    function add(cmd) { page.cmds.push(cmd); }
+    function setFill(kind) {
+      var c = COLORS[kind] || COLORS.ink;
+      add(c[0].toFixed(3) + ' ' + c[1].toFixed(3) + ' ' + c[2].toFixed(3) + ' rg');
+    }
+    function setStroke(kind) {
+      var c = COLORS[kind] || COLORS.line;
+      add(c[0].toFixed(3) + ' ' + c[1].toFixed(3) + ' ' + c[2].toFixed(3) + ' RG');
+    }
+    function addRect(x, top, w, h, kind) {
+      setFill(kind);
+      add(x.toFixed(2) + ' ' + (PAGE_H - top - h).toFixed(2) + ' ' + w.toFixed(2) + ' ' + h.toFixed(2) + ' re f');
+    }
+    function addLine(x1, top1, x2, top2, kind, width) {
+      setStroke(kind);
+      add((width || 0.5).toFixed(2) + ' w ' +
+        x1.toFixed(2) + ' ' + (PAGE_H - top1).toFixed(2) + ' m ' +
+        x2.toFixed(2) + ' ' + (PAGE_H - top2).toFixed(2) + ' l S');
+    }
+    function addText(text, x, top, size, bold, kind) {
+      var str = pdfEscape(text);
+      if (!str) return;
+      setFill(kind || 'ink');
+      var baseline = PAGE_H - (top + size * 0.85);
+      add('BT /' + (bold ? 'F2' : 'F1') + ' ' + size.toFixed(2) + ' Tf 1 0 0 1 ' +
+        x.toFixed(2) + ' ' + baseline.toFixed(2) + ' Tm (' + str + ') Tj ET');
+    }
+    function addTextRight(text, rightX, top, size, bold, kind) {
+      addText(text, rightX - pdfMeasure(text, size, bold), top, size, bold, kind);
+    }
+
+    var columns = [
+      { label: 'No. Akun', width: 72, align: 'left' },
+      { label: 'Nama Akun', width: 220, align: 'left' },
+      { label: 'Tipe Induk', width: 146, align: 'left' },
+      { label: 'Saldo Awal', width: 86, align: 'right' },
+      { label: 'Debit', width: 84, align: 'right' },
+      { label: 'Kredit', width: 84, align: 'right' },
+      { label: 'Saldo Akhir', width: 86, align: 'right' }
+    ];
+
+    function drawTableHeader(atTop) {
+      var h = 22;
+      addRect(MARGIN, atTop, CONTENT_W, h, 'ink');
+      var x = MARGIN;
+      for (var i = 0; i < columns.length; i++) {
+        if (columns[i].align === 'right') addTextRight(columns[i].label, x + columns[i].width - 4, atTop + 6, 8.2, true, 'white');
+        else addText(columns[i].label, x + 4, atTop + 6, 8.2, true, 'white');
+        x += columns[i].width;
+      }
+      return atTop + h;
+    }
+
+    function startContinuationPage() {
+      newPage();
+      addText('Laporan Daftar Akun & Saldo Akhir - lanjutan', MARGIN, 26, 10, true, 'ink');
+      addTextRight('Dibuat: ' + pdfDateTime(generatedAt), PAGE_W - MARGIN, 28, 8, false, 'muted');
+      return drawTableHeader(44);
+    }
+
+    newPage();
+    addText('Laporan Daftar Akun & Saldo Akhir', MARGIN, 28, 16, true, 'ink');
+    addText('AkuratXML - Accurate 5 Exim Builder', MARGIN, 49, 9, false, 'muted');
+    addTextRight('Dibuat: ' + pdfDateTime(generatedAt), PAGE_W - MARGIN, 31, 8.5, false, 'muted');
+    addLine(MARGIN, 66, PAGE_W - MARGIN, 66, 'line', 1);
+
+    var statusText = stats.complete
+      ? 'Lengkap'
+      : Core.formatInteger(stats.assigned) + ' / ' + Core.formatInteger(stats.total) + ' baris terpetakan';
+    var metaLines = [
+      'Sumber daftar akun: ' + activeAccountLabel(),
+      'Ringkasan: ' + Core.formatInteger(accounts.length) + ' akun | ' + Core.formatInteger(entries.length) + ' baris terpakai | Status definisi: ' + statusText,
+      'Total Saldo Awal: ' + Core.formatMoneyIdr(balances.totals.openingBalanceCents) +
+        ' | Total Debit: ' + Core.formatMoneyIdr(balances.totals.debitCents) +
+        ' | Total Kredit: ' + Core.formatMoneyIdr(balances.totals.creditCents) +
+        ' | Total Saldo Akhir: ' + Core.formatSignedMoneyIdr(balances.totals.balanceCents)
+    ];
+    var wrappedMeta = [];
+    for (var mi = 0; mi < metaLines.length; mi++) {
+      wrappedMeta = wrappedMeta.concat(pdfWrap(metaLines[mi], CONTENT_W - 20, 8.5, false));
+    }
+    var metaTop = 78;
+    var metaH = wrappedMeta.length * 11.5 + 16;
+    addRect(MARGIN, metaTop, CONTENT_W, metaH, 'soft');
+    setStroke('line');
+    add(MARGIN.toFixed(2) + ' ' + (PAGE_H - metaTop - metaH).toFixed(2) + ' ' +
+      CONTENT_W.toFixed(2) + ' ' + metaH.toFixed(2) + ' re S');
+    for (var ml = 0; ml < wrappedMeta.length; ml++) {
+      addText(wrappedMeta[ml], MARGIN + 10, metaTop + 8 + ml * 11.5, 8.5, false, 'ink');
+    }
+
+    var tableRows = [];
+    for (var gi = 0; gi < balances.groups.length; gi++) {
+      var grp = balances.groups[gi];
+      var groupOpening = 0;
+      for (var ga = 0; ga < grp.accounts.length; ga++) groupOpening += grp.accounts[ga].openingBalanceCents;
+      for (var ai = 0; ai < grp.accounts.length; ai++) {
+        var acc = grp.accounts[ai];
+        tableRows.push({
+          kind: 'account',
+          values: [
+            acc.no, acc.name, acc.type,
+            Core.formatMoneyIdr(acc.openingBalanceCents),
+            Core.formatMoneyIdr(acc.debitCents),
+            Core.formatMoneyIdr(acc.creditCents),
+            Core.formatSignedMoneyIdr(acc.balanceCents)
+          ]
+        });
+      }
+      tableRows.push({
+        kind: 'subtotal',
+        values: [
+          '', 'Subtotal ' + (grp.type || 'Tanpa Tipe'), '',
+          Core.formatMoneyIdr(groupOpening),
+          Core.formatMoneyIdr(grp.debitCents),
+          Core.formatMoneyIdr(grp.creditCents),
+          Core.formatSignedMoneyIdr(grp.balanceCents)
+        ]
+      });
+    }
+    tableRows.push({
+      kind: 'total',
+      values: [
+        '', 'TOTAL', '',
+        Core.formatMoneyIdr(balances.totals.openingBalanceCents),
+        Core.formatMoneyIdr(balances.totals.debitCents),
+        Core.formatMoneyIdr(balances.totals.creditCents),
+        Core.formatSignedMoneyIdr(balances.totals.balanceCents)
+      ]
+    });
+
+    var topY = drawTableHeader(metaTop + metaH + 12);
+    var ROW_FONT = 8.2;
+    var LINE_H = 10.4;
+    var PAD = 4;
+    var ROW_PAD_Y = 4;
+
+    for (var ri = 0; ri < tableRows.length; ri++) {
+      var row = tableRows[ri];
+      var wrapped = [];
+      var maxLines = 1;
+      for (var ci = 0; ci < columns.length; ci++) {
+        var cellLines = pdfWrap(row.values[ci], columns[ci].width - PAD * 2, ROW_FONT, row.kind === 'total');
+        wrapped.push(cellLines);
+        maxLines = Math.max(maxLines, cellLines.length);
+      }
+      var lineOffset = 0;
+      while (lineOffset < maxLines) {
+        var available = CONTENT_BOTTOM - topY;
+        var fit = Math.floor((available - ROW_PAD_Y * 2) / LINE_H);
+        if (fit < 1) {
+          topY = startContinuationPage();
+          continue;
+        }
+        var drawCount = Math.min(maxLines - lineOffset, fit);
+        var rowH = drawCount * LINE_H + ROW_PAD_Y * 2;
+        if (row.kind === 'subtotal' || row.kind === 'total') addRect(MARGIN, topY, CONTENT_W, rowH, 'soft');
+        else if (ri % 2 === 1) addRect(MARGIN, topY, CONTENT_W, rowH, 'soft');
+        addLine(MARGIN, topY + rowH, PAGE_W - MARGIN, topY + rowH, 'line', 0.5);
+        var x = MARGIN;
+        for (var col = 0; col < columns.length; col++) {
+          var lines = wrapped[col];
+          var bold = row.kind === 'subtotal' || row.kind === 'total';
+          if (lineOffset > 0 && col < 2) {
+            if (lines[0]) {
+              if (columns[col].align === 'right') addTextRight(lines[0], x + columns[col].width - PAD, topY + ROW_PAD_Y, ROW_FONT, bold, 'ink');
+              else addText(lines[0], x + PAD, topY + ROW_PAD_Y, ROW_FONT, bold, 'ink');
+            }
+          } else {
+            for (var li = 0; li < drawCount; li++) {
+              var lineText = lines[lineOffset + li] || '';
+              if (!lineText) continue;
+              if (columns[col].align === 'right') addTextRight(lineText, x + columns[col].width - PAD, topY + ROW_PAD_Y + li * LINE_H, ROW_FONT, bold, 'ink');
+              else addText(lineText, x + PAD, topY + ROW_PAD_Y + li * LINE_H, ROW_FONT, bold, 'ink');
+            }
+          }
+          x += columns[col].width;
+        }
+        topY += rowH;
+        lineOffset += drawCount;
+        if (lineOffset < maxLines) topY = startContinuationPage();
+      }
+    }
+
+    var totalPages = pages.length;
+    for (var pi = 0; pi < totalPages; pi++) {
+      page = pages[pi];
+      addLine(MARGIN, FOOTER_LINE_TOP, PAGE_W - MARGIN, FOOTER_LINE_TOP, 'line', 0.5);
+      addText('AkuratXML | Laporan Daftar Akun | ' + pdfDateTime(generatedAt), MARGIN, PAGE_H - 24, 8, false, 'muted');
+      addTextRight('Halaman ' + (pi + 1) + ' dari ' + totalPages, PAGE_W - MARGIN, PAGE_H - 24, 8, false, 'muted');
+    }
+
+    var objects = [];
+    var kids = [];
+    for (var k = 0; k < totalPages; k++) kids.push((5 + k * 2) + ' 0 R');
+    objects.push('<< /Type /Catalog /Pages 2 0 R >>');
+    objects.push('<< /Type /Pages /Kids [' + kids.join(' ') + '] /Count ' + totalPages + ' >>');
+    objects.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
+    objects.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
+    for (var p = 0; p < totalPages; p++) {
+      var contentObj = 6 + p * 2;
+      var streamData = pages[p].cmds.join('\n') + '\n';
+      objects.push('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + PAGE_W + ' ' + PAGE_H +
+        '] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ' + contentObj + ' 0 R >>');
+      objects.push('<< /Length ' + streamData.length + ' >>\nstream\n' + streamData + 'endstream');
+    }
+
+    var pdf = '%PDF-1.4\n';
+    var offsets = [];
+    for (var oi = 0; oi < objects.length; oi++) {
+      offsets.push(pdf.length);
+      pdf += (oi + 1) + ' 0 obj\n' + objects[oi] + '\nendobj\n';
+    }
+    var xrefPos = pdf.length;
+    pdf += 'xref\n0 ' + (objects.length + 1) + '\n0000000000 65535 f \n';
+    for (var xi = 0; xi < offsets.length; xi++) {
+      pdf += ('0000000000' + offsets[xi]).slice(-10) + ' 00000 n \n';
+    }
+    pdf += 'trailer\n<< /Size ' + (objects.length + 1) + ' /Root 1 0 R >>\nstartxref\n' + xrefPos + '\n%%EOF\n';
+    return {
+      blob: new Blob([pdf], { type: 'application/pdf' }),
+      filename: 'Laporan_Daftar_Akun_' + nowStamp() + '.pdf'
+    };
+  }
+
+  async function downloadAccountReportFormat(kind) {
+    if (state.accountReportBusy) return;
+    clearAccountReportMessages();
+    var isExcel = kind === 'excel';
+    if (isExcel && typeof XLSX === 'undefined') {
+      var libMsg = 'Library Excel belum termuat. Coba muat ulang halaman.';
+      if (dom.accountReportError) { dom.accountReportError.hidden = false; dom.accountReportError.textContent = libMsg; }
+      showToast(libMsg);
+      return;
+    }
+    state.accountReportBusy = kind;
+    updateAccountReportBusyUI();
+    if (dom.accountReportFeedback) {
+      dom.accountReportFeedback.hidden = false;
+      dom.accountReportFeedback.textContent = isExcel ? 'Menyiapkan laporan Excel…' : 'Menyiapkan laporan PDF…';
+    }
+    try {
+      await nextFrame();
+      var data = accountReportData();
+      var result = isExcel ? buildAccountReportExcelBlob(data) : buildAccountReportPdfBlob(data);
+      var url = URL.createObjectURL(result.blob);
+      triggerDownload(url, result.filename);
+      setTimeout(function () { try { URL.revokeObjectURL(url); } catch (error) { /* ignore */ } }, 10000);
+      addLog('AKUN', 'Laporan daftar akun diunduh: ' + result.filename + ' (' + Core.formatInteger(data.accounts.length) + ' akun, ' +
+        Core.formatInteger(data.entries.length) + ' baris terpetakan).', 'ok');
+      showToast('Laporan daftar akun diunduh: ' + result.filename);
+      if (dom.accountReportFeedback) {
+        dom.accountReportFeedback.hidden = false;
+        dom.accountReportFeedback.textContent = 'Berhasil diunduh: ' + result.filename;
+      }
+    } catch (error) {
+      var errMsg = error && error.message ? error.message : String(error);
+      addLog('ERROR', 'Gagal membuat laporan daftar akun: ' + errMsg, 'error');
+      if (dom.accountReportFeedback) { dom.accountReportFeedback.hidden = true; dom.accountReportFeedback.textContent = ''; }
+      if (dom.accountReportError) {
+        dom.accountReportError.hidden = false;
+        dom.accountReportError.textContent = 'Gagal membuat laporan ' + (isExcel ? 'Excel' : 'PDF') + ': ' + errMsg;
+      }
       showToast('Gagal membuat laporan daftar akun.');
+    } finally {
+      state.accountReportBusy = '';
+      updateAccountReportBusyUI();
     }
   }
 
@@ -2983,8 +3393,10 @@
       dom.newIdentityBtn, dom.identityCode, dom.identityName, dom.identitySaveBtn, dom.identityCancelBtn,
       dom.sourceExcelTab, dom.sourceDirectTab,
       dom.accountSourceSelect, dom.accountUploadBtn, dom.accountBalanceBtn, dom.downloadAccountReportBtn,
-      dom.bulkCompositionSelect, dom.definitionLoadMoreBtn];
+      dom.bulkCompositionSelect];
     controls.forEach(function (el) { if (el && el !== dom.applyDataBtn) el.disabled = busy; });
+    if (dom.definitionPrevBtn) dom.definitionPrevBtn.disabled = busy || (Number(state.definitions.page) || 1) <= 1;
+    if (dom.definitionNextBtn) dom.definitionNextBtn.disabled = busy || (Number(state.definitions.page) || 1) >= definitionPageCount();
     var directInputs = dom.directTableBody ? dom.directTableBody.querySelectorAll('input, button') : [];
     for (var i = 0; i < directInputs.length; i++) directInputs[i].disabled = busy;
     var defInputs = document.querySelectorAll('#accountCard .def-name-input, #accountCard .bulk-account-input');
@@ -2994,6 +3406,7 @@
       if (dom.bulkApplyBtn) dom.bulkApplyBtn.disabled = true;
     } else {
       updateBulkSummary();
+      updateDefinitionPagerButtons();
     }
     dom.dropzone.classList.toggle('is-disabled', busy);
     dom.dropzone.setAttribute('aria-disabled', busy ? 'true' : 'false');
@@ -4851,6 +5264,8 @@
     var accent = normalizeHex(raw.accent, DEFAULT_SETTINGS.accent);
     var bag = Array.isArray(raw.accentBag) ? raw.accentBag.map(function (c) { return normalizeHex(c, ''); }).filter(Boolean) : [];
     var lastAccent = raw.lastAccent ? normalizeHex(raw.lastAccent, accent) : accent;
+    var pageSize = Number(raw.transactionsPerPage);
+    if (TRANSACTIONS_PER_PAGE_OPTIONS.indexOf(pageSize) === -1) pageSize = DEFAULT_TRANSACTIONS_PER_PAGE;
     return {
       themeMode: mode,
       accent: accent,
@@ -4860,7 +5275,8 @@
       branches: branches,
       defaultBranchId: defaultId,
       branchCode: def.code,
-      branchName: def.name
+      branchName: def.name,
+      transactionsPerPage: pageSize
     };
   }
 
@@ -5133,6 +5549,11 @@
     state.settings = cloneSettings(next);
     state.savedSettings = cloneSettings(next);
     applyTheme(state.settings);
+    if (next.transactionsPerPage !== previous.transactionsPerPage) {
+      updateSettingsPageSizeUI(next.transactionsPerPage);
+      state.definitions.page = 1;
+      if (state.definitions.applied) renderDefinitionGroups();
+    }
 
     var currentCode = dom.branchCode ? dom.branchCode.value.trim() : '';
     var currentBranch = (next.branches || []).filter(function (b) { return b.code === currentCode; })[0];
@@ -5182,7 +5603,7 @@
         if (opts.log) {
           addLog('PENGATURAN',
             'Pengaturan otomatis disimpan: ' + next.branches.length + ' identitas cabang (default [' + next.branchCode + ', ' + (next.branchName || '-') + ']), tema ' + next.themeMode +
-            (next.skyAccent ? ' (aksen langit)' : ' (aksen ' + next.accent + ')') + '.',
+            (next.skyAccent ? ' (aksen langit)' : ' (aksen ' + next.accent + ')') + ', ' + next.transactionsPerPage + ' transaksi/halaman.',
             persisted ? 'ok' : 'warn', { quiet: true });
         }
         if (isSettingsOpen() && opts.refreshIdb !== false) scheduleIdbRefresh();
@@ -5376,10 +5797,18 @@
     showToast('Identitas default diperbarui.');
   }
 
+  function updateSettingsPageSizeUI(value) {
+    var raw = Number(value);
+    var size = TRANSACTIONS_PER_PAGE_OPTIONS.indexOf(raw) !== -1 ? raw : DEFAULT_TRANSACTIONS_PER_PAGE;
+    if (dom.settingTransactionsPerPage) dom.settingTransactionsPerPage.value = String(size);
+    if (dom.settingPageSizePill) dom.settingPageSizePill.textContent = size + ' transaksi';
+  }
+
   function syncSettingsForm(settings) {
     var s = normalizeSettings(settings);
     resetBranchForm();
     renderBranchTable();
+    updateSettingsPageSizeUI(s.transactionsPerPage);
     if (dom.settingSkyAccent) dom.settingSkyAccent.checked = s.skyAccent;
     if (dom.settingAccentColor) dom.settingAccentColor.value = s.accent;
     if (dom.themeRadios) {
@@ -7751,6 +8180,16 @@
         });
       });
     });
+    if (dom.accountLiveDialog) {
+      dom.accountLiveDialog.addEventListener('close', function () {
+        if (dom.accountBalanceBtn) dom.accountBalanceBtn.setAttribute('aria-expanded', 'false');
+      });
+    }
+    if (dom.accountReportDialog) {
+      dom.accountReportDialog.addEventListener('close', function () {
+        clearAccountReportMessages();
+      });
+    }
     dom.guideBtn.addEventListener('click', function () {
       setLogPanelOpen(false);
       openDialog(dom.guideDialog);
@@ -7860,6 +8299,21 @@
     }
     if (dom.settingSkyAccent) {
       dom.settingSkyAccent.addEventListener('change', function () { toggleSkyMode(dom.settingSkyAccent.checked); });
+    }
+    if (dom.settingTransactionsPerPage) {
+      dom.settingTransactionsPerPage.addEventListener('change', function () {
+        var raw = Number(dom.settingTransactionsPerPage.value);
+        var size = TRANSACTIONS_PER_PAGE_OPTIONS.indexOf(raw) !== -1 ? raw : DEFAULT_TRANSACTIONS_PER_PAGE;
+        var draft = getDraftSettings();
+        draft.transactionsPerPage = size;
+        state.settings.transactionsPerPage = size;
+        updateSettingsPageSizeUI(size);
+        state.definitions.page = 1;
+        if (state.definitions.applied) renderDefinitionGroups();
+        bumpElement(dom.settingTransactionsPerPage.closest('.settings-section'));
+        scheduleSettingsSave({ log: true, immediate: true });
+        showToast('Jumlah transaksi per halaman: ' + size + '.');
+      });
     }
     dom.themeRadios.forEach(function (radio) {
       radio.addEventListener('change', function () {
@@ -8034,13 +8488,14 @@
 
     // Apply Data + account definition controls.
     if (dom.applyDataBtn) dom.applyDataBtn.addEventListener('click', applyDataToDefinitions);
-    if (dom.accountBalanceBtn) {
-      dom.accountBalanceBtn.addEventListener('click', function () {
-        state.accountLiveOpen = !state.accountLiveOpen;
-        renderAccountLive();
-      });
+    if (dom.accountBalanceBtn) dom.accountBalanceBtn.addEventListener('click', openAccountLiveDialog);
+    if (dom.downloadAccountReportBtn) dom.downloadAccountReportBtn.addEventListener('click', openAccountReportDialog);
+    if (dom.downloadAccountReportExcelBtn) {
+      dom.downloadAccountReportExcelBtn.addEventListener('click', function () { downloadAccountReportFormat('excel'); });
     }
-    if (dom.downloadAccountReportBtn) dom.downloadAccountReportBtn.addEventListener('click', downloadAccountReport);
+    if (dom.downloadAccountReportPdfBtn) {
+      dom.downloadAccountReportPdfBtn.addEventListener('click', function () { downloadAccountReportFormat('pdf'); });
+    }
     if (dom.accountUploadBtn && dom.accountFileInput) {
       dom.accountUploadBtn.addEventListener('click', function () {
         if (!state.busy) dom.accountFileInput.click();
@@ -8052,9 +8507,19 @@
     }
     if (dom.accountSourceSelect) dom.accountSourceSelect.addEventListener('change', handleAccountSourceChange);
     if (dom.definitionGroups) dom.definitionGroups.addEventListener('input', handleDefinitionInput);
-    if (dom.definitionLoadMoreBtn) {
-      dom.definitionLoadMoreBtn.addEventListener('click', function () {
-        state.definitions.visibleGroups = (state.definitions.visibleGroups || 40) + 40;
+    if (dom.definitionPrevBtn) {
+      dom.definitionPrevBtn.addEventListener('click', function () {
+        var page = Number(state.definitions.page) || 1;
+        if (page <= 1) return;
+        state.definitions.page = page - 1;
+        renderDefinitionGroups();
+      });
+    }
+    if (dom.definitionNextBtn) {
+      dom.definitionNextBtn.addEventListener('click', function () {
+        var page = Number(state.definitions.page) || 1;
+        if (page >= definitionPageCount()) return;
+        state.definitions.page = page + 1;
         renderDefinitionGroups();
       });
     }
