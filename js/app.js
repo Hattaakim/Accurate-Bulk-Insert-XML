@@ -47,6 +47,22 @@
     directTableBody: $('directTableBody'), directTableWrap: $('directTableWrap'), directFoot: $('directFoot'),
     sourceStatusPill: $('sourceStatusPill'), sourceStatusText: $('sourceStatusText'), validateBtn: $('validateBtn'),
 
+    applyBar: $('applyBar'), applyStatusPill: $('applyStatusPill'), applyStatusText: $('applyStatusText'),
+    applyDataBtn: $('applyDataBtn'),
+    accountCard: $('accountCard'), accountBalanceBtn: $('accountBalanceBtn'),
+    downloadAccountReportBtn: $('downloadAccountReportBtn'), accountSourceInfo: $('accountSourceInfo'),
+    accountSourceSelect: $('accountSourceSelect'), accountFileInput: $('accountFileInput'),
+    accountUploadBtn: $('accountUploadBtn'), accountFeedback: $('accountFeedback'),
+    definitionStatus: $('definitionStatus'), definitionStatusTitle: $('definitionStatusTitle'),
+    definitionStatusText: $('definitionStatusText'), definitionStatusPill: $('definitionStatusPill'),
+    definitionErrors: $('definitionErrors'), accountLivePanel: $('accountLivePanel'),
+    accountLiveMeta: $('accountLiveMeta'), accountLiveBody: $('accountLiveBody'),
+    bulkSetPanel: $('bulkSetPanel'), bulkCompositionSelect: $('bulkCompositionSelect'),
+    bulkSetSlots: $('bulkSetSlots'), bulkSetSummary: $('bulkSetSummary'), bulkApplyBtn: $('bulkApplyBtn'),
+    definitionGroupsMeta: $('definitionGroupsMeta'), definitionGroups: $('definitionGroups'),
+    definitionMore: $('definitionMore'), definitionLoadMoreBtn: $('definitionLoadMoreBtn'),
+    accountNameOptions: $('accountNameOptions'),
+
     validationPanel: $('validationPanel'), validationRing: $('validationRing'),
     validationPercent: $('validationPercent'), validationTitle: $('validationTitle'),
     validationLabel: $('validationLabel'), validationFill: $('validationFill'),
@@ -154,7 +170,21 @@
   var DEFAULT_BRANCH_ID = 'branch-default';
   var DEFAULT_BRANCH_CODE = Core ? Core.DEFAULTS.branchCode : '257511105';
 
+  // Internal direct-input rows keep 11 slots for worker/XML compatibility;
+  // slot 3 (GL_ACCOUNT) is hidden and filled from the account definition UI.
   var DIRECT_FIELDS = ['JV_NUMBER', 'TRANS_DATE', 'TRANS_DESCRIPTION', 'GL_ACCOUNT', 'DEBIT', 'CREDIT', 'VENDOR_NO', 'LINE_DESCRIPTION', 'CURRENCY', 'RATE', 'CUSTOMER_NO'];
+  var DIRECT_VISIBLE_FIELDS = [
+    { field: 'JV_NUMBER', col: 0 },
+    { field: 'TRANS_DATE', col: 1 },
+    { field: 'TRANS_DESCRIPTION', col: 2 },
+    { field: 'DEBIT', col: 4 },
+    { field: 'CREDIT', col: 5 },
+    { field: 'VENDOR_NO', col: 6 },
+    { field: 'LINE_DESCRIPTION', col: 7 },
+    { field: 'CURRENCY', col: 8 },
+    { field: 'RATE', col: 9 },
+    { field: 'CUSTOMER_NO', col: 10 }
+  ];
 
   var DEMO_ROWS = [
     ['BM/BCA-713/26/11099', '2026-11-28', '2811/FTSCY/WS95051 43944900.00 2169/INV/SIJM/VIII 2026 PCM KABEL INDONESI', '1000.03.02', 43944900, 0, '', '', 'IDR', 1, ''],
@@ -173,6 +203,32 @@
     ['JV/2026/12/0007', '2026-12-04', 'Reklasifikasi biaya dibayar di muka', '6300.01', 4500000, 0, '', 'Asuransi dibayar di muka', 'IDR', 1, ''],
     ['JV/2026/12/0007', '2026-12-04', 'Reklasifikasi biaya dibayar di muka', '1100.05', 0, 4500000, '', '', 'IDR', 1, '']
   ];
+
+  function makeEmptyCatalog() {
+    return {
+      defaultAccounts: [],
+      defaultMeta: { source: 'Default Akun Ind.xls', sheetName: 'Lembar1' },
+      userAccounts: [],
+      userFileName: '',
+      uploadedAt: 0,
+      activeSource: 'default',
+      loaded: false
+    };
+  }
+
+  function makeEmptyDefinitions() {
+    return {
+      applied: false,
+      data: null,
+      assignments: {},
+      entryText: {},
+      lineByRow: {},
+      visibleGroups: 40,
+      bulkKey: '',
+      bulkSlots: {},
+      staleSummary: false
+    };
+  }
 
   function makeDefaultBranch() {
     return { id: DEFAULT_BRANCH_ID, code: DEFAULT_BRANCH_CODE, name: '' };
@@ -227,6 +283,11 @@
     source: 'excel',
     stagedFile: null,
     validationRunId: 0,
+    pendingStagedRequests: {},
+    stagedRowsReqId: 0,
+    accountLiveOpen: true,
+    accountCatalog: makeEmptyCatalog(),
+    definitions: makeEmptyDefinitions(),
     directRows: [],
     excelIsSample: false,
     excelSampleEdited: false,
@@ -582,6 +643,8 @@
       handlePreviewRows(msg);
     } else if (msg.type === 'snapshotSource') {
       handleSnapshotSource(msg);
+    } else if (msg.type === 'stagedRows') {
+      handleStagedRowsMessage(msg);
     } else if (msg.type === 'generated') {
       handleGenerated(msg);
     } else if (msg.type === 'cancelled') {
@@ -1220,6 +1283,9 @@
     } else if (!state.configValid) {
       hint = 'Perbaiki konfigurasi yang ditandai sebelum mengekspor.';
       tone = 'warn';
+    } else if (!state.definitions.applied || !definitionsComplete()) {
+      hint = 'Lengkapi Definisi Nama & Nomor Akun untuk seluruh transaksi sebelum memproses XML.';
+      tone = 'warn';
     } else if (state.phase === 'generating') {
       hint = 'Menyusun XML dan mengompresi arsip di background worker…';
     } else if (s.errorCount > 0) {
@@ -1366,8 +1432,9 @@
     tdNum.className = 'direct-col-num mono';
     tdNum.textContent = String(index + 1);
     tr.appendChild(tdNum);
-    for (var c = 0; c < DIRECT_FIELDS.length; c++) {
-      var field = DIRECT_FIELDS[c];
+    for (var vi = 0; vi < DIRECT_VISIBLE_FIELDS.length; vi++) {
+      var field = DIRECT_VISIBLE_FIELDS[vi].field;
+      var c = DIRECT_VISIBLE_FIELDS[vi].col;
       var td = document.createElement('td');
       var input = document.createElement('input');
       input.type = 'text';
@@ -1458,6 +1525,1202 @@
     });
   }
 
+  /* ------------------------------------------------------------------ */
+  /* Account catalog, definitions, live balance, bulk set & report      */
+  /* ------------------------------------------------------------------ */
+  function sanitizeAccountRecord(raw, forceZeroBalance) {
+    if (!raw) return null;
+    var no = Core.normalizeAccountNumber(raw.no != null ? raw.no : raw.accountNo);
+    var name = String(raw.name != null ? raw.name : '').trim();
+    if (!no || !name) return null;
+    var opening = forceZeroBalance ? 0 : (Number(raw.openingBalanceCents) || 0);
+    var ending = forceZeroBalance ? 0 : (Number(raw.endingBalanceCents) || opening);
+    return {
+      no: no,
+      name: name,
+      type: String(raw.type || 'Tanpa Tipe').trim() || 'Tanpa Tipe',
+      level: Math.max(1, Number(raw.level) || 1),
+      openingBalanceCents: opening,
+      endingBalanceCents: ending
+    };
+  }
+
+  function activeAccounts() {
+    var cat = state.accountCatalog;
+    if (cat.activeSource === 'user' && cat.userAccounts.length) return cat.userAccounts;
+    return cat.defaultAccounts;
+  }
+
+  function activeAccountLabel() {
+    var cat = state.accountCatalog;
+    if (cat.activeSource === 'user' && cat.userAccounts.length) return 'Daftar unggahan "' + (cat.userFileName || 'file') + '"';
+    return 'Default Accurate 5 (' + (cat.defaultMeta.source || 'Default Akun Ind.xls') + ')';
+  }
+
+  function loadEmbeddedDefaultAccounts() {
+    var cat = state.accountCatalog;
+    var embedded = window.ACCURATE_DEFAULT_ACCOUNTS;
+    cat.defaultAccounts = [];
+    if (embedded && Array.isArray(embedded.accounts)) {
+      cat.defaultMeta = {
+        source: embedded.source || 'Default Akun Ind.xls',
+        sheetName: embedded.sheetName || 'Lembar1'
+      };
+      for (var i = 0; i < embedded.accounts.length; i++) {
+        var acc = sanitizeAccountRecord(embedded.accounts[i], true);
+        if (acc) cat.defaultAccounts.push(acc);
+      }
+    }
+    if (!cat.defaultAccounts.length) {
+      cat.defaultAccounts = [];
+    }
+    cat.loaded = true;
+    refreshAccountCatalogUI();
+  }
+
+  async function restoreSavedAccountList() {
+    if (!Storage || !Storage.supported() || !Storage.readAccountList) return;
+    try {
+      var saved = await Storage.readAccountList();
+      if (!saved) return;
+      var cat = state.accountCatalog;
+      if (Array.isArray(saved.userAccounts) && saved.userAccounts.length) {
+        cat.userAccounts = [];
+        for (var i = 0; i < saved.userAccounts.length; i++) {
+          var acc = sanitizeAccountRecord(saved.userAccounts[i], false);
+          if (acc) cat.userAccounts.push(acc);
+        }
+        cat.userFileName = String(saved.userFileName || 'Daftar Akun.xls');
+        cat.uploadedAt = Number(saved.uploadedAt) || 0;
+        cat.activeSource = saved.activeSource === 'user' && cat.userAccounts.length ? 'user' : 'default';
+        refreshAccountCatalogUI();
+        if (state.definitions.applied) handleCatalogChanged({ silent: true });
+      }
+    } catch (error) {
+      /* riwayat daftar akun gagal dipulihkan; default tetap tersedia */
+    }
+  }
+
+  function refreshAccountCatalogUI() {
+    var cat = state.accountCatalog;
+    var accounts = activeAccounts();
+    if (dom.accountNameOptions) {
+      dom.accountNameOptions.innerHTML = '';
+      var frag = document.createDocumentFragment();
+      for (var i = 0; i < accounts.length; i++) {
+        var opt = document.createElement('option');
+        opt.value = accounts[i].name;
+        opt.label = accounts[i].no + ' · ' + accounts[i].type;
+        frag.appendChild(opt);
+      }
+      dom.accountNameOptions.appendChild(frag);
+    }
+    if (dom.accountSourceSelect) {
+      var userOpt = dom.accountSourceSelect.querySelector('option[value="user"]');
+      if (userOpt) {
+        userOpt.disabled = !cat.userAccounts.length;
+        userOpt.textContent = cat.userAccounts.length
+          ? 'Daftar Unggahan Saya (' + Core.formatInteger(cat.userAccounts.length) + ')'
+          : 'Daftar Unggahan Saya';
+      }
+      var active = cat.activeSource === 'user' && cat.userAccounts.length ? 'user' : 'default';
+      cat.activeSource = active;
+      dom.accountSourceSelect.value = active;
+    }
+    if (dom.accountSourceInfo) {
+      if (cat.activeSource === 'user' && cat.userAccounts.length) {
+        var uploadedLabel = cat.uploadedAt ? ' · diunggah ' + formatDateTime(cat.uploadedAt) : '';
+        dom.accountSourceInfo.textContent = 'Aktif: ' + cat.userFileName + ' · ' + Core.formatInteger(cat.userAccounts.length) +
+          ' akun · saldo akhir dibaca dari file' + uploadedLabel;
+      } else if (cat.defaultAccounts.length) {
+        dom.accountSourceInfo.textContent = 'Aktif: Default ' + cat.defaultMeta.source + ' (' + cat.defaultMeta.sheetName + ') · ' +
+          Core.formatInteger(cat.defaultAccounts.length) + ' akun · seluruh saldo default Rp 0';
+      } else {
+        dom.accountSourceInfo.textContent = 'Daftar akun default tidak termuat. Unggah daftar akun Accurate 5.';
+      }
+    }
+  }
+
+  function resolveAccountName(value) {
+    var text = String(value == null ? '' : value).trim();
+    if (!text) return { ok: false, empty: true, error: '' };
+    var accounts = activeAccounts();
+    var lower = text.toLowerCase();
+    var matches = [];
+    for (var i = 0; i < accounts.length; i++) {
+      if (accounts[i].name.trim().toLowerCase() === lower) matches.push(accounts[i]);
+    }
+    if (!matches.length) {
+      return { ok: false, error: 'Nama Akun "' + text + '" tidak ditemukan pada daftar akun aktif.' };
+    }
+    if (matches.length > 1) {
+      var exact = matches.filter(function (acc) { return acc.name.trim() === text; });
+      if (exact.length === 1) return { ok: true, account: exact[0] };
+      return { ok: false, error: 'Nama Akun "' + text + '" ganda pada daftar akun aktif. Gunakan nama yang unik.' };
+    }
+    return { ok: true, account: matches[0] };
+  }
+
+  function applyAssignmentFromText(line, text) {
+    var rowKey = String(line.rowNumber);
+    var res = resolveAccountName(text);
+    if (res.ok) {
+      state.definitions.assignments[rowKey] = { accountNo: res.account.no, name: res.account.name };
+      state.definitions.entryText[rowKey] = res.account.name;
+      line.accountNo = res.account.no;
+      line.accountName = res.account.name;
+      return { ok: true, account: res.account, error: '' };
+    }
+    delete state.definitions.assignments[rowKey];
+    if (String(text == null ? '' : text).trim()) state.definitions.entryText[rowKey] = String(text);
+    else delete state.definitions.entryText[rowKey];
+    line.accountNo = '';
+    line.accountName = '';
+    return { ok: false, error: res.error || '', empty: !!res.empty };
+  }
+
+  function revalidateAssignmentsAgainstCatalog() {
+    if (!state.definitions.applied || !state.definitions.data) return false;
+    var changed = false;
+    var groups = state.definitions.data.groups || [];
+    for (var g = 0; g < groups.length; g++) {
+      for (var i = 0; i < groups[g].rows.length; i++) {
+        var line = groups[g].rows[i];
+        var rowKey = String(line.rowNumber);
+        var text = state.definitions.entryText[rowKey];
+        if (text === undefined) text = '';
+        var prev = state.definitions.assignments[rowKey];
+        var res = applyAssignmentFromText(line, text);
+        var next = state.definitions.assignments[rowKey];
+        if ((prev && prev.accountNo) !== (next && next.accountNo) || (prev && prev.name) !== (next && next.name)) changed = true;
+        if (!res.ok && text) changed = true;
+      }
+    }
+    syncAssignmentsToTargets();
+    return changed;
+  }
+
+  function syncAssignmentsToTargets() {
+    if (!state.definitions.applied || !state.definitions.data) return;
+    var groups = state.definitions.data.groups || [];
+    if (state.source === 'direct') {
+      for (var g = 0; g < groups.length; g++) {
+        for (var i = 0; i < groups[g].rows.length; i++) {
+          var line = groups[g].rows[i];
+          var row = state.directRows[line.rowIndex];
+          if (!row) continue;
+          var assignment = state.definitions.assignments[String(line.rowNumber)];
+          row[3] = assignment ? assignment.accountNo : '';
+        }
+      }
+      return;
+    }
+    var mapping = [];
+    for (var gg = 0; gg < groups.length; gg++) {
+      for (var li = 0; li < groups[gg].rows.length; li++) {
+        var ln = groups[gg].rows[li];
+        var asg = state.definitions.assignments[String(ln.rowNumber)];
+        mapping.push({ rowNumber: ln.rowNumber, accountNo: asg ? asg.accountNo : '' });
+      }
+    }
+    postToWorker({ type: 'applyStagedAccounts', mapping: mapping });
+  }
+
+  function getDefinitionStats() {
+    var defs = state.definitions;
+    if (!defs.applied || !defs.data) {
+      return { applied: false, total: 0, assigned: 0, missing: 0, invalid: 0, complete: false,
+        groupCount: 0, balancedCount: 0, unbalancedCount: 0, errors: [] };
+    }
+    var groups = defs.data.groups || [];
+    var total = 0, assigned = 0, invalid = 0;
+    var errors = [];
+    var balancedCount = 0;
+    for (var g = 0; g < groups.length; g++) {
+      var grp = groups[g];
+      if (grp.balanced) balancedCount++;
+      for (var i = 0; i < grp.rows.length; i++) {
+        var line = grp.rows[i];
+        total++;
+        var rowKey = String(line.rowNumber);
+        if (defs.assignments[rowKey]) assigned++;
+        var text = defs.entryText[rowKey];
+        if (text && !defs.assignments[rowKey]) {
+          invalid++;
+          if (errors.length < 12) {
+            var res = resolveAccountName(text);
+            errors.push('Baris ' + line.rowNumber + ': ' + (res.error || ('Nama Akun "' + text + '" belum valid.')));
+          }
+        }
+      }
+      if (grp.errors && grp.errors.length) {
+        for (var ge = 0; ge < grp.errors.length; ge++) {
+          if (errors.length < 12) errors.push('Transaksi ' + (grp.voucher || '(tanpa Voucher No.)') + ': ' + grp.errors[ge]);
+        }
+      }
+      for (var lr = 0; lr < grp.rows.length; lr++) {
+        var lne = grp.rows[lr];
+        if (lne.errors && lne.errors.length) {
+          for (var le = 0; le < lne.errors.length; le++) {
+            if (errors.length < 12) errors.push('Baris ' + lne.rowNumber + ': ' + lne.errors[le]);
+          }
+        }
+      }
+    }
+    var missing = total - assigned;
+    if (missing > 0 && !invalid) {
+      errors.unshift(Core.formatInteger(missing) + ' baris belum memiliki Nama Akun yang valid.');
+    }
+    return {
+      applied: true,
+      total: total,
+      assigned: assigned,
+      missing: missing,
+      invalid: invalid,
+      complete: total > 0 && assigned === total,
+      groupCount: groups.length,
+      balancedCount: balancedCount,
+      unbalancedCount: groups.length - balancedCount,
+      errors: errors
+    };
+  }
+
+  function definitionsComplete() {
+    return getDefinitionStats().complete;
+  }
+
+  function updateApplyState() {
+    if (!dom.applyDataBtn) return;
+    var hasData = state.source === 'direct' ? hasDirectData() : !!state.stagedFile;
+    var busy = state.busy || state.phase === 'parsing' || state.phase === 'validating' || state.phase === 'generating' || !!state.applyingData;
+    var pill = dom.applyStatusPill;
+    var text = dom.applyStatusText;
+    var label = dom.applyDataBtn.querySelector('span');
+    if (state.definitions.applied) {
+      if (pill) { pill.className = 'pill pill--ok'; pill.textContent = 'Data diterapkan'; }
+      if (text) text.textContent = 'Data sudah disetujui. Tabel Definisi Nama & Nomor Akun aktif di bawah.';
+      dom.applyDataBtn.disabled = true;
+      if (label) label.textContent = 'Data Diterapkan';
+      return;
+    }
+    if (state.applyingData) {
+      if (pill) { pill.className = 'pill pill--muted'; pill.textContent = 'Menyiapkan…'; }
+      if (text) text.textContent = 'Membaca baris data untuk tabel definisi…';
+      dom.applyDataBtn.disabled = true;
+      if (label) label.textContent = 'Menyiapkan…';
+      return;
+    }
+    if (hasData) {
+      var n = state.source === 'direct' ? countDirectRows() : (state.stagedFile.rowCount || 0);
+      if (pill) { pill.className = 'pill pill--teal'; pill.textContent = Core.formatInteger(n) + ' baris siap'; }
+      if (text) text.textContent = 'Tekan Pakai Data untuk menampilkan tabel Definisi Nama & Nomor Akun.';
+      dom.applyDataBtn.disabled = busy;
+      if (label) label.textContent = 'Pakai Data';
+      return;
+    }
+    if (pill) { pill.className = 'pill pill--muted'; pill.textContent = state.phase === 'parsing' ? 'Membaca…' : 'Belum ada data'; }
+    if (text) text.textContent = state.phase === 'parsing'
+      ? 'Membaca file Excel…'
+      : 'Unggah file Excel template atau isi input langsung, lalu tekan Pakai Data.';
+    dom.applyDataBtn.disabled = true;
+    if (label) label.textContent = 'Pakai Data';
+  }
+
+  function clearDefinitionState() {
+    if (!state.definitions.applied) {
+      updateApplyState();
+      return;
+    }
+    state.definitions = makeEmptyDefinitions();
+    if (state.source === 'direct') {
+      for (var dr = 0; dr < state.directRows.length; dr++) {
+        if (state.directRows[dr]) state.directRows[dr][3] = '';
+      }
+    }
+    if (dom.accountCard) dom.accountCard.hidden = true;
+    if (dom.definitionGroups) dom.definitionGroups.innerHTML = '';
+    if (dom.definitionErrors) { dom.definitionErrors.hidden = true; dom.definitionErrors.innerHTML = ''; }
+    if (dom.accountLiveBody) dom.accountLiveBody.innerHTML = '';
+    if (dom.bulkSetSlots) dom.bulkSetSlots.innerHTML = '';
+    if (dom.bulkCompositionSelect) dom.bulkCompositionSelect.innerHTML = '';
+    updateApplyState();
+  }
+
+  function requestStagedRows() {
+    return new Promise(function (resolve) {
+      if (!state.worker) { resolve(null); return; }
+      var reqId = ++state.stagedRowsReqId;
+      var settled = false;
+      var finish = function (payload) {
+        if (settled) return;
+        settled = true;
+        delete state.pendingStagedRequests[reqId];
+        resolve(payload || null);
+      };
+      state.pendingStagedRequests[reqId] = finish;
+      setTimeout(function () { finish(null); }, 5000);
+      try {
+        state.worker.postMessage({ type: 'getStagedRows', reqId: reqId });
+      } catch (error) {
+        finish(null);
+      }
+    });
+  }
+
+  function handleStagedRowsMessage(msg) {
+    var pending = state.pendingStagedRequests[msg.reqId];
+    if (!pending) return;
+    pending({
+      rows: msg.rows || null,
+      rowNumbers: msg.rowNumbers || [],
+      meta: msg.meta || null,
+      date1904: !!msg.date1904,
+      sheetName: msg.sheetName || '',
+      skippedRows: msg.skippedRows || 0
+    });
+  }
+
+  async function applyDataToDefinitions() {
+    if (state.busy || state.applyingData || state.definitions.applied) return;
+    var hasData = state.source === 'direct' ? hasDirectData() : !!state.stagedFile;
+    if (!hasData) {
+      showToast('Unggah file Excel template atau isi input langsung terlebih dahulu.');
+      return;
+    }
+    state.applyingData = true;
+    updateApplyState();
+    try {
+      var rows = [];
+      var rowNumbers = [];
+      var date1904 = false;
+      var meta = {};
+      if (state.source === 'direct') {
+        for (var i = 0; i < state.directRows.length; i++) {
+          rows.push(state.directRows[i].slice());
+          rowNumbers.push(i + 1);
+        }
+        meta = { name: 'Input langsung', type: 'direct', size: 0, sheetName: '' };
+      } else {
+        var staged = await requestStagedRows();
+        if (!staged || !Array.isArray(staged.rows) || !staged.rows.length) {
+          throw new Error('Baris file belum tersedia. Unggah ulang file template lalu coba lagi.');
+        }
+        rows = staged.rows;
+        rowNumbers = (staged.rowNumbers && staged.rowNumbers.length) ? staged.rowNumbers : rows.map(function (_, idx) { return idx + 1; });
+        date1904 = !!staged.date1904;
+        meta = staged.meta || (state.stagedFile && state.stagedFile.meta) || {};
+      }
+      var data = Core.buildTransactionDefinitions(rows, rowNumbers, { date1904: date1904 });
+      if (!data.groups.length) throw new Error('Tidak ada baris transaksi yang dapat didefinisikan.');
+      state.definitions = makeEmptyDefinitions();
+      state.definitions.applied = true;
+      state.definitions.data = data;
+      state.definitions.visibleGroups = 40;
+      for (var g = 0; g < data.groups.length; g++) {
+        for (var r = 0; r < data.groups[g].rows.length; r++) {
+          var line = data.groups[g].rows[r];
+          state.definitions.lineByRow[String(line.rowNumber)] = line;
+          line.accountNo = '';
+          line.accountName = '';
+        }
+      }
+      if (state.summary) invalidateValidatedForEdit();
+      state.accountLiveOpen = true;
+      if (dom.accountCard) dom.accountCard.hidden = false;
+      if (dom.accountFeedback) { dom.accountFeedback.hidden = true; dom.accountFeedback.textContent = ''; }
+      refreshAccountCatalogUI();
+      renderDefinitionGroups();
+      renderBulkSet();
+      updateDefinitionsUI();
+      syncAssignmentsToTargets();
+      updateValidateState();
+      addLog('DEFINISI', 'Data diterapkan: ' + Core.formatInteger(data.groups.length) + ' transaksi / ' +
+        Core.formatInteger(data.rowCount) + ' baris siap didefinisikan Nama Akunnya.', 'info');
+      showToast('Data diterapkan. Lengkapi Definisi Nama & Nomor Akun.');
+      var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (dom.accountCard) {
+        var top = dom.accountCard.getBoundingClientRect().top + window.scrollY - sectionOffset();
+        window.scrollTo({ top: Math.max(0, top), behavior: reduce ? 'auto' : 'smooth' });
+      }
+      scheduleHistorySnapshot('definition', 'Data disetujui untuk definisi Nama Akun');
+    } catch (error) {
+      addLog('ERROR', 'Gagal menyiapkan definisi akun: ' + (error && error.message ? error.message : String(error)), 'error');
+      showToast('Gagal menyiapkan definisi akun: ' + (error && error.message ? error.message : String(error)));
+    } finally {
+      state.applyingData = false;
+      updateApplyState();
+      updateValidateState();
+    }
+  }
+
+  function getGroupSlotKeys(group) {
+    var keys = [];
+    var dc = 0, cc = 0, uc = 0;
+    for (var i = 0; i < group.rows.length; i++) {
+      var line = group.rows[i];
+      if (line.side === 'debit') { dc++; keys.push({ key: 'debit-' + dc, label: 'Debit ' + dc, side: 'debit', slot: dc }); }
+      else if (line.side === 'credit') { cc++; keys.push({ key: 'credit-' + cc, label: 'Kredit ' + cc, side: 'credit', slot: cc }); }
+      else { uc++; keys.push({ key: 'unknown-' + uc, label: 'Baris ' + uc, side: 'unknown', slot: uc }); }
+    }
+    return keys;
+  }
+
+  function bulkCompositionGroups() {
+    var groups = state.definitions.data ? (state.definitions.data.groups || []) : [];
+    var map = {};
+    var out = [];
+    for (var i = 0; i < groups.length; i++) {
+      var grp = groups[i];
+      if (!grp.balanced) continue;
+      if (!map[grp.compositionKey]) {
+        map[grp.compositionKey] = {
+          key: grp.compositionKey,
+          groups: [],
+          debitCount: grp.debitCount,
+          creditCount: grp.creditCount,
+          rowCount: grp.rows.length,
+          slots: getGroupSlotKeys(grp)
+        };
+        out.push(map[grp.compositionKey]);
+      }
+      map[grp.compositionKey].groups.push(grp);
+    }
+    out.sort(function (a, b) {
+      if (b.groups.length !== a.groups.length) return b.groups.length - a.groups.length;
+      return a.rowCount - b.rowCount;
+    });
+    return out;
+  }
+
+  function renderBulkSet() {
+    if (!dom.bulkCompositionSelect || !state.definitions.applied) return;
+    var comps = bulkCompositionGroups();
+    dom.bulkCompositionSelect.innerHTML = '';
+    if (!comps.length) {
+      var emptyOpt = document.createElement('option');
+      emptyOpt.value = '';
+      emptyOpt.textContent = 'Belum ada transaksi seimbang';
+      dom.bulkCompositionSelect.appendChild(emptyOpt);
+      dom.bulkCompositionSelect.disabled = true;
+      dom.bulkSetSlots.innerHTML = '';
+      dom.bulkSetSummary.textContent = 'Belum ada transaksi seimbang yang dapat diisi dengan Bulk Set.';
+      dom.bulkApplyBtn.disabled = true;
+      state.definitions.bulkKey = '';
+      state.definitions.bulkSlots = {};
+      return;
+    }
+    dom.bulkCompositionSelect.disabled = state.busy;
+    for (var i = 0; i < comps.length; i++) {
+      var c = comps[i];
+      var opt = document.createElement('option');
+      opt.value = c.key;
+      opt.textContent = c.debitCount + ' Debit · ' + c.creditCount + ' Kredit (' + c.rowCount + ' baris) — ' +
+        c.groups.length + ' transaksi seimbang';
+      dom.bulkCompositionSelect.appendChild(opt);
+    }
+    var prefer = state.definitions.bulkKey;
+    var exists = comps.some(function (c) { return c.key === prefer; });
+    if (!exists) prefer = comps[0].key;
+    dom.bulkCompositionSelect.value = prefer;
+    selectBulkComposition(prefer, true);
+  }
+
+  function selectBulkComposition(key, prefill) {
+    var defs = state.definitions;
+    defs.bulkKey = key;
+    defs.bulkSlots = {};
+    if (!dom.bulkSetSlots) return;
+    dom.bulkSetSlots.innerHTML = '';
+    var comps = bulkCompositionGroups();
+    var comp = null;
+    for (var i = 0; i < comps.length; i++) if (comps[i].key === key) { comp = comps[i]; break; }
+    if (!comp) { updateBulkSummary(); return; }
+    var first = comp.groups[0];
+    var firstComplete = first && first.rows.every(function (line) { return !!defs.assignments[String(line.rowNumber)]; });
+    for (var s = 0; s < comp.slots.length; s++) {
+      var slot = comp.slots[s];
+      var text = '';
+      var accountNo = '';
+      if (prefill && firstComplete) {
+        for (var r = 0; r < first.rows.length; r++) {
+          var ln = first.rows[r];
+          if (ln.side === slot.side && ln.slot === slot.slot) {
+            var asg = defs.assignments[String(ln.rowNumber)];
+            if (asg) { text = asg.name; accountNo = asg.accountNo; }
+            break;
+          }
+        }
+      }
+      defs.bulkSlots[slot.key] = { text: text, accountNo: accountNo, name: text, valid: !!accountNo, error: '' };
+      var wrap = document.createElement('div');
+      wrap.className = 'bulk-slot';
+      wrap.setAttribute('data-slot-key', slot.key);
+      var label = document.createElement('label');
+      label.className = 'bulk-slot__label';
+      label.setAttribute('for', 'bulk-slot-' + slot.key);
+      label.textContent = slot.label;
+      var input = document.createElement('input');
+      input.type = 'text';
+      input.className = 'input input--sm bulk-account-input';
+      input.id = 'bulk-slot-' + slot.key;
+      input.setAttribute('data-slot-key', slot.key);
+      input.setAttribute('list', 'accountNameOptions');
+      input.setAttribute('autocomplete', 'off');
+      input.setAttribute('placeholder', 'Pilih Nama Akun…');
+      input.value = text;
+      input.setAttribute('aria-label', 'Nama Akun untuk ' + slot.label);
+      var meta = document.createElement('span');
+      meta.className = 'bulk-slot__account mono';
+      meta.setAttribute('data-account-for', slot.key);
+      meta.textContent = accountNo ? 'No. Akun ' + accountNo : 'Belum dipilih';
+      var err = document.createElement('span');
+      err.className = 'bulk-slot__error';
+      err.setAttribute('data-error-for', slot.key);
+      err.hidden = true;
+      wrap.appendChild(label);
+      wrap.appendChild(input);
+      wrap.appendChild(meta);
+      wrap.appendChild(err);
+      dom.bulkSetSlots.appendChild(wrap);
+    }
+    updateBulkSummary();
+  }
+
+  function updateBulkSummary() {
+    if (!dom.bulkSetSummary || !dom.bulkApplyBtn) return;
+    var defs = state.definitions;
+    var comps = bulkCompositionGroups();
+    var comp = null;
+    for (var i = 0; i < comps.length; i++) if (comps[i].key === defs.bulkKey) { comp = comps[i]; break; }
+    if (!comp) {
+      dom.bulkSetSummary.textContent = 'Belum ada transaksi seimbang yang dapat diisi dengan Bulk Set.';
+      dom.bulkApplyBtn.disabled = true;
+      return;
+    }
+    var slotList = comp.slots;
+    var filled = 0;
+    for (var s = 0; s < slotList.length; s++) {
+      if (defs.bulkSlots[slotList[s].key] && defs.bulkSlots[slotList[s].key].valid) filled++;
+    }
+    var ready = filled === slotList.length && slotList.length > 0;
+    dom.bulkSetSummary.textContent = filled + ' / ' + slotList.length + ' slot Nama Akun terisi · akan diterapkan ke ' +
+      Core.formatInteger(comp.groups.length) + ' transaksi seimbang.';
+    dom.bulkApplyBtn.disabled = state.busy || !ready;
+    var label = dom.bulkApplyBtn.querySelector('span');
+    if (label) label.textContent = 'Terapkan ke ' + Core.formatInteger(comp.groups.length) + ' Transaksi';
+  }
+
+  function handleBulkSlotInput(event) {
+    var input = event.target;
+    if (!input || !input.matches || !input.matches('.bulk-account-input')) return;
+    var key = input.getAttribute('data-slot-key');
+    var defs = state.definitions;
+    var text = input.value;
+    var res = resolveAccountName(text);
+    var slot = defs.bulkSlots[key] || {};
+    slot.text = text;
+    slot.error = '';
+    slot.valid = false;
+    slot.accountNo = '';
+    slot.name = '';
+    if (res.ok) {
+      slot.valid = true;
+      slot.accountNo = res.account.no;
+      slot.name = res.account.name;
+    } else {
+      slot.error = res.error || '';
+    }
+    defs.bulkSlots[key] = slot;
+    input.classList.toggle('is-invalid', !!text.trim() && !res.ok);
+    if (text.trim() && !res.ok) input.setAttribute('aria-invalid', 'true');
+    else input.removeAttribute('aria-invalid');
+    if (slot.error) input.title = slot.error; else input.removeAttribute('title');
+    var wrap = input.closest('.bulk-slot');
+    if (wrap) {
+      var meta = wrap.querySelector('.bulk-slot__account');
+      if (meta) meta.textContent = res.ok ? 'No. Akun ' + res.account.no : 'Belum dipilih';
+      var err = wrap.querySelector('.bulk-slot__error');
+      if (err) { err.textContent = slot.error; err.hidden = !slot.error; }
+    }
+    updateBulkSummary();
+  }
+
+  function applyBulkSet() {
+    if (state.busy || !state.definitions.applied) return;
+    var defs = state.definitions;
+    var comps = bulkCompositionGroups();
+    var comp = null;
+    for (var i = 0; i < comps.length; i++) if (comps[i].key === defs.bulkKey) { comp = comps[i]; break; }
+    if (!comp) return;
+    for (var s = 0; s < comp.slots.length; s++) {
+      var slot = defs.bulkSlots[comp.slots[s].key];
+      if (!slot || !slot.valid) {
+        showToast('Lengkapi seluruh slot Nama Akun pada Bulk Set terlebih dahulu.');
+        return;
+      }
+    }
+    var applied = 0;
+    for (var g = 0; g < comp.groups.length; g++) {
+      var grp = comp.groups[g];
+      for (var r = 0; r < grp.rows.length; r++) {
+        var line = grp.rows[r];
+        var sideKey = line.side + '-' + line.slot;
+        var chosen = defs.bulkSlots[sideKey];
+        if (!chosen) continue;
+        var rowKey = String(line.rowNumber);
+        defs.assignments[rowKey] = { accountNo: chosen.accountNo, name: chosen.name };
+        defs.entryText[rowKey] = chosen.name;
+        line.accountNo = chosen.accountNo;
+        line.accountName = chosen.name;
+      }
+      applied++;
+    }
+    syncAssignmentsToTargets();
+    if (state.summary) invalidateValidatedForEdit();
+    renderDefinitionGroups();
+    updateDefinitionsUI();
+    updateValidateState();
+    addLog('DEFINISI', 'Bulk Set diterapkan ke ' + Core.formatInteger(applied) + ' transaksi seimbang (' + defs.bulkKey + ').', 'ok');
+    showToast('Bulk Set diterapkan ke ' + Core.formatInteger(applied) + ' transaksi seimbang.');
+    scheduleHistorySnapshot('definition', 'Bulk Set Nama Akun diterapkan');
+  }
+
+  function updateDefinitionsUI() {
+    if (!state.definitions.applied) return;
+    var stats = getDefinitionStats();
+    var status = dom.definitionStatus;
+    if (status) {
+      var tone = 'pending';
+      var title = 'Lengkapi Nama Akun…';
+      var text = 'Pilih Nama Akun untuk setiap baris debit dan kredit.';
+      if (stats.complete) {
+        if (stats.unbalancedCount > 0 || stats.errors.length > 0) {
+          tone = 'warn';
+          title = 'Nama Akun lengkap · perlu pemeriksaan';
+          text = 'Semua baris memiliki Nama Akun, tetapi masih ada transaksi belum seimbang atau error data.';
+        } else {
+          tone = 'ok';
+          title = 'Definisi Nama Akun lengkap';
+          text = 'Semua baris transaksi memiliki Nama Akun. Verifikasi Data siap dijalankan.';
+        }
+      } else if (stats.invalid > 0) {
+        tone = 'danger';
+        title = 'Ada Nama Akun tidak valid';
+        text = Core.formatInteger(stats.invalid) + ' entri tidak ditemukan pada daftar akun aktif. Perbaiki sel yang ditandai.';
+      } else {
+        tone = 'pending';
+        title = 'Lengkapi Nama Akun…';
+        text = Core.formatInteger(stats.missing) + ' dari ' + Core.formatInteger(stats.total) + ' baris belum memiliki Nama Akun.';
+      }
+      status.dataset.tone = tone;
+      if (dom.definitionStatusTitle) dom.definitionStatusTitle.textContent = title;
+      if (dom.definitionStatusText) dom.definitionStatusText.textContent = text;
+      if (dom.definitionStatusPill) {
+        dom.definitionStatusPill.className = 'pill pill--' + (stats.complete ? (tone === 'ok' ? 'ok' : 'warn') : (tone === 'danger' ? 'danger' : 'muted'));
+        dom.definitionStatusPill.textContent = Core.formatInteger(stats.assigned) + ' / ' + Core.formatInteger(stats.total) + ' baris';
+      }
+    }
+    if (dom.definitionErrors) {
+      dom.definitionErrors.innerHTML = '';
+      var errors = stats.errors || [];
+      if (!errors.length) {
+        dom.definitionErrors.hidden = true;
+      } else {
+        dom.definitionErrors.hidden = false;
+        for (var e = 0; e < errors.length; e++) {
+          var li = document.createElement('li');
+          li.textContent = errors[e];
+          dom.definitionErrors.appendChild(li);
+        }
+      }
+    }
+    if (dom.definitionGroupsMeta) {
+      dom.definitionGroupsMeta.textContent = Core.formatInteger(stats.groupCount) + ' transaksi · ' +
+        Core.formatInteger(stats.balancedCount) + ' seimbang · ' +
+        Core.formatInteger(stats.unbalancedCount) + ' tidak seimbang · ' +
+        Core.formatInteger(stats.total) + ' baris akun.';
+    }
+    renderAccountLive();
+    updateBulkSummary();
+  }
+
+  function renderDefinitionGroups() {
+    if (!dom.definitionGroups) return;
+    dom.definitionGroups.innerHTML = '';
+    if (!state.definitions.applied || !state.definitions.data) return;
+    var groups = state.definitions.data.groups || [];
+    var limit = Math.min(groups.length, state.definitions.visibleGroups || 40);
+    var defs = state.definitions;
+    var frag = document.createDocumentFragment();
+    for (var gi = 0; gi < limit; gi++) {
+      var grp = groups[gi];
+      var card = document.createElement('section');
+      card.className = 'definition-group' + (grp.balanced ? '' : ' is-unbalanced');
+      card.setAttribute('data-group-id', grp.id);
+
+      var head = document.createElement('div');
+      head.className = 'definition-group__head';
+      var titleWrap = document.createElement('div');
+      titleWrap.className = 'definition-group__title';
+      var voucher = document.createElement('strong');
+      voucher.className = 'mono';
+      voucher.textContent = grp.voucher || '(Tanpa Voucher No.)';
+      var dateEl = document.createElement('span');
+      dateEl.className = 'mono';
+      dateEl.textContent = grp.date || '—';
+      var descEl = document.createElement('span');
+      descEl.className = 'definition-group__desc';
+      descEl.textContent = grp.description || '—';
+      titleWrap.appendChild(voucher);
+      titleWrap.appendChild(dateEl);
+      titleWrap.appendChild(descEl);
+      var pill = document.createElement('span');
+      pill.className = 'pill pill--xs ' + (grp.balanced ? 'pill--ok' : 'pill--danger');
+      pill.textContent = grp.balanced
+        ? 'Seimbang · ' + Core.formatMoneyIdr(grp.debitTotalCents)
+        : 'Tidak seimbang · D ' + Core.formatMoneyIdr(grp.debitTotalCents) + ' / K ' + Core.formatMoneyIdr(grp.creditTotalCents);
+      head.appendChild(titleWrap);
+      head.appendChild(pill);
+      card.appendChild(head);
+
+      var tableWrap = document.createElement('div');
+      tableWrap.className = 'table-scroll definition-table-wrap';
+      var table = document.createElement('table');
+      table.className = 'data-table definition-table';
+      var thead = document.createElement('thead');
+      var headRow = document.createElement('tr');
+      ['Sisi', 'Nominal', 'Nama Akun', 'No. Akun', 'Status'].forEach(function (label, idx) {
+        var th = document.createElement('th');
+        th.textContent = label;
+        if (idx === 1) th.className = 'num';
+        headRow.appendChild(th);
+      });
+      thead.appendChild(headRow);
+      table.appendChild(thead);
+      var tbody = document.createElement('tbody');
+      for (var li = 0; li < grp.rows.length; li++) {
+        var line = grp.rows[li];
+        var rowKey = String(line.rowNumber);
+        var assignment = defs.assignments[rowKey];
+        var typed = defs.entryText[rowKey] !== undefined ? defs.entryText[rowKey] : (assignment ? assignment.name : '');
+        var invalid = !!typed && !assignment;
+        var invalidMsg = invalid ? (resolveAccountName(typed).error || 'Nama Akun tidak valid.') : '';
+        var tr = document.createElement('tr');
+        tr.className = 'definition-line definition-line--' + (line.side || 'unknown');
+        tr.setAttribute('data-row-number', rowKey);
+        tr.setAttribute('data-side', line.side);
+
+        var tdSide = document.createElement('td');
+        var sidePill = document.createElement('span');
+        sidePill.className = 'def-side def-side--' + (line.side || 'unknown');
+        sidePill.textContent = line.slotLabel || 'Baris';
+        tdSide.appendChild(sidePill);
+        var rowMeta = document.createElement('span');
+        rowMeta.className = 'def-row-meta';
+        rowMeta.textContent = 'Baris ' + line.rowNumber;
+        tdSide.appendChild(rowMeta);
+        tr.appendChild(tdSide);
+
+        var tdAmount = document.createElement('td');
+        tdAmount.className = 'num mono';
+        tdAmount.textContent = Core.formatMoneyIdr(line.amountCents || 0);
+        tr.appendChild(tdAmount);
+
+        var tdName = document.createElement('td');
+        tdName.className = 'def-name-cell';
+        var input = document.createElement('input');
+        input.type = 'text';
+        input.className = 'input input--sm def-name-input' + (invalid ? ' is-invalid' : '') + (assignment ? ' is-valid' : '');
+        input.setAttribute('data-row-number', rowKey);
+        input.setAttribute('data-field', 'ACCOUNT_NAME');
+        input.setAttribute('list', 'accountNameOptions');
+        input.setAttribute('autocomplete', 'off');
+        input.setAttribute('placeholder', 'Ketik / pilih Nama Akun…');
+        input.setAttribute('aria-label', 'Nama Akun baris ' + line.rowNumber + ' (' + (line.slotLabel || '') + ')');
+        input.value = typed;
+        if (invalid) {
+          input.setAttribute('aria-invalid', 'true');
+          input.title = invalidMsg;
+        }
+        tdName.appendChild(input);
+        var inlineError = document.createElement('span');
+        inlineError.className = 'def-line-error';
+        inlineError.setAttribute('data-error-for', rowKey);
+        inlineError.hidden = !invalid;
+        inlineError.textContent = invalidMsg;
+        tdName.appendChild(inlineError);
+        tr.appendChild(tdName);
+
+        var tdNo = document.createElement('td');
+        tdNo.className = 'mono def-line-no';
+        tdNo.textContent = assignment ? assignment.accountNo : '—';
+        tr.appendChild(tdNo);
+
+        var tdStatus = document.createElement('td');
+        var statusSpan = document.createElement('span');
+        statusSpan.className = 'def-line-status ' + (assignment ? 'is-ok' : (invalid ? 'is-danger' : 'is-pending'));
+        statusSpan.textContent = assignment ? 'Terpetakan' : (invalid ? 'Tidak valid' : 'Belum diisi');
+        tdStatus.appendChild(statusSpan);
+        tr.appendChild(tdStatus);
+
+        tbody.appendChild(tr);
+      }
+      table.appendChild(tbody);
+      tableWrap.appendChild(table);
+      card.appendChild(tableWrap);
+
+      if (grp.errors && grp.errors.length) {
+        var groupErr = document.createElement('ul');
+        groupErr.className = 'def-group-errors';
+        grp.errors.forEach(function (message) {
+          var liErr = document.createElement('li');
+          liErr.textContent = message;
+          groupErr.appendChild(liErr);
+        });
+        card.appendChild(groupErr);
+      }
+      frag.appendChild(card);
+    }
+    dom.definitionGroups.appendChild(frag);
+    if (dom.definitionMore) {
+      dom.definitionMore.hidden = groups.length <= limit;
+      if (dom.definitionLoadMoreBtn) {
+        dom.definitionLoadMoreBtn.textContent = 'Muat lebih banyak transaksi (' + Core.formatInteger(groups.length - limit) + ' tersisa)';
+      }
+    }
+  }
+
+  function handleDefinitionInput(event) {
+    var input = event.target;
+    if (!input || !input.matches || !input.matches('.def-name-input')) return;
+    if (!state.definitions.applied) return;
+    var rowKey = input.getAttribute('data-row-number');
+    var line = state.definitions.lineByRow[rowKey];
+    if (!line) return;
+    var text = input.value;
+    state.definitions.entryText[rowKey] = text;
+    var res = applyAssignmentFromText(line, text);
+    input.classList.toggle('is-invalid', !!text.trim() && !res.ok);
+    input.classList.toggle('is-valid', res.ok);
+    if (text.trim() && !res.ok) {
+      input.setAttribute('aria-invalid', 'true');
+      input.title = res.error || '';
+    } else {
+      input.removeAttribute('aria-invalid');
+      input.removeAttribute('title');
+    }
+    var tr = input.closest('tr');
+    if (tr) {
+      var noCell = tr.querySelector('.def-line-no');
+      if (noCell) noCell.textContent = res.ok ? res.account.no : '—';
+      var statusEl = tr.querySelector('.def-line-status');
+      if (statusEl) {
+        statusEl.className = 'def-line-status ' + (res.ok ? 'is-ok' : (text.trim() ? 'is-danger' : 'is-pending'));
+        statusEl.textContent = res.ok ? 'Terpetakan' : (text.trim() ? 'Tidak valid' : 'Belum diisi');
+      }
+      var errEl = tr.querySelector('.def-line-error');
+      if (errEl) {
+        errEl.textContent = res.error || '';
+        errEl.hidden = !(!res.ok && text.trim());
+      }
+    }
+    syncAssignmentsToTargets();
+    if (state.summary) invalidateValidatedForEdit();
+    updateDefinitionsUI();
+    updateValidateState();
+    scheduleHistorySnapshot('definition', 'Nama Akun baris ' + rowKey + ' diubah');
+  }
+
+  function renderAccountLive() {
+    if (!dom.accountLivePanel || !dom.accountLiveBody) return;
+    var open = !!state.accountLiveOpen;
+    dom.accountLivePanel.hidden = !open;
+    if (dom.accountBalanceBtn) {
+      dom.accountBalanceBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      var span = dom.accountBalanceBtn.querySelector('span');
+      if (span) span.textContent = open ? 'Tutup Saldo Live' : 'Lihat Saldo Live';
+    }
+    if (!open || !state.definitions.applied) return;
+    var defs = state.definitions;
+    var accounts = activeAccounts();
+    var entries = [];
+    var groups = defs.data ? (defs.data.groups || []) : [];
+    for (var g = 0; g < groups.length; g++) {
+      for (var i = 0; i < groups[g].rows.length; i++) {
+        var line = groups[g].rows[i];
+        var asg = defs.assignments[String(line.rowNumber)];
+        if (!asg) continue;
+        entries.push({
+          accountNo: asg.accountNo,
+          debitCents: line.debitCents || 0,
+          creditCents: line.creditCents || 0
+        });
+      }
+    }
+    var balances = Core.computeAccountBalances(accounts, entries);
+    if (dom.accountLiveMeta) {
+      dom.accountLiveMeta.textContent = activeAccountLabel() + ' · ' + Core.formatInteger(accounts.length) + ' akun · ' +
+        Core.formatInteger(entries.length) + ' baris terpetakan · Total Debit ' + Core.formatMoneyIdr(balances.totals.debitCents) +
+        ' · Total Kredit ' + Core.formatMoneyIdr(balances.totals.creditCents) +
+        ' · Saldo Akhir ' + Core.formatSignedMoneyIdr(balances.totals.balanceCents);
+    }
+    dom.accountLiveBody.innerHTML = '';
+    var frag = document.createDocumentFragment();
+    for (var gi = 0; gi < balances.groups.length; gi++) {
+      var grp = balances.groups[gi];
+      var typeRow = document.createElement('tr');
+      typeRow.className = 'account-live-type';
+      var typeCell = document.createElement('td');
+      typeCell.colSpan = 5;
+      typeCell.textContent = grp.type + ' · ' + Core.formatInteger(grp.accounts.length) + ' akun';
+      typeRow.appendChild(typeCell);
+      frag.appendChild(typeRow);
+      for (var ai = 0; ai < grp.accounts.length; ai++) {
+        var acc = grp.accounts[ai];
+        var tr = document.createElement('tr');
+        if (acc.lines > 0) tr.className = 'is-used';
+        var cells = [
+          acc.no,
+          acc.name,
+          Core.formatMoneyIdr(acc.debitCents),
+          Core.formatMoneyIdr(acc.creditCents),
+          Core.formatSignedMoneyIdr(acc.balanceCents)
+        ];
+        for (var ci = 0; ci < cells.length; ci++) {
+          var td = document.createElement('td');
+          td.textContent = cells[ci];
+          if (ci === 0) td.className = 'mono';
+          if (ci >= 2) td.className = (td.className ? td.className + ' ' : '') + 'num mono';
+          if ((ci === 2 && !acc.debitCents) || (ci === 3 && !acc.creditCents)) td.classList.add('cell-zero');
+          tr.appendChild(td);
+        }
+        frag.appendChild(tr);
+      }
+    }
+    dom.accountLiveBody.appendChild(frag);
+  }
+
+  function downloadAccountReport() {
+    if (typeof XLSX === 'undefined') {
+      showToast('Library Excel belum termuat. Coba muat ulang halaman.');
+      return;
+    }
+    try {
+      var defs = state.definitions;
+      var accounts = activeAccounts();
+      var entries = [];
+      if (defs.applied && defs.data) {
+        var groups = defs.data.groups || [];
+        for (var g = 0; g < groups.length; g++) {
+          for (var i = 0; i < groups[g].rows.length; i++) {
+            var line = groups[g].rows[i];
+            var asg = defs.assignments[String(line.rowNumber)];
+            if (!asg) continue;
+            entries.push({ accountNo: asg.accountNo, debitCents: line.debitCents || 0, creditCents: line.creditCents || 0 });
+          }
+        }
+      }
+      var balances = Core.computeAccountBalances(accounts, entries);
+      var stats = getDefinitionStats();
+      var rows = [['No. Akun', 'Nama Akun', 'Tipe Induk', 'Saldo Awal', 'Debit', 'Kredit', 'Saldo Akhir', 'Baris Terpetakan', 'Sumber']];
+      var sourceLabel = activeAccountLabel();
+      for (var a = 0; a < balances.accounts.length; a++) {
+        var acc = balances.accounts[a];
+        rows.push([
+          acc.no,
+          acc.name,
+          acc.type,
+          acc.openingBalanceCents / 100,
+          acc.debitCents / 100,
+          acc.creditCents / 100,
+          acc.balanceCents / 100,
+          acc.lines,
+          sourceLabel
+        ]);
+      }
+      rows.push([
+        'TOTAL', '', '', balances.totals.openingBalanceCents / 100,
+        balances.totals.debitCents / 100, balances.totals.creditCents / 100,
+        balances.totals.balanceCents / 100, entries.length, ''
+      ]);
+      var ws = XLSX.utils.aoa_to_sheet(rows);
+      ws['!cols'] = [{ wch: 14 }, { wch: 34 }, { wch: 28 }, { wch: 16 }, { wch: 16 }, { wch: 16 }, { wch: 18 }, { wch: 15 }, { wch: 42 }];
+      for (var r = 1; r < rows.length; r++) {
+        for (var c = 3; c <= 6; c++) {
+          var addr = XLSX.utils.encode_cell({ r: r, c: c });
+          if (ws[addr] && ws[addr].t === 'n') ws[addr].z = '#,##0.00';
+        }
+      }
+      var summary = [
+        ['LAPORAN DAFTAR AKUN & SALDO AKHIR'],
+        ['Sumber daftar akun', activeAccountLabel()],
+        ['Nama file unggahan', state.accountCatalog.activeSource === 'user' ? state.accountCatalog.userFileName : 'Default Akun Ind.xls'],
+        ['Waktu laporan', new Date().toLocaleString('id-ID')],
+        ['Jumlah akun aktif', accounts.length],
+        ['Status definisi', stats.complete ? 'Lengkap' : (stats.assigned + ' / ' + stats.total + ' baris')],
+        ['Total Debit', balances.totals.debitCents / 100],
+        ['Total Kredit', balances.totals.creditCents / 100],
+        ['Total Saldo Akhir', balances.totals.balanceCents / 100],
+        [],
+        ['Catatan', 'Saldo default selalu 0. Saldo upload dibaca dari kolom Saldo/Saldo Akhir file ekspor Accurate 5. Saldo Akhir = Saldo Awal + Debit - Kredit.']
+      ];
+      var wsSummary = XLSX.utils.aoa_to_sheet(summary);
+      wsSummary['!cols'] = [{ wch: 28 }, { wch: 80 }];
+      [6, 7, 8].forEach(function (rowIdx) {
+        var cellAddr = XLSX.utils.encode_cell({ r: rowIdx, c: 1 });
+        if (wsSummary[cellAddr] && wsSummary[cellAddr].t === 'n') wsSummary[cellAddr].z = '#,##0.00';
+      });
+      var wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Daftar Akun');
+      XLSX.utils.book_append_sheet(wb, wsSummary, 'Ringkasan');
+      var out = XLSX.write(wb, { bookType: 'xlsx', type: 'array', compression: true });
+      var blob = new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      var url = URL.createObjectURL(blob);
+      var filename = 'Laporan_Daftar_Akun_' + nowStamp() + '.xlsx';
+      triggerDownload(url, filename);
+      setTimeout(function () { try { URL.revokeObjectURL(url); } catch (error) { /* ignore */ } }, 10000);
+      addLog('AKUN', 'Laporan daftar akun diunduh: ' + filename + ' (' + Core.formatInteger(accounts.length) + ' akun, ' +
+        Core.formatInteger(entries.length) + ' baris terpetakan).', 'ok');
+      showToast('Laporan daftar akun diunduh: ' + filename);
+    } catch (error) {
+      addLog('ERROR', 'Gagal membuat laporan daftar akun: ' + (error && error.message ? error.message : String(error)), 'error');
+      showToast('Gagal membuat laporan daftar akun.');
+    }
+  }
+
+  function showAccountFeedback(kind, message) {
+    if (!dom.accountFeedback) return;
+    dom.accountFeedback.hidden = !message;
+    dom.accountFeedback.textContent = message || '';
+    dom.accountFeedback.className = 'account-feedback' + (kind ? ' is-' + kind : '');
+  }
+
+  function accountGridFromSheet(ws) {
+    if (!ws || !ws['!ref']) return [];
+    var range = XLSX.utils.decode_range(ws['!ref']);
+    var grid = [];
+    for (var r = range.s.r; r <= range.e.r; r++) {
+      var row = [];
+      for (var c = range.s.c; c <= range.e.c; c++) {
+        var cell = ws[XLSX.utils.encode_cell({ r: r, c: c })];
+        var value = '';
+        if (cell && cell.t !== 'z' && cell.t !== 'e') {
+          if (cell.t === 'n' && typeof cell.v === 'number' && cell.z && /^0+(\.0+)?$/.test(String(cell.z).trim())) {
+            try { value = XLSX.SSF.format(cell.z, cell.v); } catch (error) { value = cell.v; }
+          } else if (cell.v !== undefined && cell.v !== null) {
+            value = cell.v;
+          }
+        }
+        row.push(value);
+      }
+      grid.push(row);
+    }
+    return grid;
+  }
+
+  function persistAccountCatalog() {
+    if (!Storage || !Storage.supported() || !Storage.saveAccountList) return;
+    var cat = state.accountCatalog;
+    Storage.saveAccountList({
+      activeSource: cat.activeSource,
+      userAccounts: cat.userAccounts,
+      userFileName: cat.userFileName,
+      uploadedAt: cat.uploadedAt
+    }).catch(function () { /* daftar tetap aktif untuk sesi ini */ });
+  }
+
+  function handleCatalogChanged(opts) {
+    opts = opts || {};
+    refreshAccountCatalogUI();
+    if (!state.definitions.applied) {
+      if (!opts.silent) updateValidateState();
+      return;
+    }
+    var changed = revalidateAssignmentsAgainstCatalog();
+    renderDefinitionGroups();
+    state.definitions.bulkKey = '';
+    renderBulkSet();
+    updateDefinitionsUI();
+    if (state.summary) invalidateValidatedForEdit();
+    if (!opts.silent) {
+      updateValidateState();
+      scheduleHistorySnapshot('definition', 'Sumber daftar akun diubah');
+    }
+  }
+
+  async function handleAccountFile(file) {
+    if (!file || state.busy) return;
+    if (typeof XLSX === 'undefined') {
+      showAccountFeedback('danger', 'Library Excel belum termuat. Muat ulang halaman lalu coba lagi.');
+      return;
+    }
+    if (!/\.(xls|xlsx)$/i.test(file.name || '')) {
+      showAccountFeedback('danger', 'Format tidak didukung. Unggah file daftar akun ekspor Accurate 5 (.xls atau .xlsx).');
+      showToast('Gunakan file .xls atau .xlsx daftar akun Accurate 5.');
+      return;
+    }
+    showAccountFeedback('info', 'Membaca ' + file.name + '…');
+    try {
+      var buffer = await file.arrayBuffer();
+      var wb = XLSX.read(new Uint8Array(buffer), {
+        type: 'array', raw: true, cellNF: true, cellDates: false, cellStyles: false, bookVBA: false
+      });
+      var best = null;
+      var lastErrors = [];
+      for (var s = 0; s < wb.SheetNames.length; s++) {
+        var sheetName = wb.SheetNames[s];
+        var ws = wb.Sheets[sheetName];
+        var grid = accountGridFromSheet(ws);
+        var result = Core.parseAccountSheet(grid, { sheetName: sheetName });
+        if (result.ok) { best = result; break; }
+        if (result.errors && result.errors.length) lastErrors = result.errors;
+      }
+      if (!best || !best.accounts.length) {
+        throw new Error((lastErrors[0] || 'Daftar akun tidak ditemukan pada file.') +
+          ' Pastikan file adalah ekspor Accurate 5 dengan kolom No. Akun, Nama Akun, Tipe Akun, dan Saldo.');
+      }
+      var parsed = [];
+      for (var a = 0; a < best.accounts.length; a++) {
+        var acc = sanitizeAccountRecord(best.accounts[a], false);
+        if (acc) parsed.push(acc);
+      }
+      if (!parsed.length) throw new Error('Tidak ada akun valid pada file.');
+      var cat = state.accountCatalog;
+      cat.userAccounts = parsed;
+      cat.userFileName = file.name;
+      cat.uploadedAt = Date.now();
+      cat.activeSource = 'user';
+      persistAccountCatalog();
+      handleCatalogChanged({ silent: true });
+      var msg = 'Daftar akun "' + file.name + '" dimuat: ' + Core.formatInteger(parsed.length) + ' akun' +
+        (best.warnings && best.warnings.length ? ' · ' + best.warnings.length + ' peringatan' : '') + '.';
+      showAccountFeedback(best.warnings && best.warnings.length ? 'warn' : 'ok', msg +
+        (best.warnings && best.warnings.length ? ' ' + best.warnings[0] : ''));
+      addLog('AKUN', msg, best.warnings && best.warnings.length ? 'warn' : 'ok');
+      showToast('Daftar akun dimuat: ' + Core.formatInteger(parsed.length) + ' akun.');
+      updateValidateState();
+    } catch (error) {
+      var errMsg = error && error.message ? error.message : String(error);
+      showAccountFeedback('danger', 'Daftar akun gagal dibaca: ' + errMsg);
+      addLog('ERROR', 'Daftar akun gagal dibaca: ' + errMsg, 'error');
+      showToast('Daftar akun gagal dibaca. Periksa format file.');
+    } finally {
+      if (dom.accountFileInput) dom.accountFileInput.value = '';
+    }
+  }
+
+  function handleAccountSourceChange() {
+    if (!dom.accountSourceSelect) return;
+    var next = dom.accountSourceSelect.value === 'user' && state.accountCatalog.userAccounts.length ? 'user' : 'default';
+    if (next === state.accountCatalog.activeSource) return;
+    state.accountCatalog.activeSource = next;
+    persistAccountCatalog();
+    handleCatalogChanged({ silent: true });
+    showAccountFeedback('ok', 'Sumber daftar akun aktif: ' + activeAccountLabel() + '.');
+    addLog('AKUN', 'Sumber daftar akun diubah ke ' + activeAccountLabel() + '.', 'info');
+    updateValidateState();
+  }
+
   function updateSourceStatus() {
     var pill = dom.sourceStatusPill;
     var text = dom.sourceStatusText;
@@ -1479,23 +2742,33 @@
       }
       return;
     }
-    if (state.source === 'direct') {
-      var n = countDirectRows();
-      if (n > 0) {
-        pill.className = 'pill pill--teal';
-        pill.textContent = Core.formatInteger(n) + ' baris';
-        text.textContent = 'Data input langsung siap diverifikasi. Tekan Verifikasi Data.';
+    var hasData = state.source === 'direct' ? hasDirectData() : !!state.stagedFile;
+    if (state.definitions.applied) {
+      var stats = getDefinitionStats();
+      if (stats.complete && stats.unbalancedCount === 0 && !stats.errors.length) {
+        pill.className = 'pill pill--ok';
+        pill.textContent = 'Definisi lengkap';
+        text.textContent = Core.formatInteger(stats.assigned) + ' / ' + Core.formatInteger(stats.total) + ' baris memiliki Nama Akun. Tekan Verifikasi Data.';
+      } else if (stats.complete) {
+        pill.className = 'pill pill--warn';
+        pill.textContent = 'Perlu pemeriksaan';
+        text.textContent = 'Nama Akun lengkap, tetapi ada ' + Core.formatInteger(stats.unbalancedCount) + ' transaksi belum seimbang/error data.';
+      } else if (stats.invalid > 0) {
+        pill.className = 'pill pill--danger';
+        pill.textContent = 'Nama Akun tidak valid';
+        text.textContent = Core.formatInteger(stats.invalid) + ' entri tidak ditemukan. Perbaiki sel yang ditandai sebelum verifikasi.';
       } else {
-        pill.className = 'pill pill--muted';
-        pill.textContent = 'Belum ada data';
-        text.textContent = 'Isi tabel input langsung lalu tekan Verifikasi Data.';
+        pill.className = 'pill pill--warn';
+        pill.textContent = 'Lengkapi Nama Akun';
+        text.textContent = Core.formatInteger(stats.missing) + ' baris belum memiliki Nama Akun.';
       }
       return;
     }
-    if (state.stagedFile) {
+    if (hasData) {
+      var count = state.source === 'direct' ? countDirectRows() : (state.stagedFile.rowCount || 0);
       pill.className = 'pill pill--teal';
-      pill.textContent = 'Siap diverifikasi';
-      text.textContent = 'File siap diverifikasi (' + Core.formatInteger(state.stagedFile.rowCount) + ' baris). Tekan Verifikasi Data.';
+      pill.textContent = 'Belum didefinisikan';
+      text.textContent = Core.formatInteger(count) + ' baris siap. Tekan Pakai Data lalu lengkapi Definisi Nama & Nomor Akun.';
       return;
     }
     pill.className = 'pill pill--muted';
@@ -1504,11 +2777,22 @@
   }
 
   function updateValidateState() {
+    updateApplyState();
     if (!dom.validateBtn) return;
-    var busy = state.busy || state.phase === 'parsing' || state.phase === 'validating' || state.phase === 'generating';
-    var ready = state.source === 'direct' ? hasDirectData() : !!state.stagedFile;
+    var busy = state.busy || state.phase === 'parsing' || state.phase === 'validating' || state.phase === 'generating' || !!state.applyingData;
+    var hasData = state.source === 'direct' ? hasDirectData() : !!state.stagedFile;
+    var defsApplied = state.definitions.applied;
+    var defsComplete = defsApplied && definitionsComplete();
+    var ready = hasData && defsApplied && defsComplete;
     dom.validateBtn.disabled = busy || !ready;
     dom.validateBtn.setAttribute('aria-busy', state.phase === 'validating' ? 'true' : 'false');
+    if (!ready && !busy) {
+      dom.validateBtn.title = !hasData
+        ? 'Unggah file Excel atau isi input langsung terlebih dahulu.'
+        : (!defsApplied ? 'Tekan Pakai Data untuk menampilkan Definisi Nama & Nomor Akun.' : 'Lengkapi Nama Akun untuk semua transaksi sebelum verifikasi.');
+    } else {
+      dom.validateBtn.removeAttribute('title');
+    }
     var label = dom.validateBtn.querySelector('span');
     if (label) label.textContent = state.phase === 'validating' ? 'Memverifikasi…' : 'Verifikasi Data';
     updateSourceStatus();
@@ -1535,7 +2819,10 @@
     if (changed && !silent && state.summary) {
       invalidateValidatedForEdit();
     }
-    if (changed && !silent) clearDirectMarks();
+    if (changed && !silent) {
+      clearDirectMarks();
+      clearDefinitionState();
+    }
     updateValidateState();
   }
 
@@ -1667,10 +2954,20 @@
       dom.downloadTemplateBtn, dom.loadDemoBtn, dom.replaceFileBtn, dom.removeFileBtn, dom.fileInput,
       dom.validateBtn, dom.directAddRowBtn, dom.directSampleBtn, dom.directClearBtn,
       dom.newIdentityBtn, dom.identityCode, dom.identityName, dom.identitySaveBtn, dom.identityCancelBtn,
-      dom.sourceExcelTab, dom.sourceDirectTab];
-    controls.forEach(function (el) { if (el) el.disabled = busy; });
+      dom.sourceExcelTab, dom.sourceDirectTab,
+      dom.accountSourceSelect, dom.accountUploadBtn, dom.accountBalanceBtn, dom.downloadAccountReportBtn,
+      dom.bulkCompositionSelect, dom.definitionLoadMoreBtn];
+    controls.forEach(function (el) { if (el && el !== dom.applyDataBtn) el.disabled = busy; });
     var directInputs = dom.directTableBody ? dom.directTableBody.querySelectorAll('input, button') : [];
     for (var i = 0; i < directInputs.length; i++) directInputs[i].disabled = busy;
+    var defInputs = document.querySelectorAll('#accountCard .def-name-input, #accountCard .bulk-account-input');
+    for (var di = 0; di < defInputs.length; di++) defInputs[di].disabled = busy;
+    if (busy) {
+      if (dom.accountSourceSelect) dom.accountSourceSelect.disabled = true;
+      if (dom.bulkApplyBtn) dom.bulkApplyBtn.disabled = true;
+    } else {
+      updateBulkSummary();
+    }
     dom.dropzone.classList.toggle('is-disabled', busy);
     dom.dropzone.setAttribute('aria-disabled', busy ? 'true' : 'false');
     dom.dropzone.tabIndex = busy ? -1 : 0;
@@ -1716,6 +3013,7 @@
     input.classList.remove('is-invalid');
     input.removeAttribute('aria-invalid');
     input.removeAttribute('title');
+    clearDefinitionState();
     if (state.summary && state.source === 'direct') invalidateValidatedForEdit();
     updateDirectFoot();
     updateValidateState();
@@ -1731,6 +3029,7 @@
     markDirectSampleEditedIfNeeded();
     state.directRows.splice(idx, 1);
     if (!state.directRows.length) state.directRows.push(emptyDirectRow());
+    clearDefinitionState();
     if (state.summary && state.source === 'direct') invalidateValidatedForEdit();
     renderDirectTable();
     scheduleHistorySnapshot('input', 'Baris input langsung dihapus');
@@ -1748,14 +3047,19 @@
     var startCol = Number(input.getAttribute('data-col'));
     var lines = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
     if (lines.length && lines[lines.length - 1] === '') lines.pop();
+    var startVisibleIdx = 0;
+    for (var vf = 0; vf < DIRECT_VISIBLE_FIELDS.length; vf++) {
+      if (DIRECT_VISIBLE_FIELDS[vf].col === startCol) { startVisibleIdx = vf; break; }
+    }
     var previousCount = state.directRows.length;
     for (var r = 0; r < lines.length; r++) {
       var cells = lines[r].split('\t');
       var targetRow = startRow + r;
       while (state.directRows.length <= targetRow) state.directRows.push(emptyDirectRow());
       for (var c = 0; c < cells.length; c++) {
-        var targetCol = startCol + c;
-        if (targetCol >= DIRECT_FIELDS.length) break;
+        var visIdx = startVisibleIdx + c;
+        if (visIdx >= DIRECT_VISIBLE_FIELDS.length) break;
+        var targetCol = DIRECT_VISIBLE_FIELDS[visIdx].col;
         state.directRows[targetRow][targetCol] = cells[c];
       }
     }
@@ -1782,6 +3086,7 @@
       }
     }
     markDirectSampleEditedIfNeeded();
+    clearDefinitionState();
     if (state.summary && state.source === 'direct') invalidateValidatedForEdit();
     updateDirectFoot();
     updateValidateState();
@@ -1794,6 +3099,7 @@
     markDirectSampleEditedIfNeeded();
     var index = state.directRows.length;
     state.directRows.push(emptyDirectRow());
+    clearDefinitionState();
     var rowEl = appendDirectRowElement(index);
     updateDirectFoot();
     updateValidateState();
@@ -1809,17 +3115,19 @@
     state.directIsSample = true;
     state.directSampleEdited = false;
     state.directRows = DEMO_ROWS.map(function (row) { return row.slice(); });
+    clearDefinitionState();
     if (state.summary && state.source === 'direct') invalidateValidatedForEdit();
     renderDirectTable();
     scheduleHistorySnapshot('input', 'Contoh data diisi ke Input Langsung');
-    addLog('DEMO', 'Contoh data diisi ke input langsung (7 JV / 15 baris). Tekan "Verifikasi Data" untuk memeriksa.', 'info', { quiet: true });
-    showToast('Contoh data diisi. Tekan Verifikasi Data.');
+    addLog('DEMO', 'Contoh data diisi ke input langsung (7 JV / 15 baris). Tekan "Pakai Data" lalu lengkapi Nama Akun.', 'info', { quiet: true });
+    showToast('Contoh data diisi. Tekan Pakai Data.');
   }
 
   function clearDirectInput() {
     if (state.busy) return;
     state.directRows = [emptyDirectRow(), emptyDirectRow(), emptyDirectRow()];
     markDirectSampleEditedIfNeeded();
+    clearDefinitionState();
     if (state.summary && state.source === 'direct') invalidateValidatedForEdit();
     renderDirectTable();
     scheduleHistorySnapshot('input', 'Input langsung dikosongkan');
@@ -2360,6 +3668,8 @@
     }
     state.phase = 'idle';
     state.stagedFile = null;
+    clearDefinitionState();
+    if (dom.accountFeedback) { dom.accountFeedback.hidden = true; dom.accountFeedback.textContent = ''; }
     resetSummaryState();
     resetValidationPanel();
     if (state.source === 'excel') showUploadIdle();
@@ -2397,6 +3707,7 @@
     clearTimeout(state.previewTimer);
     clearResult();
     state.stagedFile = null;
+    clearDefinitionState();
     resetSummaryState();
     resetValidationPanel();
 
@@ -2422,6 +3733,7 @@
     clearTimeout(state.previewTimer);
     clearResult();
     state.stagedFile = null;
+    clearDefinitionState();
     resetSummaryState();
     resetValidationPanel();
 
@@ -2453,8 +3765,8 @@
     updateStepper();
     updateValidateState();
     scheduleHistorySnapshot('source', 'Sumber data dimuat: ' + ((msg.meta && msg.meta.name) || 'file'));
-    showToast('File siap diverifikasi. Tekan Verifikasi Data.');
-    announce('File siap diverifikasi. Tekan tombol Verifikasi Data.');
+    showToast('File diterima. Tekan Pakai Data untuk menampilkan definisi Nama Akun.');
+    announce('File diterima. Tekan tombol Pakai Data untuk menampilkan Definisi Nama dan Nomor Akun.');
   }
 
   function startValidation() {
@@ -2464,6 +3776,20 @@
       scrollToSection(1);
       return;
     }
+    if (!state.definitions.applied) {
+      showToast('Tekan Pakai Data terlebih dahulu untuk menampilkan Definisi Nama & Nomor Akun.');
+      if (dom.applyDataBtn) dom.applyDataBtn.focus();
+      return;
+    }
+    if (!definitionsComplete()) {
+      showToast('Lengkapi Nama Akun untuk seluruh transaksi sebelum verifikasi.');
+      if (dom.accountCard) {
+        var topErr = dom.accountCard.getBoundingClientRect().top + window.scrollY - sectionOffset();
+        window.scrollTo({ top: Math.max(0, topErr), behavior: 'smooth' });
+      }
+      return;
+    }
+    syncAssignmentsToTargets();
     var runId = ++state.validationRunId;
     clearTimeout(state.previewTimer);
     clearResult();
@@ -2580,6 +3906,7 @@
     state.excelIsSample = false;
     state.excelSampleEdited = false;
     clearResult();
+    clearDefinitionState();
     resetSummaryState();
     resetValidationPanel();
     showUploadIdle();
@@ -2620,6 +3947,11 @@
       return;
     }
     if (dom.generateBtn.disabled) return;
+    if (!state.definitions.applied || !definitionsComplete()) {
+      showToast('Lengkapi Definisi Nama & Nomor Akun sebelum memproses XML.');
+      updateGenerateState();
+      return;
+    }
     if (!state.summary || state.summary.validJvs === 0) return;
 
     clearResult();
@@ -2797,6 +4129,7 @@
     if (state.phase === 'parsing') {
       state.phase = 'idle';
       state.stagedFile = null;
+      clearDefinitionState();
       resetSummaryState();
       resetValidationPanel();
       showUploadIdle();
@@ -2824,6 +4157,7 @@
       restartWorker();
       state.phase = 'idle';
       state.stagedFile = null;
+      clearDefinitionState();
       resetSummaryState();
       resetValidationPanel();
       showUploadIdle();
@@ -2844,20 +4178,22 @@
   function buildTemplateWorkbook() {
     var headers = Core.TEMPLATE_HEADERS.slice();
     var ws = XLSX.utils.aoa_to_sheet([headers]);
-    var ACCOUNT_COL = Core.COLUMNS.indexOf('GL_ACCOUNT');
-    var ACCOUNT_TEXT_ROWS = 5000;
-    // Force the Account No. input cells to Excel Text (@) so leading zeros,
-    // hyphens, decimal-looking codes, and long numbers stay intact.
-    for (var r = 1; r <= ACCOUNT_TEXT_ROWS; r++) {
-      var accountAddr = XLSX.utils.encode_cell({ r: r, c: ACCOUNT_COL });
-      ws[accountAddr] = { t: 's', v: '', z: '@' };
+    var TEXT_ROWS = 5000;
+    // Keep all text-oriented input columns (Voucher No., Date, Description,
+    // optional CUSTOMER_NO) as Text (@) so leading zeros and dates stay exact.
+    var textCols = [0, 1, 2];
+    for (var r = 1; r <= TEXT_ROWS; r++) {
+      for (var tc = 0; tc < textCols.length; tc++) {
+        var textAddr = XLSX.utils.encode_cell({ r: r, c: textCols[tc] });
+        ws[textAddr] = { t: 's', v: '', z: '@' };
+      }
     }
-    ws['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: ACCOUNT_TEXT_ROWS, c: headers.length - 1 } });
+    ws['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: TEXT_ROWS, c: headers.length + 1 } });
     ws['!cols'] = [
-      { wch: 25 }, { wch: 14 }, { wch: 54 }, { wch: 22 }, { wch: 17 }, { wch: 17 },
-      { wch: 14 }, { wch: 36 }, { wch: 12 }, { wch: 12 }
+      { wch: 25 }, { wch: 14 }, { wch: 54 }, { wch: 17 }, { wch: 17 },
+      { wch: 14 }, { wch: 36 }, { wch: 12 }, { wch: 12 }, { wch: 14 }
     ];
-    ws['!autofilter'] = { ref: 'A1:J1' };
+    ws['!autofilter'] = { ref: 'A1:I1' };
     for (var c = 0; c < headers.length; c++) {
       var addr = XLSX.utils.encode_cell({ r: 0, c: c });
       if (ws[addr]) ws[addr].z = '@';
@@ -2866,24 +4202,24 @@
     var guide = [
       ['PETUNJUK PENGISIAN TEMPLATE AKURATXML'],
       ['Sheet JURNAL diisi mulai baris 2. Satu baris = satu <ACCOUNTLINE>; baris dengan Voucher No. sama digabung menjadi satu <JV>.'],
+      ['Akun No. TIDAK diisi di Excel. Setelah unggah, tekan "Pakai Data" lalu pilih Nama Akun pada tabel Definisi Nama & Nomor Akun.'],
       [],
       ['Nama Kolom', 'Wajib', 'Tipe', 'Keterangan / Contoh'],
       ['Voucher No.', 'Wajib', 'Teks', 'BM/BCA-713/26/11099 — satu nomor mewakili satu blok JV.'],
       ['Date', 'Wajib', 'Tanggal', 'YYYY-MM-DD (2026-11-28). Serial Excel seperti 46354 juga dikonversi otomatis.'],
       ['Description', 'Wajib', 'Teks', 'Pembayaran Inv 2169 PCM Kabel — harus sama untuk semua baris dalam satu JV.'],
-      ['Account No.', 'Wajib', 'Teks (@)', '0101, 1-1001, 1101.01 — kode akun perkiraan sesuai database Accurate 5. Kolom D sudah diformat Text (@); jangan ubah ke Number/Custom/Date.'],
       ['DEBIT', 'Wajib jika sisi debit', 'Angka', '43944900 — isi angka positif. Hanya salah satu DEBIT atau CREDIT yang boleh > 0.'],
       ['CREDIT', 'Wajib jika sisi kredit', 'Angka', '43944900 — isi angka positif; akan menjadi GLAMOUNT negatif di XML.'],
       ['VENDOR_NO', 'Opsional', 'Teks', '1000 — jika terisi, <VENDORNO> dicetak tepat setelah <GLAMOUNT>.'],
       ['Memo', 'Opsional', 'Teks', 'Keterangan khusus per baris akun. Jika kosong, dicetak <DESCRIPTION/>.'],
       ['CURRENCY', 'Opsional', 'Teks', 'IDR, USD, dll (3 huruf kapital). Kosongkan untuk <CURRENCYNAME/>.'],
       ['Nilai Tukar', 'Opsional', 'Angka', '1 (default). Valas: PRIMEAMOUNT = GLAMOUNT / RATE.'],
-      ['CUSTOMER_NO', 'Opsional', 'Teks', 'Boleh ditambahkan manual di kolom K; jika terisi dicetak <CUSTOMERNO>.'],
+      ['CUSTOMER_NO', 'Opsional', 'Teks', 'Boleh ditambahkan manual di kolom J; jika terisi dicetak <CUSTOMERNO>.'],
       [],
       ['Aturan wajib', '', '', 'Total DEBIT = total CREDIT untuk setiap Voucher No., minimal 2 baris akun (1 debit dan 1 kredit).'],
-      ['Account No. aman', '', '', 'Template mengunci format kolom Account No. (D) sebagai Text (@) mulai baris 2. Jika mengetik manual, atur format sel ke Text atau awali nilai dengan apostrof (0101, 1-1001, 1101.01, angka panjang).'],
-      ['Header lama', '', '', 'Alias kompatibilitas yang tetap dikenali saat upload: JV_NUMBER, TRANS_DATE, TRANS_DESCRIPTION, GL_ACCOUNT, LINE_DESCRIPTION, RATE.'],
-      ['Data contoh', '', '', 'Gunakan tombol "Muat data contoh (7 JV)" di aplikasi untuk melihat contoh XML yang valid.']
+      ['Definisi akun', '', '', 'Definisi Nama & Nomor Akun muncul setelah tombol "Pakai Data" ditekan. Pilih Nama Akun dari daftar default Accurate 5 atau unggah daftar akun ekspor Accurate 5 (.xls/.xlsx).'],
+      ['Header lama', '', '', 'Alias kompatibilitas yang tetap dikenali saat upload: JV_NUMBER, TRANS_DATE, TRANS_DESCRIPTION, GL_ACCOUNT (diabaikan), LINE_DESCRIPTION, RATE.'],
+      ['Data contoh', '', '', 'Gunakan tombol "Muat data contoh (7 JV)" di aplikasi lalu tekan "Pakai Data" untuk mencoba alur definisi akun dan XML.']
     ];
     var wsGuide = XLSX.utils.aoa_to_sheet(guide);
     wsGuide['!cols'] = [{ wch: 25 }, { wch: 21 }, { wch: 12 }, { wch: 92 }];
@@ -4202,6 +5538,11 @@
     state.excelSampleEdited = false;
     state.directIsSample = false;
     state.directSampleEdited = false;
+    state.accountCatalog.userAccounts = [];
+    state.accountCatalog.userFileName = '';
+    state.accountCatalog.uploadedAt = 0;
+    state.accountCatalog.activeSource = 'default';
+    refreshAccountCatalogUI();
     resetLogs(true, { persist: false });
     addLog('RESET', 'Seluruh pengaturan dan data lokal berhasil direset.', 'warn', { quiet: true, persist: false });
     hideSettingsLoading();
@@ -6182,6 +7523,7 @@
         applyTheme(state.settings);
         populateBranchSelect(state.settings.branchCode);
         onConfigChanged();
+        await restoreSavedAccountList();
         try {
           await Storage.saveSettings(state.settings);
         } catch (saveErr) {
@@ -6663,6 +8005,40 @@
     }
     if (dom.validateBtn) dom.validateBtn.addEventListener('click', startValidation);
 
+    // Apply Data + account definition controls.
+    if (dom.applyDataBtn) dom.applyDataBtn.addEventListener('click', applyDataToDefinitions);
+    if (dom.accountBalanceBtn) {
+      dom.accountBalanceBtn.addEventListener('click', function () {
+        state.accountLiveOpen = !state.accountLiveOpen;
+        renderAccountLive();
+      });
+    }
+    if (dom.downloadAccountReportBtn) dom.downloadAccountReportBtn.addEventListener('click', downloadAccountReport);
+    if (dom.accountUploadBtn && dom.accountFileInput) {
+      dom.accountUploadBtn.addEventListener('click', function () {
+        if (!state.busy) dom.accountFileInput.click();
+      });
+      dom.accountFileInput.addEventListener('change', function () {
+        var file = dom.accountFileInput.files && dom.accountFileInput.files[0];
+        if (file) handleAccountFile(file);
+      });
+    }
+    if (dom.accountSourceSelect) dom.accountSourceSelect.addEventListener('change', handleAccountSourceChange);
+    if (dom.definitionGroups) dom.definitionGroups.addEventListener('input', handleDefinitionInput);
+    if (dom.definitionLoadMoreBtn) {
+      dom.definitionLoadMoreBtn.addEventListener('click', function () {
+        state.definitions.visibleGroups = (state.definitions.visibleGroups || 40) + 40;
+        renderDefinitionGroups();
+      });
+    }
+    if (dom.bulkCompositionSelect) {
+      dom.bulkCompositionSelect.addEventListener('change', function () {
+        selectBulkComposition(dom.bulkCompositionSelect.value, true);
+      });
+    }
+    if (dom.bulkSetSlots) dom.bulkSetSlots.addEventListener('input', handleBulkSlotInput);
+    if (dom.bulkApplyBtn) dom.bulkApplyBtn.addEventListener('click', applyBulkSet);
+
     // Drag & drop over the entire upload card.
     var dragDepth = 0;
     function hasFiles(event) {
@@ -6802,6 +8178,7 @@
     }
     state.loaderStartedAt = Date.now();
     state.directRows = [emptyDirectRow(), emptyDirectRow(), emptyDirectRow()];
+    loadEmbeddedDefaultAccounts();
     wireEvents();
     wireDynamicMotion();
     renderAccentSwatches();

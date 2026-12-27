@@ -22,16 +22,45 @@
     'RATE'
   ];
 
-  var REQUIRED_COLUMNS = [
+  // Input template columns: Account No. is intentionally absent from the
+  // input workbook and direct table. It is injected later from the account
+  // definition section (Nama Akun -> No. Akun) before validation/XML export.
+  var TEMPLATE_COLUMNS = [
     'JV_NUMBER',
     'TRANS_DATE',
     'TRANS_DESCRIPTION',
-    'GL_ACCOUNT',
     'DEBIT',
-    'CREDIT'
+    'CREDIT',
+    'VENDOR_NO',
+    'LINE_DESCRIPTION',
+    'CURRENCY',
+    'RATE'
   ];
 
+  var REQUIRED_COLUMNS = TEMPLATE_COLUMNS.slice();
+
+  // Legacy templates with an Account No. column are still readable; the
+  // column is accepted as an ignored compatibility column because the UI no
+  // longer asks users to type Account No. manually.
+  var LEGACY_IGNORED_COLUMNS = ['GL_ACCOUNT'];
+
   var OPTIONAL_COLUMNS = ['VENDOR_NO', 'CUSTOMER_NO', 'LINE_DESCRIPTION', 'CURRENCY', 'RATE'];
+
+  // Canonical internal slots used by direct input grids. Slot 3 (GL_ACCOUNT)
+  // is kept internally for worker/XML compatibility but is never rendered as
+  // an input field in the UI.
+  var DIRECT_INPUT_COLUMNS = [
+    'JV_NUMBER',
+    'TRANS_DATE',
+    'TRANS_DESCRIPTION',
+    'DEBIT',
+    'CREDIT',
+    'VENDOR_NO',
+    'LINE_DESCRIPTION',
+    'CURRENCY',
+    'RATE',
+    'CUSTOMER_NO'
+  ];
 
   // Accurate-style labels used by the UI, validation messages, and Excel template.
   // Internal field keys stay stable so XML generation and legacy templates keep working.
@@ -49,7 +78,7 @@
     CUSTOMER_NO: 'CUSTOMER_NO'
   });
 
-  var TEMPLATE_HEADERS = COLUMNS.map(function (name) { return COLUMN_LABELS[name]; });
+  var TEMPLATE_HEADERS = TEMPLATE_COLUMNS.map(function (name) { return COLUMN_LABELS[name]; });
 
   // Accepted normalized header tokens. New Accurate labels are canonical; old
   // AkuratXML template headers remain accepted for backward compatibility.
@@ -149,14 +178,15 @@
   }
 
   /**
-   * Strict template header validation. A valid AkuratXML template has all ten
-   * canonical columns (new Accurate labels or legacy headers), no duplicate
-   * canonical fields, and only the optional CUSTOMER_NO extra.
+   * Strict template header validation. A valid AkuratXML input template has
+   * all required transaction columns (without Account No.), no duplicate
+   * canonical fields, and only optional CUSTOMER_NO plus the legacy Account
+   * No. compatibility column.
    */
   function validateTemplateHeaders(rawHeaders) {
     var raw = rawHeaders || [];
     var mapped = mapHeaders(raw);
-    var missing = COLUMNS.filter(function (name) { return mapped.map[name] === undefined; });
+    var missing = TEMPLATE_COLUMNS.filter(function (name) { return mapped.map[name] === undefined; });
     var unknown = [];
     for (var i = 0; i < raw.length; i++) {
       var rawText = String(raw[i] == null ? '' : raw[i]).replace(/^\uFEFF/, '').trim();
@@ -1273,10 +1303,475 @@
     return lines.join('\n');
   }
 
+  /* ------------------------------------------------------------------ */
+  /* Account list parser (Accurate 5 export) + account definitions       */
+  /* ------------------------------------------------------------------ */
+
+  var ACCOUNT_NO_HEADERS = ['NO_AKUN', 'NOMOR_AKUN', 'KODE_AKUN', 'NO_PERKIRAAN', 'NOMOR_PERKIRAAN', 'ACCOUNT_NO', 'ACCOUNT_NUMBER'];
+  var ACCOUNT_NAME_HEADERS = ['NAMA_AKUN', 'NAMA_PERKIRAAN', 'ACCOUNT_NAME', 'NAMA'];
+  var ACCOUNT_TYPE_HEADERS = ['TIPE_AKUN', 'TIPE_INDUK', 'TIPE_INDUK_AKUN', 'KELOMPOK_AKUN', 'KATEGORI_AKUN', 'ACCOUNT_TYPE', 'PARENT_TYPE', 'TIPE'];
+  var ACCOUNT_BALANCE_HEADERS = ['SALDO', 'SALDO_AKHIR', 'SALDO_AWAL', 'BALANCE', 'ENDING_BALANCE'];
+  var ACCOUNT_NO_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+  var ACCOUNT_MAX_ROWS = 200000;
+
+  /**
+   * Normalize an Accurate account number while preserving meaningful
+   * separators. Accurate exports in Indonesian locale store sub-account
+   * separators as commas ("1000,01"); the app displays/canonicalizes them as
+   * dots ("1000.01"). Numeric cells are returned without thousands grouping.
+   */
+  function normalizeAccountNumber(value) {
+    if (typeof value === 'number') {
+      if (!Number.isFinite(value)) return '';
+      if (Number.isInteger(value)) return String(value);
+      return String(value).replace(/,/g, '.').trim();
+    }
+    var s = toText(value).replace(/^\uFEFF/, '').replace(/^'/, '').trim();
+    if (!s) return '';
+    s = s.replace(/,/g, '.').replace(/\s+/g, '');
+    return s;
+  }
+
+  function headerMatches(token, list) {
+    return !!token && list.indexOf(token) >= 0;
+  }
+
+  function cellTextForParser(value) {
+    if (value === null || value === undefined) return '';
+    if (typeof value === 'number') {
+      if (!Number.isFinite(value)) return '';
+      return Number.isInteger(value) ? String(value) : String(value);
+    }
+    if (value instanceof Date) return isNaN(value.getTime()) ? '' : value.toISOString().slice(0, 10);
+    return String(value).replace(/^\uFEFF/, '').trim();
+  }
+
+  function parseAccountBalanceCents(value) {
+    if (value === null || value === undefined || value === '') return { cents: 0, error: null };
+    if (typeof value === 'number') {
+      if (!Number.isFinite(value)) return { cents: 0, error: 'Saldo bukan angka yang valid.' };
+      var numCents = Math.round(value * 100);
+      if (!Number.isSafeInteger(numCents) || Math.abs(numCents) > MAX_CENTS) return { cents: 0, error: 'Saldo terlalu besar.' };
+      return { cents: numCents, error: null };
+    }
+    var text = String(value).trim();
+    if (!text || text === '-' || text === '--') return { cents: 0, error: null };
+    var negative = false;
+    if (/^\(.*\)$/.test(text)) {
+      negative = true;
+      text = text.slice(1, -1).trim();
+    }
+    if (text.charAt(0) === '-') {
+      negative = !negative;
+      text = text.slice(1).trim();
+    }
+    var normalized = normalizeDecimalString(text);
+    if (!normalized) return { cents: 0, error: 'Format saldo tidak dikenali: "' + String(value) + '".' };
+    if (normalized.negative) negative = !negative;
+    var cents = decimalToCents(normalized.value);
+    if (cents === null) return { cents: 0, error: 'Saldo terlalu besar.' };
+    return { cents: negative ? -cents : cents, error: null };
+  }
+
+  /**
+   * Parse a 2D grid of an Accurate 5 "Daftar Akun" export (including .xls).
+   * Detects the header row, flexible columns (No. Akun, Nama Akun, Tipe Akun,
+   * Saldo), indented account number columns (B/C/D), merged cells and footer
+   * metadata. Always sets openingBalanceCents to 0 for a clean starting point.
+   */
+  function parseAccountSheet(rows, options) {
+    options = options || {};
+    var grid = Array.isArray(rows) ? rows : [];
+    var warnings = [];
+    var errors = [];
+    var headerRow = -1;
+    var columns = { accountNo: -1, name: -1, type: -1, balance: -1 };
+    var scanLimit = Math.min(grid.length, options.headerScanLimit || 80);
+
+    for (var r = 0; r < scanLimit; r++) {
+      var row = grid[r];
+      if (!row || !row.length) continue;
+      var found = { accountNo: -1, name: -1, type: -1, balance: -1 };
+      for (var c = 0; c < row.length; c++) {
+        var token = normalizeHeader(row[c]);
+        if (!token) continue;
+        if (found.accountNo < 0 && headerMatches(token, ACCOUNT_NO_HEADERS)) found.accountNo = c;
+        else if (found.name < 0 && headerMatches(token, ACCOUNT_NAME_HEADERS)) found.name = c;
+        else if (found.type < 0 && headerMatches(token, ACCOUNT_TYPE_HEADERS)) found.type = c;
+        else if (found.balance < 0 && headerMatches(token, ACCOUNT_BALANCE_HEADERS)) found.balance = c;
+      }
+      if (found.accountNo >= 0 && found.name >= 0) {
+        headerRow = r;
+        columns = found;
+        break;
+      }
+    }
+
+    if (headerRow < 0) {
+      return {
+        ok: false,
+        accounts: [],
+        errors: ['Header daftar akun tidak ditemukan. Gunakan file ekspor Accurate 5 yang memiliki kolom "No. Akun", "Nama Akun", "Tipe Akun", dan "Saldo".'],
+        warnings: warnings,
+        meta: { headerRow: 0, columns: columns, skippedRows: 0, count: 0, sheetName: options.sheetName || '' }
+      };
+    }
+
+    if (columns.type < 0) columns.type = columns.name + 1;
+    var nameEnd = columns.type > columns.name ? columns.type : (columns.balance > columns.name ? columns.balance : Number.MAX_SAFE_INTEGER);
+    var typeEnd = columns.balance > columns.type ? columns.balance : Number.MAX_SAFE_INTEGER;
+    var rawCount = 0;
+    var skipped = 0;
+    var seen = new Map();
+    var accounts = [];
+
+    for (var rr = headerRow + 1; rr < grid.length && rr < headerRow + 1 + ACCOUNT_MAX_ROWS; rr++) {
+      var dataRow = grid[rr];
+      if (!dataRow || !dataRow.length) continue;
+
+      var accountNo = '';
+      var accountCol = -1;
+      var noEnd = columns.name > columns.accountNo ? columns.name : dataRow.length;
+      for (var nc = columns.accountNo; nc < noEnd && nc < dataRow.length; nc++) {
+        var nv = dataRow[nc];
+        if (nv === null || nv === undefined || String(nv).trim() === '') continue;
+        var candidate = normalizeAccountNumber(nv);
+        if (!candidate) continue;
+        accountNo = candidate;
+        accountCol = nc;
+        break;
+      }
+      if (!accountNo) {
+        // Blank separator / footer rows (title, print timestamp, -1) have no
+        // account number in the account-number band.
+        continue;
+      }
+      rawCount++;
+
+      var accountName = '';
+      for (var mc = columns.name; mc < nameEnd && mc < dataRow.length; mc++) {
+        var nameText = cellTextForParser(dataRow[mc]);
+        if (nameText) { accountName = nameText.trim(); break; }
+      }
+      var accountType = '';
+      if (columns.type >= 0) {
+        for (var tc = columns.type; tc < typeEnd && tc < dataRow.length; tc++) {
+          var typeText = cellTextForParser(dataRow[tc]);
+          if (typeText) { accountType = typeText.trim(); break; }
+        }
+      }
+
+      if (!accountName) {
+        skipped++;
+        warnings.push('Baris ' + (rr + 1) + ': No. Akun "' + accountNo + '" tidak memiliki Nama Akun dan dilewati.');
+        continue;
+      }
+      if (!ACCOUNT_NO_RE.test(accountNo)) {
+        skipped++;
+        warnings.push('Baris ' + (rr + 1) + ': No. Akun "' + accountNo + '" memiliki format tidak valid dan dilewati.');
+        continue;
+      }
+      if (seen.has(accountNo)) {
+        skipped++;
+        var existing = seen.get(accountNo);
+        if (existing.name !== accountName) {
+          warnings.push('No. Akun ganda ' + accountNo + ' ("' + existing.name + '" vs "' + accountName + '") dilewati salah satu.');
+        }
+        continue;
+      }
+
+      var balanceCents = 0;
+      if (columns.balance >= 0) {
+        for (var bc = columns.balance; bc < dataRow.length; bc++) {
+          var rawBalance = dataRow[bc];
+          if (rawBalance === null || rawBalance === undefined || String(rawBalance).trim() === '') continue;
+          var parsedBalance = parseAccountBalanceCents(rawBalance);
+          if (parsedBalance.error) {
+            warnings.push('Baris ' + (rr + 1) + ': ' + parsedBalance.error + ' Saldo dianggap 0.');
+          } else {
+            balanceCents = parsedBalance.cents;
+          }
+          break;
+        }
+      }
+
+      var level = Math.max(1, accountCol - columns.accountNo + 1);
+      var account = {
+        no: accountNo,
+        name: accountName,
+        type: accountType || 'Tanpa Tipe',
+        level: level,
+        openingBalanceCents: balanceCents,
+        endingBalanceCents: balanceCents
+      };
+      seen.set(accountNo, account);
+      accounts.push(account);
+    }
+
+    if (!accounts.length) {
+      errors.push('Tidak ada akun valid yang ditemukan pada file. Pastikan file berisi daftar akun ekspor Accurate 5.');
+    }
+
+    return {
+      ok: accounts.length > 0 && errors.length === 0,
+      accounts: accounts,
+      errors: errors,
+      warnings: warnings,
+      meta: {
+        headerRow: headerRow + 1,
+        columns: {
+          accountNo: columns.accountNo,
+          name: columns.name,
+          type: columns.type,
+          balance: columns.balance
+        },
+        rawCount: rawCount,
+        skippedRows: skipped,
+        count: accounts.length,
+        sheetName: options.sheetName || ''
+      }
+    };
+  }
+
+  function groupAccountsByType(accounts) {
+    var groups = [];
+    var map = {};
+    var list = Array.isArray(accounts) ? accounts : [];
+    for (var i = 0; i < list.length; i++) {
+      var acc = list[i];
+      if (!acc || !acc.no) continue;
+      var type = acc.type || 'Tanpa Tipe';
+      if (!map[type]) {
+        map[type] = { type: type, accounts: [] };
+        groups.push(map[type]);
+      }
+      map[type].accounts.push(acc);
+    }
+    return groups;
+  }
+
+  function formatSignedMoneyIdr(cents) {
+    var n = Number(cents) || 0;
+    if (n > 0) return '+ ' + formatMoneyIdr(n);
+    return formatMoneyIdr(n);
+  }
+
+  /**
+   * Analyze transaction input rows into balanced/unbalanced JV groups for the
+   * "Definisi Nama & Nomor Akun" panel. Account No. is intentionally ignored
+   * here; each line starts without a Nama Akun selection.
+   */
+  function buildTransactionDefinitions(rows, rowNumbers, options) {
+    options = options || {};
+    var list = Array.isArray(rows) ? rows : [];
+    var date1904 = !!options.date1904;
+    var groups = [];
+    var groupMap = {};
+    var rowCount = 0;
+    var totalDebitCents = 0;
+    var totalCreditCents = 0;
+
+    function addGroupError(group, message) {
+      if (group.errors.indexOf(message) < 0) group.errors.push(message);
+    }
+
+    for (var i = 0; i < list.length; i++) {
+      var row = list[i];
+      if (!row || isBlankRow(row)) continue;
+      rowCount++;
+      var rowNumber = rowNumbers && rowNumbers[i] ? rowNumbers[i] : i + 1;
+      var jv = toText(row[0]);
+      var dateRes = parseDateValue(row[1], date1904);
+      var desc = toText(row[2]);
+      var debitRes = parseAmountValue(row[4]);
+      var creditRes = parseAmountValue(row[5]);
+      var rowErrors = [];
+      if (!jv) rowErrors.push('Voucher No. wajib diisi.');
+      if (dateRes.error) rowErrors.push(dateRes.error);
+      if (!desc) rowErrors.push('Description wajib diisi.');
+      if (debitRes.error) rowErrors.push(debitRes.error);
+      if (creditRes.error) rowErrors.push(creditRes.error);
+
+      var debitCents = debitRes.error ? 0 : (debitRes.value || 0);
+      var creditCents = creditRes.error ? 0 : (creditRes.value || 0);
+      var side = 'unknown';
+      if (!debitRes.error && !creditRes.error) {
+        if (debitCents > 0 && creditCents > 0) {
+          rowErrors.push('Isi hanya salah satu dari DEBIT atau CREDIT untuk setiap baris akun.');
+        } else if (debitCents <= 0 && creditCents <= 0) {
+          rowErrors.push('Salah satu dari DEBIT atau CREDIT harus lebih dari 0.');
+        } else if (debitCents > 0) {
+          side = 'debit';
+        } else {
+          side = 'credit';
+        }
+      }
+
+      var key = jv || ('__row_' + rowNumber);
+      var group = groupMap[key];
+      if (!group) {
+        group = {
+          id: 'def-g-' + groups.length,
+          voucher: jv,
+          date: dateRes.iso || toText(row[1]),
+          description: desc,
+          rows: [],
+          debitTotalCents: 0,
+          creditTotalCents: 0,
+          debitCount: 0,
+          creditCount: 0,
+          unknownCount: 0,
+          balanced: false,
+          compositionKey: '',
+          errors: []
+        };
+        groupMap[key] = group;
+        groups.push(group);
+      }
+      if (!group.date && dateRes.iso) group.date = dateRes.iso;
+      if (!group.description && desc) group.description = desc;
+
+      var line = {
+        rowIndex: i,
+        rowNumber: rowNumber,
+        voucher: jv,
+        date: dateRes.iso || toText(row[1]),
+        description: desc,
+        side: side,
+        slot: 0,
+        slotLabel: '',
+        debitCents: debitCents,
+        creditCents: creditCents,
+        amountCents: side === 'credit' ? creditCents : debitCents,
+        accountNo: '',
+        accountName: '',
+        errors: rowErrors
+      };
+      group.rows.push(line);
+      group.debitTotalCents += debitCents;
+      group.creditTotalCents += creditCents;
+      totalDebitCents += debitCents;
+      totalCreditCents += creditCents;
+    }
+
+    for (var g = 0; g < groups.length; g++) {
+      var grp = groups[g];
+      var dc = 0, cc = 0, uc = 0;
+      for (var li = 0; li < grp.rows.length; li++) {
+        var current = grp.rows[li];
+        if (current.side === 'debit') {
+          dc++;
+          current.slot = dc;
+          current.slotLabel = 'Debit ' + dc;
+        } else if (current.side === 'credit') {
+          cc++;
+          current.slot = cc;
+          current.slotLabel = 'Kredit ' + cc;
+        } else {
+          uc++;
+          current.slot = uc;
+          current.slotLabel = 'Baris ' + uc;
+        }
+      }
+      grp.debitCount = dc;
+      grp.creditCount = cc;
+      grp.unknownCount = uc;
+      grp.balanced = grp.debitTotalCents > 0 && grp.creditTotalCents > 0 &&
+        grp.debitTotalCents === grp.creditTotalCents && uc === 0;
+      grp.compositionKey = dc + 'd-' + cc + 'c' + (uc ? '-u' + uc : '');
+      if (grp.debitTotalCents !== grp.creditTotalCents) {
+        addGroupError(grp, 'Transaksi tidak seimbang: total debit ' + formatMoneyIdr(grp.debitTotalCents) +
+          ', total kredit ' + formatMoneyIdr(grp.creditTotalCents) + '.');
+      }
+      if (grp.rows.length < 2) {
+        addGroupError(grp, 'Minimal 2 baris akun (1 debit dan 1 kredit) diperlukan untuk satu transaksi.');
+      } else if (!grp.debitCount || !grp.creditCount) {
+        addGroupError(grp, 'Transaksi harus memiliki minimal satu baris debit dan satu baris kredit.');
+      }
+      if (uc > 0) addGroupError(grp, uc + ' baris belum memiliki nominal DEBIT atau CREDIT yang valid.');
+    }
+
+    return {
+      ok: groups.length > 0,
+      groups: groups,
+      rowCount: rowCount,
+      totalDebitCents: totalDebitCents,
+      totalCreditCents: totalCreditCents
+    };
+  }
+
+  /**
+   * Compute live debit/credit/ending balances per account grouped by Tipe
+   * Induk. entries: [{ accountNo, debitCents, creditCents }].
+   */
+  function computeAccountBalances(accounts, entries) {
+    var list = Array.isArray(accounts) ? accounts : [];
+    var movement = {};
+    var listEntries = Array.isArray(entries) ? entries : [];
+    for (var i = 0; i < listEntries.length; i++) {
+      var e = listEntries[i];
+      if (!e || !e.accountNo) continue;
+      if (!movement[e.accountNo]) movement[e.accountNo] = { debitCents: 0, creditCents: 0, lines: 0 };
+      movement[e.accountNo].debitCents += Number(e.debitCents) || 0;
+      movement[e.accountNo].creditCents += Number(e.creditCents) || 0;
+      movement[e.accountNo].lines++;
+    }
+
+    var out = [];
+    var known = {};
+    var totals = { debitCents: 0, creditCents: 0, balanceCents: 0, openingBalanceCents: 0 };
+    for (var a = 0; a < list.length; a++) {
+      var acc = list[a];
+      if (!acc || !acc.no) continue;
+      known[acc.no] = true;
+      var mv = movement[acc.no] || { debitCents: 0, creditCents: 0, lines: 0 };
+      var opening = Number(acc.openingBalanceCents) || 0;
+      var balance = opening + mv.debitCents - mv.creditCents;
+      out.push({
+        no: acc.no,
+        name: acc.name || '',
+        type: acc.type || 'Tanpa Tipe',
+        level: acc.level || 1,
+        openingBalanceCents: opening,
+        debitCents: mv.debitCents,
+        creditCents: mv.creditCents,
+        balanceCents: balance,
+        lines: mv.lines
+      });
+      totals.debitCents += mv.debitCents;
+      totals.creditCents += mv.creditCents;
+      totals.balanceCents += balance;
+      totals.openingBalanceCents += opening;
+    }
+
+    var unmatched = { count: 0, debitCents: 0, creditCents: 0 };
+    Object.keys(movement).forEach(function (key) {
+      if (known[key]) return;
+      unmatched.count++;
+      unmatched.debitCents += movement[key].debitCents;
+      unmatched.creditCents += movement[key].creditCents;
+    });
+
+    var grouped = groupAccountsByType(out).map(function (grp) {
+      var g = { type: grp.type, accounts: grp.accounts, debitCents: 0, creditCents: 0, balanceCents: 0 };
+      for (var j = 0; j < grp.accounts.length; j++) {
+        g.debitCents += grp.accounts[j].debitCents;
+        g.creditCents += grp.accounts[j].creditCents;
+        g.balanceCents += grp.accounts[j].balanceCents;
+      }
+      return g;
+    });
+
+    return { accounts: out, groups: grouped, totals: totals, unmatched: unmatched };
+  }
+
   return {
     COLUMNS: COLUMNS,
+    TEMPLATE_COLUMNS: TEMPLATE_COLUMNS,
     REQUIRED_COLUMNS: REQUIRED_COLUMNS,
+    LEGACY_IGNORED_COLUMNS: LEGACY_IGNORED_COLUMNS,
     OPTIONAL_COLUMNS: OPTIONAL_COLUMNS,
+    DIRECT_INPUT_COLUMNS: DIRECT_INPUT_COLUMNS,
     COLUMN_LABELS: COLUMN_LABELS,
     TEMPLATE_HEADERS: TEMPLATE_HEADERS,
     HEADER_ALIASES: HEADER_ALIASES,
@@ -1318,6 +1813,13 @@
     expandZipTokens: expandZipTokens,
     validateZipFileName: validateZipFileName,
     detectDelimiter: detectDelimiter,
-    parseCsv: parseCsv
+    parseCsv: parseCsv,
+    normalizeAccountNumber: normalizeAccountNumber,
+    parseAccountBalanceCents: parseAccountBalanceCents,
+    parseAccountSheet: parseAccountSheet,
+    groupAccountsByType: groupAccountsByType,
+    buildTransactionDefinitions: buildTransactionDefinitions,
+    computeAccountBalances: computeAccountBalances,
+    formatSignedMoneyIdr: formatSignedMoneyIdr
   };
 });

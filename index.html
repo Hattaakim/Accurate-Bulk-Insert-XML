@@ -66,6 +66,9 @@
     <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 2.5 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.3l-5.8 3.1 1.1-6.5L2.6 9.3l6.5-.9Z"/></symbol>
     <symbol id="i-play" viewBox="0 0 24 24"><path d="m7 4 13 8-13 8Z"/></symbol>
     <symbol id="i-table" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18"/><path d="M9 4v16"/></symbol>
+    <symbol id="i-wallet" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v1"/><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M16 13h5"/><circle cx="16.5" cy="13.5" r=".5"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 2 9 5-9 5-9-5 9-5z"/><path d="m3 12 9 5 9-5"/><path d="m3 17 9 5 9-5"/></symbol>
     <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
   </svg>
 
@@ -113,7 +116,7 @@
     <section class="hero" aria-labelledby="pageTitle">
       <p class="eyebrow"><span class="eyebrow__line" aria-hidden="true"></span>Journal Voucher · Accurate 5 Exim</p>
       <h1 id="pageTitle">Dari Excel jurnal ke <span>XML siap impor.</span></h1>
-      <p class="hero__lead">Unggah template Excel atau isi langsung, verifikasi saat Anda siap, lalu periksa pratinjau data dan XML sebelum mengekspor batch ZIP. Semuanya diproses di perangkat Anda.</p>
+      <p class="hero__lead">Unggah template Excel atau isi langsung, definisikan Nama Akun tanpa mengetik Account No., verifikasi saat Anda siap, lalu periksa pratinjau data dan XML sebelum mengekspor batch ZIP. Semuanya diproses di perangkat Anda.</p>
     </section>
 
     <nav class="stepper-wrap" aria-label="Navigasi bagian proses">
@@ -300,7 +303,7 @@
 
                 <div class="template-tips">
                   <svg class="icon icon--sm" aria-hidden="true"><use href="#i-info"/></svg>
-                  <p><strong>Tips singkat:</strong> unduh template, isi sheet <span class="mono">JURNAL</span> mulai baris 2, dan jangan ubah nama atau urutan header. Kolom opsional <span class="mono">CUSTOMER_NO</span> boleh ditambahkan di kolom K.</p>
+                  <p><strong>Tips singkat:</strong> unduh template, isi sheet <span class="mono">JURNAL</span> mulai baris 2 tanpa mengetik <span class="mono">Account No.</span>, lalu tekan <strong>Pakai Data</strong>. Kolom opsional <span class="mono">CUSTOMER_NO</span> boleh ditambahkan di kolom J.</p>
                 </div>
 
                 <div class="file-card" id="fileCard" hidden>
@@ -330,7 +333,7 @@
 
                 <div class="upload-foot" id="uploadFoot">
                   <p>Belum punya file? <button class="link-btn link-btn--inline" id="loadDemoBtn" type="button">Muat data contoh (7 JV)</button></p>
-                  <p class="upload-foot__spec">Template resmi · 10 kolom · <span class="mono">Voucher No.</span> menjadi kunci grup</p>
+                  <p class="upload-foot__spec">Template resmi · 9 kolom + CUSTOMER_NO opsional · <span class="mono">Voucher No.</span> menjadi kunci grup</p>
                 </div>
               </div>
 
@@ -354,7 +357,6 @@
                         <th data-field="JV_NUMBER">Voucher No.</th>
                         <th data-field="TRANS_DATE">Date</th>
                         <th data-field="TRANS_DESCRIPTION">Description</th>
-                        <th data-field="GL_ACCOUNT">Account No.</th>
                         <th class="num" data-field="DEBIT">DEBIT</th>
                         <th class="num" data-field="CREDIT">CREDIT</th>
                         <th data-field="VENDOR_NO">VENDOR_NO</th>
@@ -368,13 +370,129 @@
                     <tbody id="directTableBody"></tbody>
                   </table>
                 </div>
-                <p class="direct-foot" id="directFoot">0 baris siap diverifikasi. Tip: tempel data TSV dari Excel langsung ke sel tabel.</p>
+                <p class="direct-foot" id="directFoot">0 baris siap. Tip: tempel data TSV dari Excel langsung ke sel tabel, lalu tekan Pakai Data.</p>
               </div>
 
-              <div class="validate-bar">
+              <div class="apply-bar" id="applyBar">
+                <div class="apply-bar__info">
+                  <span class="pill pill--muted" id="applyStatusPill">Belum ada data</span>
+                  <span id="applyStatusText">Unggah file Excel template atau isi input langsung, lalu tekan Pakai Data.</span>
+                </div>
+                <button class="btn btn--primary btn--lg" id="applyDataBtn" type="button" disabled>
+                  <svg class="icon" aria-hidden="true"><use href="#i-check-circle"/></svg><span>Pakai Data</span>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <section class="card account-card" id="accountCard" aria-labelledby="accountCardTitle" hidden>
+            <div class="card__head">
+              <div>
+                <p class="card__kicker">Definisi akun</p>
+                <h2 id="accountCardTitle">Definisi Nama &amp; Nomor Akun</h2>
+              </div>
+              <div class="account-head-actions">
+                <button class="btn btn--secondary btn--sm account-live-btn" id="accountBalanceBtn" type="button" aria-expanded="false" aria-controls="accountLivePanel">
+                  <svg class="icon" aria-hidden="true"><use href="#i-wallet"/></svg><span>Lihat Saldo Live</span>
+                </button>
+                <button class="btn btn--secondary btn--sm" id="downloadAccountReportBtn" type="button">
+                  <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>Unduh Laporan Daftar Akun</span>
+                </button>
+              </div>
+            </div>
+            <div class="card__body">
+              <div class="account-toolbar">
+                <div class="account-source">
+                  <span class="account-source__icon" aria-hidden="true"><svg class="icon"><use href="#i-book"/></svg></span>
+                  <div class="account-source__copy">
+                    <strong>Daftar Akun Aktif</strong>
+                    <span id="accountSourceInfo">Memuat daftar akun default Accurate 5…</span>
+                  </div>
+                  <label class="account-source__select" for="accountSourceSelect">
+                    <span>Sumber daftar</span>
+                    <select class="input input--sm" id="accountSourceSelect" aria-label="Pilih sumber daftar akun">
+                      <option value="default">Default Accurate 5</option>
+                      <option value="user" disabled>Daftar Unggahan Saya</option>
+                    </select>
+                  </label>
+                  <input type="file" id="accountFileInput" accept=".xls,.xlsx,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
+                  <button class="btn btn--secondary btn--sm" id="accountUploadBtn" type="button">
+                    <svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg><span>Unggah Daftar Akun</span>
+                  </button>
+                </div>
+                <p class="account-feedback" id="accountFeedback" role="status" aria-live="polite" hidden></p>
+              </div>
+
+              <div class="definition-status" id="definitionStatus" data-tone="pending" role="status" aria-live="polite">
+                <span class="definition-status__icon" aria-hidden="true"><svg class="icon"><use href="#i-alert-circle"/></svg></span>
+                <div class="definition-status__copy">
+                  <strong id="definitionStatusTitle">Lengkapi Nama Akun…</strong>
+                  <span id="definitionStatusText">Pilih Nama Akun untuk setiap baris debit dan kredit.</span>
+                </div>
+                <span class="pill pill--muted" id="definitionStatusPill">0 / 0 baris</span>
+              </div>
+              <ul class="definition-errors" id="definitionErrors" hidden></ul>
+
+              <div class="account-live-panel" id="accountLivePanel" hidden>
+                <div class="account-live-panel__head">
+                  <div>
+                    <strong><svg class="icon icon--sm" aria-hidden="true"><use href="#i-eye"/></svg> Saldo Akun Live</strong>
+                    <span id="accountLiveMeta">Saldo mengikuti definisi Nama Akun yang sedang dibuat.</span>
+                  </div>
+                  <span class="live-tag"><span class="live-dot" aria-hidden="true"></span>LIVE</span>
+                </div>
+                <div class="account-live-table-wrap">
+                  <table class="data-table account-live-table">
+                    <thead>
+                      <tr><th>No. Akun</th><th>Nama Akun</th><th class="num">Debit</th><th class="num">Kredit</th><th class="num">Saldo Akhir</th></tr>
+                    </thead>
+                    <tbody id="accountLiveBody"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="bulk-set-panel" id="bulkSetPanel">
+                <div class="bulk-set-panel__head">
+                  <div class="bulk-set-panel__title">
+                    <span class="bulk-set-panel__icon" aria-hidden="true"><svg class="icon"><use href="#i-layers"/></svg></span>
+                    <div>
+                      <strong>Bulk Set Nama Akun</strong>
+                      <span>Terapkan komposisi Nama Akun yang sama ke semua transaksi seimbang dengan pola baris identik.</span>
+                    </div>
+                  </div>
+                  <div class="bulk-set-panel__picker">
+                    <label for="bulkCompositionSelect">Komposisi</label>
+                    <select class="input input--sm" id="bulkCompositionSelect"></select>
+                  </div>
+                </div>
+                <div class="bulk-set-slots" id="bulkSetSlots"></div>
+                <div class="bulk-set-actions">
+                  <span id="bulkSetSummary">Pilih transaksi seimbang untuk melihat komposisi.</span>
+                  <button class="btn btn--primary btn--sm" id="bulkApplyBtn" type="button">
+                    <svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span>Terapkan Bulk Set</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="definition-groups-head">
+                <div>
+                  <strong>Transaksi &amp; Definisi Akun</strong>
+                  <span id="definitionGroupsMeta">Transaksi dikelompokkan per Voucher No. yang seimbang.</span>
+                </div>
+                <div class="definition-legend" aria-hidden="true">
+                  <span class="def-legend def-legend--debit">Debit</span>
+                  <span class="def-legend def-legend--credit">Kredit</span>
+                </div>
+              </div>
+              <div class="definition-groups" id="definitionGroups"></div>
+              <div class="definition-more" id="definitionMore" hidden>
+                <button class="btn btn--secondary btn--sm" id="definitionLoadMoreBtn" type="button">Muat lebih banyak transaksi</button>
+              </div>
+
+              <div class="validate-bar account-verify-bar">
                 <div class="validate-bar__info">
                   <span class="pill pill--muted" id="sourceStatusPill">Belum ada data</span>
-                  <span id="sourceStatusText">Unggah file Excel template atau isi input langsung.</span>
+                  <span id="sourceStatusText">Lengkapi Definisi Nama &amp; Nomor Akun sebelum verifikasi.</span>
                 </div>
                 <button class="btn btn--primary btn--lg" id="validateBtn" type="button" disabled>
                   <svg class="icon" aria-hidden="true"><use href="#i-check-circle"/></svg><span>Verifikasi Data</span>
@@ -886,12 +1004,12 @@
     <div class="modal__body guide">
       <section class="guide__section">
         <h3>1. Alur kerja terpadu</h3>
-        <p>Seluruh proses tersusun dalam satu halaman yang dapat digulir: <strong>Konfigurasi</strong> → <strong>Unggah &amp; Verifikasi</strong> → <strong>Ekspor</strong>. Gunakan navigasi bagian di atas untuk melompat ke tiap bagian. Pilih identitas Accurate tersimpan atau daftarkan identitas baru, lalu unggah file Excel template resmi atau gunakan input langsung. Verifikasi hanya berjalan setelah tombol <strong>Verifikasi Data</strong> ditekan; pratinjau data dan XML tampil otomatis setelah verifikasi selesai.</p>
+        <p>Seluruh proses tersusun dalam satu halaman yang dapat digulir: <strong>Konfigurasi</strong> → <strong>Unggah &amp; Verifikasi</strong> → <strong>Ekspor</strong>. Gunakan navigasi bagian di atas untuk melompat ke tiap bagian. Pilih identitas Accurate tersimpan atau daftarkan identitas baru, lalu unggah file Excel template resmi atau gunakan input langsung. Tekan <strong>Pakai Data</strong> untuk membuka tabel <strong>Definisi Nama &amp; Nomor Akun</strong>, pilih Nama Akun untuk setiap baris, lalu tekan <strong>Verifikasi Data</strong>. Pratinjau data dan XML tampil otomatis setelah verifikasi selesai.</p>
       </section>
 
       <section class="guide__section">
         <h3>2. Struktur template Excel (flat table)</h3>
-        <p>Unggah hanya file <span class="mono">.xlsx</span> hasil template resmi. Sheet wajib bernama <span class="mono">JURNAL</span> dengan 10 kolom template di baris 1. Setiap baris mewakili satu <span class="mono">&lt;ACCOUNTLINE&gt;</span>; baris dengan <span class="mono">Voucher No.</span> yang sama digabung menjadi satu blok <span class="mono">&lt;JV&gt;</span> meskipun tidak berurutan.</p>
+        <p>Unggah hanya file <span class="mono">.xlsx</span> hasil template resmi. Sheet wajib bernama <span class="mono">JURNAL</span> dengan 9 kolom template di baris 1 (tanpa <span class="mono">Account No.</span>) dan kolom opsional <span class="mono">CUSTOMER_NO</span> di kolom J. Setiap baris mewakili satu <span class="mono">&lt;ACCOUNTLINE&gt;</span>; baris dengan <span class="mono">Voucher No.</span> yang sama digabung menjadi satu blok <span class="mono">&lt;JV&gt;</span> meskipun tidak berurutan.</p>
         <div class="table-scroll">
           <table class="data-table guide-table">
             <thead><tr><th>Kolom</th><th>Wajib</th><th>Keterangan</th></tr></thead>
@@ -899,7 +1017,6 @@
               <tr><td>Voucher No.</td><td><span class="pill pill--danger pill--xs">Wajib</span></td><td>Nomor bukti jurnal, contoh <span class="mono">BM/BCA-713/26/11099</span>.</td></tr>
               <tr><td>Date</td><td><span class="pill pill--danger pill--xs">Wajib</span></td><td><span class="mono">YYYY-MM-DD</span>, <span class="mono">DD/MM/YYYY</span>, atau serial Excel (mis. <span class="mono">46354</span> → <span class="mono">2026-11-28</span>).</td></tr>
               <tr><td>Description</td><td><span class="pill pill--danger pill--xs">Wajib</span></td><td>Keterangan utama JV; harus sama untuk semua baris dalam satu JV.</td></tr>
-              <tr><td>Account No.</td><td><span class="pill pill--danger pill--xs">Wajib</span></td><td>Kode akun perkiraan sesuai database Accurate 5. Kolom ini diformat <strong>Text (@)</strong> di template; simpan nilai seperti <span class="mono">0101</span>, <span class="mono">1-1001</span>, <span class="mono">1101.01</span>, dan angka panjang sebagai teks.</td></tr>
               <tr><td>DEBIT</td><td><span class="pill pill--muted pill--xs">Kondisional</span></td><td>Nominal positif. Isi salah satu saja: DEBIT atau CREDIT.</td></tr>
               <tr><td>CREDIT</td><td><span class="pill pill--muted pill--xs">Kondisional</span></td><td>Nominal positif; saat XML dibuat menjadi <span class="mono">GLAMOUNT</span> negatif.</td></tr>
               <tr><td>VENDOR_NO</td><td><span class="pill pill--teal pill--xs">Opsional</span></td><td>Jika terisi, tag <span class="mono">&lt;VENDORNO&gt;</span> muncul tepat setelah <span class="mono">&lt;GLAMOUNT&gt;</span>. Jika kosong, tag tidak dicetak.</td></tr>
@@ -909,8 +1026,8 @@
             </tbody>
           </table>
         </div>
-        <p class="guide__note">Kolom tambahan <span class="mono">CUSTOMER_NO</span> boleh ditambahkan secara manual di kolom K; jika terisi, tag <span class="mono">&lt;CUSTOMERNO&gt;</span> dicetak setelah <span class="mono">&lt;GLAMOUNT&gt;</span> (atau setelah <span class="mono">&lt;VENDORNO&gt;</span>). Header lama (<span class="mono">JV_NUMBER</span>, <span class="mono">TRANS_DATE</span>, <span class="mono">TRANS_DESCRIPTION</span>, <span class="mono">GL_ACCOUNT</span>, <span class="mono">LINE_DESCRIPTION</span>, <span class="mono">RATE</span>) tetap dikenali sebagai alias untuk kompatibilitas template lama. Header lain di luar daftar resmi ditolak saat upload.</p>
-        <p class="guide__note"><strong>Tips Account No.:</strong> gunakan template resmi agar kolom <span class="mono">Account No.</span> sudah berformat Text (<span class="mono">@</span>). Jika menempel dari sumber lain, awali dengan apostrof (<span class="mono">'</span>) atau atur format sel ke Text sebelum mengetik agar <span class="mono">0101</span> tidak menjadi <span class="mono">101</span>, <span class="mono">1-1001</span> tidak berubah menjadi tanggal, dan <span class="mono">1101.01</span> tidak berubah menjadi <span class="mono">1101.010000</span>.</p>
+        <p class="guide__note">Kolom tambahan <span class="mono">CUSTOMER_NO</span> boleh ditambahkan secara manual di kolom J; jika terisi, tag <span class="mono">&lt;CUSTOMERNO&gt;</span> dicetak setelah <span class="mono">&lt;GLAMOUNT&gt;</span> (atau setelah <span class="mono">&lt;VENDORNO&gt;</span>). Header lama (<span class="mono">JV_NUMBER</span>, <span class="mono">TRANS_DATE</span>, <span class="mono">TRANS_DESCRIPTION</span>, <span class="mono">GL_ACCOUNT</span>, <span class="mono">LINE_DESCRIPTION</span>, <span class="mono">RATE</span>) tetap dikenali sebagai alias untuk kompatibilitas template lama; kolom <span class="mono">Account No.</span> pada template lama diabaikan karena nomor akun diambil dari <strong>Definisi Nama &amp; Nomor Akun</strong>. Header lain di luar daftar resmi ditolak saat upload.</p>
+        <p class="guide__note"><strong>Definisi Nama &amp; Nomor Akun:</strong> setelah menekan <strong>Pakai Data</strong>, setiap baris transaksi perlu Nama Akun. Daftar akun default Accurate 5 selalu tersedia dengan saldo awal Rp 0; Anda juga dapat mengunggah file ekspor daftar akun Accurate 5 (<span class="mono">.xls</span>/<span class="mono">.xlsx</span>) dan memilihnya sebagai sumber aktif. Nomor akun berindentasi/berkoma seperti <span class="mono">1000,01</span> dinormalisasi menjadi <span class="mono">1000.01</span>. Gunakan <strong>Bulk Set</strong> untuk menerapkan komposisi Nama Akun yang sama ke seluruh transaksi seimbang dengan pola baris identik, serta <strong>Saldo Live</strong> dan <strong>Unduh Laporan Daftar Akun</strong> kapan saja, termasuk sebelum definisi selesai.</p>
       </section>
 
       <section class="guide__section">
@@ -955,7 +1072,7 @@
           <li>Gunakan <strong>XLSX</strong> dari template resmi dengan satu sheet <span class="mono">JURNAL</span>; hindari rumus yang belum memiliki nilai tersimpan.</li>
           <li>Untuk 200.000–500.000+ baris, biarkan tab tetap terbuka sampai proses selesai. Pekerjaan berat berjalan di Web Worker sehingga antarmuka tetap responsif.</li>
           <li>Batch 1.000–2.500 JV per file biasanya aman untuk impor Accurate 5 Desktop. Mulai dari batch kecil untuk uji coba pertama.</li>
-          <li>Simpan <span class="mono">Account No.</span> dan <span class="mono">Voucher No.</span> sebagai teks agar nol di depan atau karakter khusus tidak berubah.</li>
+          <li>Simpan <span class="mono">Voucher No.</span> sebagai teks agar nol di depan atau karakter khusus tidak berubah; nomor akun diambil otomatis dari definisi Nama Akun.</li>
           <li>Pratinjau data dan XML dimuat bertahap otomatis saat area pratinjau digulir; tombol “Muat semua baris” / “Muat semua XML” tetap tersedia bila diperlukan.</li>
         </ul>
       </section>
@@ -1130,6 +1247,7 @@
 
   <script src="vendor/xlsx.full.min.js" defer></script>
   <script src="js/core.js" defer></script>
+  <script src="js/default-accounts.js" defer></script>
   <script src="js/storage.js" defer></script>
   <script src="js/history.js" defer></script>
   <script src="js/app.js" defer></script>

@@ -24,6 +24,7 @@ var PRECACHE = [
   './app-meta.json',
   './css/styles.css',
   './js/core.js',
+  './js/default-accounts.js',
   './js/storage.js',
   './js/history.js',
   './js/history-worker.js',
