@@ -2570,8 +2570,35 @@
         var cellAddr = XLSX.utils.encode_cell({ r: rowIdx, c: 1 });
         if (wsSummary[cellAddr] && wsSummary[cellAddr].t === 'n') wsSummary[cellAddr].z = '#,##0.00';
       });
+      var typeRows = [['Tipe Induk', 'Jumlah Akun', 'Saldo Awal', 'Debit', 'Kredit', 'Saldo Akhir']];
+      var typeOpening = 0;
+      for (var gi = 0; gi < balances.groups.length; gi++) {
+        var grp = balances.groups[gi];
+        var groupOpening = 0;
+        for (var ga = 0; ga < grp.accounts.length; ga++) {
+          groupOpening += grp.accounts[ga].openingBalanceCents;
+        }
+        typeOpening += groupOpening;
+        typeRows.push([
+          grp.type || 'Tanpa Tipe', grp.accounts.length,
+          groupOpening / 100, grp.debitCents / 100, grp.creditCents / 100, grp.balanceCents / 100
+        ]);
+      }
+      typeRows.push([
+        'TOTAL', accounts.length, typeOpening / 100,
+        balances.totals.debitCents / 100, balances.totals.creditCents / 100, balances.totals.balanceCents / 100
+      ]);
+      var wsType = XLSX.utils.aoa_to_sheet(typeRows);
+      wsType['!cols'] = [{ wch: 34 }, { wch: 13 }, { wch: 16 }, { wch: 16 }, { wch: 16 }, { wch: 18 }];
+      for (var trIdx = 1; trIdx < typeRows.length; trIdx++) {
+        for (var tcIdx = 2; tcIdx <= 5; tcIdx++) {
+          var tAddr = XLSX.utils.encode_cell({ r: trIdx, c: tcIdx });
+          if (wsType[tAddr] && wsType[tAddr].t === 'n') wsType[tAddr].z = '#,##0.00';
+        }
+      }
       var wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, 'Daftar Akun');
+      XLSX.utils.book_append_sheet(wb, wsType, 'Per Tipe Induk');
       XLSX.utils.book_append_sheet(wb, wsSummary, 'Ringkasan');
       var out = XLSX.write(wb, { bookType: 'xlsx', type: 'array', compression: true });
       var blob = new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
