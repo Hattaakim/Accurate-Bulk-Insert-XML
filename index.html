@@ -392,11 +392,11 @@
                 <h2 id="accountCardTitle">Definisi Nama &amp; Nomor Akun</h2>
               </div>
               <div class="account-head-actions">
-                <button class="btn btn--secondary btn--sm account-live-btn" id="accountBalanceBtn" type="button" aria-expanded="false" aria-controls="accountLivePanel">
+                <button class="btn btn--secondary btn--sm account-live-btn" id="accountBalanceBtn" type="button" aria-haspopup="dialog" aria-controls="accountLiveDialog" aria-expanded="false">
                   <svg class="icon" aria-hidden="true"><use href="#i-wallet"/></svg><span>Lihat Saldo Live</span>
                 </button>
-                <button class="btn btn--secondary btn--sm" id="downloadAccountReportBtn" type="button">
-                  <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>Unduh Laporan Daftar Akun</span>
+                <button class="btn btn--secondary btn--sm" id="downloadAccountReportBtn" type="button" aria-haspopup="dialog" aria-controls="accountReportDialog">
+                  <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>Unduh Laporan</span>
                 </button>
               </div>
             </div>
@@ -433,24 +433,6 @@
               </div>
               <ul class="definition-errors" id="definitionErrors" hidden></ul>
 
-              <div class="account-live-panel" id="accountLivePanel" hidden>
-                <div class="account-live-panel__head">
-                  <div>
-                    <strong><svg class="icon icon--sm" aria-hidden="true"><use href="#i-eye"/></svg> Saldo Akun Live</strong>
-                    <span id="accountLiveMeta">Saldo mengikuti definisi Nama Akun yang sedang dibuat.</span>
-                  </div>
-                  <span class="live-tag"><span class="live-dot" aria-hidden="true"></span>LIVE</span>
-                </div>
-                <div class="account-live-table-wrap">
-                  <table class="data-table account-live-table">
-                    <thead>
-                      <tr><th>No. Akun</th><th>Nama Akun</th><th class="num">Debit</th><th class="num">Kredit</th><th class="num">Saldo Akhir</th></tr>
-                    </thead>
-                    <tbody id="accountLiveBody"></tbody>
-                  </table>
-                </div>
-              </div>
-
               <div class="bulk-set-panel" id="bulkSetPanel">
                 <div class="bulk-set-panel__head">
                   <div class="bulk-set-panel__title">
@@ -485,8 +467,21 @@
                 </div>
               </div>
               <div class="definition-groups" id="definitionGroups"></div>
-              <div class="definition-more" id="definitionMore" hidden>
-                <button class="btn btn--secondary btn--sm" id="definitionLoadMoreBtn" type="button">Muat lebih banyak transaksi</button>
+              <div class="definition-empty" id="definitionEmpty" hidden>
+                <svg class="icon" aria-hidden="true"><use href="#i-table"/></svg>
+                <p>Belum ada transaksi untuk ditampilkan. Terapkan data terlebih dahulu.</p>
+              </div>
+              <div class="definition-pager" id="definitionPager" hidden>
+                <p class="definition-pager__info" id="definitionPageInfo" aria-live="polite">Menampilkan 0–0 dari 0 transaksi</p>
+                <div class="definition-pager__nav" id="definitionPagerNav" hidden>
+                  <button class="btn btn--secondary btn--sm" id="definitionPrevBtn" type="button">
+                    <svg class="icon icon--sm" aria-hidden="true"><use href="#i-chevron-left"/></svg><span>Sebelumnya</span>
+                  </button>
+                  <span class="definition-pager__indicator mono" id="definitionPageIndicator">Halaman 1 / 1</span>
+                  <button class="btn btn--secondary btn--sm" id="definitionNextBtn" type="button">
+                    <span>Berikutnya</span><svg class="icon icon--sm" aria-hidden="true"><use href="#i-chevron-right"/></svg>
+                  </button>
+                </div>
               </div>
 
               <div class="validate-bar account-verify-bar">
@@ -737,6 +732,10 @@
             <span>Histori Backup</span>
             <span class="settings-nav__count" id="settingsNavHistoryCount">0</span>
           </button>
+          <button class="settings-nav__item" type="button" role="tab" id="settingsTabDisplay" data-settings-cat="display" aria-controls="settingsPaneDisplay" aria-selected="false" tabindex="-1">
+            <svg class="icon" aria-hidden="true"><use href="#i-table"/></svg>
+            <span>Tampilan &amp; Halaman</span>
+          </button>
           <button class="settings-nav__item" type="button" role="tab" id="settingsTabTheme" data-settings-cat="theme" aria-controls="settingsPaneTheme" aria-selected="false" tabindex="-1">
             <svg class="icon" aria-hidden="true"><use href="#i-palette"/></svg>
             <span>Tema Aplikasi</span>
@@ -824,6 +823,28 @@
           <div class="history-sessions" id="historySessions"></div>
           <p class="history-empty" id="historyEmpty" hidden>Belum ada sesi histori. Setiap kali aplikasi dibuka, sesi baru akan tercatat di sini.</p>
           <p class="settings-hint history-hint"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-info"/></svg><span>Setiap sesi menampilkan ID unik, waktu mulai, serta aktivitas terakhir/berakhir. Pilih <strong>Lihat</strong> pada aktivitas untuk membuka detail input, data Accurate, status verifikasi, serta pratinjau/unduh XML yang tersimpan. Semua tombol hapus memakai dialog konfirmasi permanen. Data rekening koran ditampilkan sebagai metadata yang belum tersedia pada versi ini.</span></p>
+        </section>
+
+        <section class="settings-section settings-section--display settings-pane" id="settingsPaneDisplay" data-widget="display" data-settings-pane="display" role="tabpanel" aria-labelledby="settingsTabDisplay" hidden>
+          <div class="settings-section__head">
+            <div>
+              <h3><span class="settings-icon" aria-hidden="true"><svg class="icon icon--sm"><use href="#i-table"/></svg></span>Transaksi per Halaman</h3>
+              <p>Atur berapa banyak transaksi yang ditampilkan sekaligus pada bagian <strong>Definisi Nama &amp; Nomor Akun</strong>. Daftar transaksi dipecah per halaman agar bagian verifikasi tetap mudah dijangkau.</p>
+            </div>
+            <span class="pill pill--muted pill--xs" id="settingPageSizePill">5 transaksi</span>
+          </div>
+          <div class="settings-page-size">
+            <div class="field">
+              <label for="settingTransactionsPerPage">Jumlah transaksi per halaman</label>
+              <select class="input mono" id="settingTransactionsPerPage" aria-describedby="settingTransactionsPerPageHint">
+                <option value="5" selected>5 transaksi (default)</option>
+                <option value="10">10 transaksi</option>
+                <option value="20">20 transaksi</option>
+                <option value="50">50 transaksi</option>
+              </select>
+              <p class="hint" id="settingTransactionsPerPageHint">Nilai default <strong>5</strong>. Perubahan otomatis disimpan di IndexedDB perangkat ini, dan daftar transaksi kembali ke halaman 1 saat jumlah per halaman berubah.</p>
+            </div>
+          </div>
         </section>
 
         <section class="settings-section settings-section--theme settings-pane" id="settingsPaneTheme" data-widget="theme" data-settings-pane="theme" role="tabpanel" aria-labelledby="settingsTabTheme" hidden>
@@ -1238,6 +1259,86 @@
       <div class="modal__foot-actions">
         <button class="btn btn--secondary" id="historyDeleteCancel" type="button">Batal</button>
         <button class="btn btn--danger" id="historyDeleteOk" type="button"><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg><span>Hapus</span></button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- ============================ LIVE BALANCE DIALOG ============================ -->
+  <dialog class="modal modal--account-live" id="accountLiveDialog" aria-labelledby="accountLiveTitle">
+    <div class="modal__head">
+      <div>
+        <p class="modal__kicker">Definisi akun · saldo live</p>
+        <h2 id="accountLiveTitle">Saldo Akun Live</h2>
+      </div>
+      <button class="icon-btn" type="button" data-close-dialog aria-label="Tutup saldo live" title="Tutup saldo live"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="modal__body account-live-dialog__body">
+      <div class="account-live-panel" id="accountLivePanel">
+        <div class="account-live-panel__head">
+          <div>
+            <strong><svg class="icon icon--sm" aria-hidden="true"><use href="#i-wallet"/></svg> Ringkasan Saldo Akun</strong>
+            <span id="accountLiveMeta">Saldo mengikuti definisi Nama Akun yang sedang dibuat.</span>
+          </div>
+          <span class="live-tag"><span class="live-dot" aria-hidden="true"></span>LIVE</span>
+        </div>
+        <div class="account-live-table-wrap">
+          <table class="data-table account-live-table">
+            <thead>
+              <tr><th>No. Akun</th><th>Nama Akun</th><th class="num">Debit</th><th class="num">Kredit</th><th class="num">Saldo Akhir</th></tr>
+            </thead>
+            <tbody id="accountLiveBody"></tbody>
+          </table>
+        </div>
+      </div>
+      <p class="field-error" id="accountLiveError" role="alert" hidden></p>
+    </div>
+    <div class="modal__foot">
+      <span class="modal__foot-note">Saldo Akhir = Saldo Awal + Debit − Kredit. Nilai diperbarui mengikuti definisi Nama Akun yang sedang dibuat.</span>
+      <div class="modal__foot-actions">
+        <button class="btn btn--primary" type="button" data-close-dialog>Tutup</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- ============================ ACCOUNT REPORT DIALOG ============================ -->
+  <dialog class="modal modal--account-report" id="accountReportDialog" aria-labelledby="accountReportTitle">
+    <div class="modal__head">
+      <div>
+        <p class="modal__kicker">Definisi akun · laporan</p>
+        <h2 id="accountReportTitle">Unduh Laporan Daftar Akun</h2>
+      </div>
+      <button class="icon-btn" type="button" data-close-dialog aria-label="Tutup laporan daftar akun" title="Tutup laporan"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="modal__body account-report-dialog__body">
+      <p class="account-report-intro">Pilih format laporan daftar akun aktif beserta saldo akhirnya. Laporan dapat diunduh kapan saja, termasuk sebelum semua Nama Akun selesai didefinisikan.</p>
+      <p class="account-report-meta" id="accountReportMeta">—</p>
+      <div class="account-report-options">
+        <button class="account-report-option" id="downloadAccountReportExcelBtn" type="button">
+          <span class="account-report-option__icon" aria-hidden="true"><svg class="icon"><use href="#i-sheet"/></svg></span>
+          <span class="account-report-option__body">
+            <strong>Excel (.xlsx)</strong>
+            <span>Workbook 3 sheet: Daftar Akun, Per Tipe Induk, dan Ringkasan.</span>
+          </span>
+          <span class="spinner account-report-option__spinner" aria-hidden="true" hidden></span>
+          <svg class="icon icon--sm account-report-option__arrow" aria-hidden="true"><use href="#i-download"/></svg>
+        </button>
+        <button class="account-report-option" id="downloadAccountReportPdfBtn" type="button">
+          <span class="account-report-option__icon account-report-option__icon--pdf" aria-hidden="true"><svg class="icon"><use href="#i-file"/></svg></span>
+          <span class="account-report-option__body">
+            <strong>PDF (.pdf)</strong>
+            <span>Laporan cetak A4 landscape dengan subtotal per Tipe Induk dan total saldo akhir.</span>
+          </span>
+          <span class="spinner account-report-option__spinner" aria-hidden="true" hidden></span>
+          <svg class="icon icon--sm account-report-option__arrow" aria-hidden="true"><use href="#i-download"/></svg>
+        </button>
+      </div>
+      <p class="account-report-feedback" id="accountReportFeedback" role="status" aria-live="polite" hidden></p>
+      <p class="field-error" id="accountReportError" role="alert" hidden></p>
+    </div>
+    <div class="modal__foot">
+      <span class="modal__foot-note">File dibuat langsung di browser ini tanpa mengunggah data ke server.</span>
+      <div class="modal__foot-actions">
+        <button class="btn btn--secondary" type="button" data-close-dialog>Tutup</button>
       </div>
     </div>
   </dialog>
