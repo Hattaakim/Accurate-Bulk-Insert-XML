@@ -24,9 +24,12 @@ Aplikasi web statis untuk mengonversi tabel jurnal dari template Excel `.xlsx` a
 
 ### Fitur
 
-- **Format sumber**: hanya file Excel template `.xlsx` resmi dengan sheet `JURNAL` dan 10 kolom template Accurate (`Voucher No.`, `Date`, `Description`, `Account No.`, `DEBIT`, `CREDIT`, `VENDOR_NO`, `Memo`, `CURRENCY`, `Nilai Tukar`, plus kolom opsional `CUSTOMER_NO`; header lama tetap diterima sebagai alias), atau **input langsung** lewat tabel di browser. CSV dan file non-template ditolak dengan pesan yang mudah dipahami beserta detail teknis untuk debugging.
-- **Verifikasi manual**: data dibaca dan disiapkan lebih dulu, lalu verifikasi baru berjalan setelah tombol **Verifikasi Data** ditekan. Panel progres menampilkan ringkasan, checklist, serta error yang menunjuk baris, kolom, dan sel.
-- **Verifikasi pre-flight**: keseimbangan debit/kredit per `Voucher No.`, minimal 2 baris akun (debit dan kredit), verifikasi `Date` (termasuk serial Excel seperti `46354`), verifikasi nominal dan `Nilai Tukar`, verifikasi `CURRENCY` (3 huruf kapital atau kosong), `Account No.`, sanitasi XML, serta deteksi `Description`/`Date` yang tidak konsisten dalam satu Voucher No.
+- **Definisi Nama & Nomor Akun**: pengguna tidak lagi mengetik `Account No.` di template Excel maupun input langsung. Setelah menekan **Pakai Data**, tabel **Definisi Nama & Nomor Akun** muncul (awalnya kosong) dan setiap baris transaksi memilih **Nama Akun**; nomor akun diisi otomatis dari daftar akun aktif sebelum verifikasi/XML. Nama Akun divalidasi instan dengan sorotan sel dan pesan error yang jelas, dan tombol **Verifikasi Data** serta **Proses ZIP XML** terkunci sampai semua baris memiliki Nama Akun.
+- **Daftar akun default & unggahan Accurate 5**: daftar akun default 55 akun dari `data/default-accounts/Default Akun Ind.xls` selalu tersedia dengan saldo awal Rp 0. Pengguna dapat mengunggah file ekspor daftar akun Accurate 5 (`.xls`/`.xlsx`) untuk membaca No. Akun, Nama Akun, Tipe Induk, dan Saldo; nomor berindentasi/berkoma seperti `1000,01` dinormalisasi menjadi `1000.01`. Daftar unggahan disimpan lokal di IndexedDB dan sumber aktif dapat dipilih antara default atau daftar unggahan.
+- **Bulk Set, pengelompokan & saldo live**: transaksi dikelompokkan per `Voucher No.` (seimbang/tidak seimbang). **Bulk Set** menerapkan komposisi Nama Akun yang sama ke semua transaksi seimbang dengan komposisi/jumlah baris identik. Panel **Saldo Live** dirinci per Tipe Induk serta menampilkan debit, kredit, dan saldo akhir secara langsung. **Unduh Laporan Daftar Akun** menghasilkan workbook `.xlsx` berisi daftar akun, saldo, dan ringkasan, dan tetap tersedia sebelum definisi selesai.
+- **Format sumber**: hanya file Excel template `.xlsx` resmi dengan sheet `JURNAL` dan 9 kolom template Accurate (`Voucher No.`, `Date`, `Description`, `DEBIT`, `CREDIT`, `VENDOR_NO`, `Memo`, `CURRENCY`, `Nilai Tukar`, plus kolom opsional `CUSTOMER_NO`); template lama yang memiliki kolom `Account No.`/`GL_ACCOUNT` tetap diterima dan kolom tersebut diabaikan, atau **input langsung** lewat tabel di browser. CSV dan file non-template ditolak dengan pesan yang mudah dipahami beserta detail teknis untuk debugging.
+- **Verifikasi manual**: data dibaca dan disiapkan lebih dulu, lalu tabel definisi akun diisi dan diverifikasi baru berjalan setelah tombol **Verifikasi Data** ditekan. Panel progres menampilkan ringkasan, checklist, serta error yang menunjuk baris, kolom, dan sel.
+- **Verifikasi pre-flight**: keseimbangan debit/kredit per `Voucher No.`, minimal 2 baris akun (debit dan kredit), verifikasi `Date` (termasuk serial Excel seperti `46354`), verifikasi nominal dan `Nilai Tukar`, verifikasi `CURRENCY` (3 huruf kapital atau kosong), `Account No.` hasil pemetaan Nama Akun, sanitasi XML, serta deteksi `Description`/`Date` yang tidak konsisten dalam satu Voucher No.
 - **Pemrosesan non-blocking**: parsing, verifikasi, perakitan XML, dan kompresi ZIP dijalankan di Web Worker. UI tetap responsif dengan animasi loading saat aplikasi dibuka.
 - **Alur satu halaman**: bagian **Konfigurasi → Unggah & Verifikasi → Ekspor** tersusun dalam satu halaman dengan navigasi bagian sticky yang menandai posisi aktif. Konfigurasi mencakup pemilihan/registrasi identitas Accurate (`BranchCode` + nama), `EximID`, `Starting TRANSACTIONID`, dan batas JV per file.
 - **Impor XML transaksi terakhir Accurate 5**: unggah file XML Exim terakhir untuk mengisi otomatis Identitas Tersimpan (`BranchCode`), `EximID`, dan `Starting ID` dari nilai maksimum `TRANSACTIONID + 1`. Struktur divalidasi secara atomik sebelum diterapkan, dengan peringatan untuk ID duplikat atau urutan tidak berurutan. Identitas baru default `PT. Tanpa Nama` disimpan ke IndexedDB.
@@ -40,7 +43,7 @@ Aplikasi web statis untuk mengonversi tabel jurnal dari template Excel `.xlsx` a
 - **PWA installable & offline-ready**: `manifest.webmanifest`, logo orisinal, ikon 192/512 (termasuk maskable), `favicon.svg`, dan `apple-touch-icon` disediakan lokal. Service Worker (`service-worker.js`) mem-precache app shell, SheetJS, manifest, metadata, logo, dan ikon; dokumen HTML serta `app-meta.json` memakai strategi **network-first** dengan fallback cache, sedangkan aset lain **cache-first**. Nama cache mengikuti `version` + `build` dari `app-meta.json` secara otomatis dan cache lama dibersihkan saat aktivasi. Service Worker didaftarkan otomatis, memperbarui diri saat aplikasi kembali terlihat, dan tombol **Pasang** muncul saat browser menawarkan instalasi.
 - **Pengaturan aplikasi**: jendela **fullscreen** bergaya Windows 11 dengan kategori Identitas Accurate, Histori Backup, Tema Aplikasi, Tentang Aplikasi, Informasi IndexedDB, dan Reset Data. Perubahan tema/identitas disimpan otomatis ke IndexedDB dan diterapkan saat jendela ditutup. Tersedia warna aksen kustom atau mengikuti warna langit sesuai jam perangkat, serta mode gelap/terang/otomatis.
 - **Optimisasi proses berat**: parsing Excel, verifikasi, perakitan XML, dan ZIP tetap di Web Worker; selain itu histori dikompresi di worker terpisah, tempel TSV pada Input Langsung hanya memperbarui baris yang terdampak (tidak membangun ulang seluruh tabel), dan TreeView IndexedDB tidak lagi memuat payload snapshot terkompresi (`historyData`) ke memori.
-- **Template Excel**: tombol unduh template dengan sheet `JURNAL` dan `PETUNJUK`. Header menggunakan label Accurate (`Voucher No.`, `Date`, `Description`, `Account No.`, `DEBIT`, `CREDIT`, `VENDOR_NO`, `Memo`, `CURRENCY`, `Nilai Tukar`) dan kolom `Account No.` diformat **Text (`@`)** mulai baris 2 agar nilai seperti `0101`, `1-1001`, `1101.01`, serta angka panjang tidak berubah oleh Excel.
+- **Template Excel**: tombol unduh template dengan sheet `JURNAL` dan `PETUNJUK`. Header menggunakan label Accurate (`Voucher No.`, `Date`, `Description`, `DEBIT`, `CREDIT`, `VENDOR_NO`, `Memo`, `CURRENCY`, `Nilai Tukar`) tanpa kolom `Account No.`; kolom teks penting diformat **Text (`@`)** agar nilai seperti kode voucher dan tanggal tidak berubah oleh Excel. Nomor akun diambil dari tabel **Definisi Nama & Nomor Akun**.
 - **Laporan error**: ringkasan, dialog laporan berhalaman, dan unduhan **PDF** A4 landscape multi-halaman yang merinci baris, `Voucher No.`, kolom, sel, serta pesan error. Ekspor dikunci total selama masih ada error — tidak ada opsi untuk melewati JV bermasalah.
 - **Glassmorphism dinamis**: efek kaca diterapkan pada topbar, kartu, stepper, dialog, dan panel log dengan sorotan cahaya mengikuti kursor serta animasi hover, hover-leave, tekan, dan klik/ripple tanpa membebani rendering tabel besar.
 - **Privasi data**: SheetJS (`vendor/xlsx.full.min.js`) dan seluruh aset dilayani secara lokal; tidak ada panggilan CDN maupun unggahan ke server. Preferensi, log, metadata sesi, dan snapshot histori terkompresi disimpan di IndexedDB perangkat dan dapat dihapus kapan saja lewat **Reset Data** atau **Bersihkan Semua** pada panel histori.
@@ -97,6 +100,14 @@ Perbandingan **sebelum** (`docs/screenshots/before/`) dan **sesudah** (`docs/scr
 | --- | --- |
 | ![Input Transaksi mobile sebelum](docs/screenshots/before/input-transaksi-mobile.png) | ![Input Transaksi mobile sesudah](docs/screenshots/after/input-transaksi-mobile.png) |
 
+| Definisi Nama & Nomor Akun desktop — sebelum | Definisi Nama & Nomor Akun desktop — sesudah |
+| --- | --- |
+| ![Definisi akun desktop sebelum](docs/screenshots/before/feature-akun-desktop.png) | ![Definisi akun desktop sesudah](docs/screenshots/after/feature-akun-desktop.png) |
+
+| Definisi Nama & Nomor Akun mobile — sebelum | Definisi Nama & Nomor Akun mobile — sesudah |
+| --- | --- |
+| ![Definisi akun mobile sebelum](docs/screenshots/before/feature-akun-mobile.png) | ![Definisi akun mobile sesudah](docs/screenshots/after/feature-akun-mobile.png) |
+
 Tangkapan layar pengaturan lain tersedia di folder yang sama: `desktop-settings-idb.png`, `mobile-settings-branch.png`, `mobile-settings-theme.png`, `mobile-settings-idb.png`, dan `mobile-settings-danger.png` (masing-masing juga memiliki versi `before`).
 
 ### Menjalankan
@@ -113,14 +124,13 @@ Lalu buka `http://localhost:8080`. Web Worker dan Service Worker membutuhkan HTT
 
 ### Format Excel (flat table)
 
-Unggah hanya file `.xlsx` resmi: sheet wajib bernama `JURNAL`, header di baris 1 harus berisi 10 kolom template di bawah ini (urutan bebas), dan `CUSTOMER_NO` boleh ditambahkan. Satu baris mewakili satu `<ACCOUNTLINE>`. Baris dengan `Voucher No.` yang sama digabung menjadi satu blok `<JV>`, meskipun tidak berurutan.
+Unggah hanya file `.xlsx` resmi: sheet wajib bernama `JURNAL`, header di baris 1 harus berisi 9 kolom template di bawah ini (urutan bebas), dan `CUSTOMER_NO` boleh ditambahkan. Satu baris mewakili satu `<ACCOUNTLINE>`. Baris dengan `Voucher No.` yang sama digabung menjadi satu blok `<JV>`, meskipun tidak berurutan.
 
 | Kolom | Alias lama | Wajib | Keterangan |
 | --- | --- | --- | --- |
 | `Voucher No.` | `JV_NUMBER` | Ya | Nomor bukti jurnal; kunci grup. |
 | `Date` | `TRANS_DATE` | Ya | `YYYY-MM-DD`, `DD/MM/YYYY`, `YYYYMMDD`, atau serial date Excel. |
 | `Description` | `TRANS_DESCRIPTION` | Ya | Deskripsi utama; harus sama untuk semua baris dalam satu JV. |
-| `Account No.` | `GL_ACCOUNT` | Ya | Kode akun perkiraan (COA): huruf/angka/titik/garis bawah/tanda hubung. Sel template diformat **Text (`@`)** agar `0101`, `1-1001`, `1101.01`, dan angka panjang tidak berubah menjadi angka/tanggal. Parser juga memulihkan angka berformat khusus (mis. `0000` → `0101`) dan menolak nilai yang telanjur menjadi tanggal. |
 | `DEBIT` | — | Kondisional | Nominal positif; isi hanya salah satu dari DEBIT/CREDIT. |
 | `CREDIT` | — | Kondisional | Nominal positif; menjadi `GLAMOUNT` negatif di XML. |
 | `VENDOR_NO` | — | Tidak | Jika terisi, mencetak `<VENDORNO>` tepat setelah `<GLAMOUNT>`. |
@@ -129,7 +139,15 @@ Unggah hanya file `.xlsx` resmi: sheet wajib bernama `JURNAL`, header di baris 1
 | `Nilai Tukar` | `RATE` | Tidak | Default `1`; untuk valas `PRIMEAMOUNT = GLAMOUNT / RATE`. |
 | `CUSTOMER_NO` | — | Tidak | Opsional; jika terisi, mencetak `<CUSTOMERNO>`. |
 
-Header lama tetap diterima sebagai alias agar template yang sudah dibuat sebelumnya tidak rusak. Tabel **input langsung** di halaman Unggah & Verifikasi menggunakan label Accurate yang sama (termasuk `CUSTOMER_NO`) dan mendukung tempel data TSV dari Excel. Kode internal/XML tidak berubah sehingga tag Accurate seperti `JVNUMBER`, `TRANSDATE`, `GLACCOUNT`, `DESCRIPTION`, dan `RATE` tetap dihasilkan seperti semula.
+Header lama tetap diterima sebagai alias agar template yang sudah dibuat sebelumnya tidak rusak; jika template lama masih memiliki kolom `Account No.`/`GL_ACCOUNT`, nilainya diabaikan dan digantikan pemetaan Nama Akun. Tabel **input langsung** di halaman Unggah & Verifikasi menggunakan label Accurate yang sama (tanpa `Account No.`, termasuk `CUSTOMER_NO`) dan mendukung tempel data TSV dari Excel. Kode internal/XML tidak berubah sehingga tag Accurate seperti `JVNUMBER`, `TRANSDATE`, `GLACCOUNT`, `DESCRIPTION`, dan `RATE` tetap dihasilkan seperti semula.
+
+### Definisi Nama & Nomor Akun
+
+1. Unggah template atau isi **Input Langsung**, lalu tekan **Pakai Data**. Tabel **Definisi Nama & Nomor Akun** baru muncul setelah langkah ini dan awalnya kosong (0 / N baris).
+2. Pilih sumber daftar akun aktif: **Default Accurate 5** (55 akun, saldo awal selalu Rp 0) atau **Daftar Unggahan Saya** dari file ekspor daftar akun Accurate 5 (`.xls`/`.xlsx`). Parser membaca `No. Akun`, `Nama Akun`, `Tipe Akun`/`Tipe Induk`, dan `Saldo`, mendukung baris judul serta nomor akun berindentasi, dan menormalisasi `1000,01` menjadi `1000.01`. Daftar unggahan disimpan lokal agar tersedia kembali.
+3. Isi **Nama Akun** per baris (ketik/pilih dari daftar). Validasi berjalan instan: nama tidak dikenal disorot merah dengan pesan jelas, nama valid langsung menampilkan **No. Akun**. Gunakan **Bulk Set Nama Akun** untuk menerapkan komposisi Debit/Kredit yang sama ke seluruh transaksi seimbang dengan pola baris identik.
+4. **Saldo Live** menampilkan debit, kredit, dan saldo akhir per akun yang dikelompokkan per Tipe Induk secara langsung; **Unduh Laporan Daftar Akun** menghasilkan workbook dua sheet (`Daftar Akun` + `Ringkasan`). Keduanya dapat dipakai kapan saja setelah tabel definisi tampil, termasuk sebelum semua Nama Akun terisi.
+5. **Verifikasi Data** dan **Proses ZIP XML** baru aktif setelah seluruh baris transaksi memiliki Nama Akun yang valid. Definisi akun ikut tersimpan di snapshot histori bersama data sumber, dan perubahan data sumber akan mengosongkan tabel definisi sampai **Pakai Data** ditekan lagi.
 
 ### Histori backup & rekening koran
 
@@ -151,7 +169,9 @@ app-meta.json          Metadata dinamis untuk Tentang Aplikasi dan versi cache P
 manifest.webmanifest   Manifest Web App instalabel
 service-worker.js      Precaching berversi + network-first HTML/metadata + cache fallback
 css/styles.css         Gaya responsif, glassmorphism ringan, tema gelap/terang, kartu histori mobile
-js/core.js             Mesin verifikasi, parser XML Accurate 5, rekomendasi batch, validasi nama ZIP, dan generator XML (dipakai worker & Node)
+js/core.js             Mesin verifikasi, parser XML Accurate 5, rekomendasi batch, validasi nama ZIP, generator XML, parser daftar akun Accurate 5, analisis transaksi & saldo (dipakai worker & Node)
+js/default-accounts.js Daftar akun default Accurate 5 (55 akun, saldo awal Rp 0) hasil parsing workbook default
+data/default-accounts/ Workbook sumber daftar akun default Accurate 5 (`Default Akun Ind.xls`)
 js/storage.js          Lapisan IndexedDB v3: pengaturan, log, metadata sesi, sesi histori, histori + payload terkompresi, migrasi lama, dump TreeView
 js/history.js          Koordinator snapshot: sesi aktif, touch throttle, deduplikasi hash, pemanggilan worker, retensi, pemulihan
 js/history-worker.js   Worker kompresi/dekompresi gzip dan hashing snapshot

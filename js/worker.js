@@ -177,7 +177,7 @@ function templateHeaderError(check) {
   if (check.missing.length) parts.push('kolom wajib belum ada: ' + check.missing.join(', '));
   if (check.unknown.length) parts.push('kolom tidak dikenal: ' + check.unknown.join(', '));
   if (check.duplicates.length) parts.push('kolom ganda: ' + check.duplicates.join(', '));
-  return 'Format template tidak sesuai (' + parts.join('; ') + '). Gunakan template resmi AkuratXML: sheet "JURNAL" dengan 10 kolom template Accurate di baris 1 (Voucher No., Date, Description, Account No., DEBIT, CREDIT, VENDOR_NO, Memo, CURRENCY, Nilai Tukar).';
+  return 'Format template tidak sesuai (' + parts.join('; ') + '). Gunakan template resmi AkuratXML: sheet "JURNAL" dengan kolom transaksi di baris 1 (Voucher No., Date, Description, DEBIT, CREDIT, VENDOR_NO, Memo, CURRENCY, Nilai Tukar). Account No. kini didefinisikan pada bagian Definisi Nama & Nomor Akun.';
 }
 
 function templateError(message, debug) {
@@ -256,7 +256,8 @@ async function parseTemplateWorkbook(bytes, meta) {
   var jvCol = colMap.JV_NUMBER;
   var dateCol = colMap.TRANS_DATE;
   var descCol = colMap.TRANS_DESCRIPTION;
-  var accCol = colMap.GL_ACCOUNT;
+  // Account No. is intentionally not read from the input template anymore;
+  // the main thread injects it from the Nama Akun definition before validation.
   var debitCol = colMap.DEBIT;
   var creditCol = colMap.CREDIT;
   var vendorCol = colMap.VENDOR_NO;
@@ -274,7 +275,7 @@ async function parseTemplateWorkbook(bytes, meta) {
       cellValue(row[jvCol]),
       cellValue(row[dateCol]),
       cellValue(row[descCol]),
-      accountCellValue(row[accCol], date1904),
+      '',
       cellValue(row[debitCol]),
       cellValue(row[creditCol]),
       cellValue(row[vendorCol]),
@@ -385,6 +386,45 @@ async function handleLoadDemo() {
   sourceMeta = meta;
   progress('parse', 30, 'Data contoh siap diverifikasi.', log('DEMO', 'Data contoh dimuat: 7 JV / 15 baris. Tekan "Verifikasi Data" untuk memeriksa.', 'info'));
   post({ type: 'staged', meta: meta, rowCount: DEMO_ROWS.length, skippedRows: 0 });
+}
+
+function handleGetStagedRows(msg) {
+  var payload = {
+    type: 'stagedRows',
+    reqId: msg.reqId,
+    rows: null,
+    rowNumbers: [],
+    meta: sourceMeta || (pendingFile && pendingFile.meta) || null,
+    date1904: false,
+    skippedRows: 0,
+    sheetName: ''
+  };
+  if (pendingFile && pendingFile.rows) {
+    payload.rows = pendingFile.rows;
+    payload.rowNumbers = pendingFile.rowNumbers || [];
+    payload.date1904 = !!pendingFile.date1904;
+    payload.skippedRows = pendingFile.skippedRows || 0;
+    payload.sheetName = pendingFile.sheetName || '';
+    payload.meta = pendingFile.meta || sourceMeta || null;
+  }
+  post(payload);
+}
+
+function handleApplyStagedAccounts(msg) {
+  if (!pendingFile || !pendingFile.rows) return;
+  var mapping = Array.isArray(msg.mapping) ? msg.mapping : [];
+  var byRow = {};
+  for (var i = 0; i < mapping.length; i++) {
+    var item = mapping[i];
+    if (!item) continue;
+    byRow[String(item.rowNumber)] = String(item.accountNo == null ? '' : item.accountNo);
+  }
+  for (var r = 0; r < pendingFile.rows.length; r++) {
+    var rowNumber = pendingFile.rowNumbers && pendingFile.rowNumbers[r] ? pendingFile.rowNumbers[r] : r + 1;
+    var accountNo = byRow[String(rowNumber)];
+    if (!pendingFile.rows[r]) pendingFile.rows[r] = [];
+    pendingFile.rows[r][3] = accountNo === undefined ? '' : accountNo;
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -792,6 +832,10 @@ self.onmessage = function (event) {
     handlePreviewRows(msg);
   } else if (msg.type === 'getSnapshotSource') {
     handleSnapshotSource(msg);
+  } else if (msg.type === 'getStagedRows') {
+    handleGetStagedRows(msg);
+  } else if (msg.type === 'applyStagedAccounts') {
+    handleApplyStagedAccounts(msg);
   } else if (msg.type === 'generate') {
     handleGenerate(msg).catch(function (error) {
       if (error && error.code === 'CANCELLED') {
