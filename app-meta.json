@@ -3,7 +3,7 @@
   "shortName": "AkuratXML",
   "tagline": "Accurate 5 Exim Builder",
   "version": "1.0.0",
-  "build": "2026.12.26",
+  "build": "2026.12.27",
   "description": "Alat bantu lokal untuk mengubah jurnal Excel template atau input langsung menjadi batch XML Accurate 5 siap impor, lengkap dengan verifikasi, pratinjau, histori terkompresi, dan dukungan offline PWA.",
   "features": [
     "Impor XML transaksi terakhir Accurate 5 untuk parameter global secara atomik",

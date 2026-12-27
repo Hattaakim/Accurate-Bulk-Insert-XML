@@ -129,6 +129,43 @@ function cellValue(cell) {
   return cell.v === undefined || cell.v === null ? '' : cell.v;
 }
 
+/**
+ * Read Account No. cells defensively. Text cells keep their exact value.
+ * Numeric cells are recovered using their Excel number format when possible
+ * (for example format "0000" restores 0101), while cells accidentally turned
+ * into dates are surfaced in a readable slash format so validation catches them
+ * instead of silently treating the date serial as an account code.
+ */
+function accountCellValue(cell, date1904) {
+  if (!cell || cell.t === 'z' || cell.t === 'e') return '';
+  if (cell.t === 'n' && typeof cell.v === 'number' && Number.isFinite(cell.v)) {
+    var format = cell.z;
+    if (format && format !== 'General' && format !== '@' && XLSX.SSF) {
+      if (XLSX.SSF.is_date && XLSX.SSF.is_date(format)) {
+        try {
+          return XLSX.SSF.format('dd/mm/yyyy', cell.v, { date1904: !!date1904 });
+        } catch (error) {
+          return String(cell.v);
+        }
+      }
+      try {
+        var formatted = XLSX.SSF.format(format, cell.v, { date1904: !!date1904 });
+        if (formatted && formatted.charAt(0) !== '#' && !/[Ee][+-]/.test(formatted)) {
+          return String(formatted).trim();
+        }
+      } catch (error) {
+        /* fall through to the plain numeric string */
+      }
+    }
+    var plain = String(cell.v);
+    if (/[Ee][+-]/.test(plain) && Number.isInteger(cell.v)) {
+      try { plain = cell.v.toLocaleString('en-US', { useGrouping: false, maximumFractionDigits: 0 }); } catch (error) { /* keep String(value) */ }
+    }
+    return plain;
+  }
+  return Core.toText(cellValue(cell));
+}
+
 function pick(row, index) {
   if (index === undefined || index === null) return '';
   var value = row[index];
@@ -140,7 +177,7 @@ function templateHeaderError(check) {
   if (check.missing.length) parts.push('kolom wajib belum ada: ' + check.missing.join(', '));
   if (check.unknown.length) parts.push('kolom tidak dikenal: ' + check.unknown.join(', '));
   if (check.duplicates.length) parts.push('kolom ganda: ' + check.duplicates.join(', '));
-  return 'Format template tidak sesuai (' + parts.join('; ') + '). Gunakan template resmi AkuratXML: sheet "JURNAL" dengan 10 kolom template di baris 1.';
+  return 'Format template tidak sesuai (' + parts.join('; ') + '). Gunakan template resmi AkuratXML: sheet "JURNAL" dengan 10 kolom template Accurate di baris 1 (Voucher No., Date, Description, Account No., DEBIT, CREDIT, VENDOR_NO, Memo, CURRENCY, Nilai Tukar).';
 }
 
 function templateError(message, debug) {
@@ -161,7 +198,7 @@ async function parseTemplateWorkbook(bytes, meta) {
       dense: true,
       raw: true,
       cellText: false,
-      cellNF: false,
+      cellNF: true,
       cellDates: false,
       cellStyles: false,
       sheetStubs: false,
@@ -209,7 +246,7 @@ async function parseTemplateWorkbook(bytes, meta) {
     throw templateError(templateHeaderError(check), {
       fileName: meta.name, size: meta.size, stage: 'validate-header', sheetName: sheetName,
       headers: rawHeaders, missing: check.missing, unknown: check.unknown, duplicates: check.duplicates,
-      expected: Core.COLUMNS
+      expected: Core.TEMPLATE_HEADERS
     });
   }
 
@@ -230,13 +267,14 @@ async function parseTemplateWorkbook(bytes, meta) {
   var dataRows = [];
   var rowNumbers = [];
   var skippedRows = 0;
+  var pendingBlankRows = 0;
   for (var i = 1; i < rows.length; i++) {
     var row = rows[i];
     var values = row ? [
       cellValue(row[jvCol]),
       cellValue(row[dateCol]),
       cellValue(row[descCol]),
-      cellValue(row[accCol]),
+      accountCellValue(row[accCol], date1904),
       cellValue(row[debitCol]),
       cellValue(row[creditCol]),
       cellValue(row[vendorCol]),
@@ -246,9 +284,13 @@ async function parseTemplateWorkbook(bytes, meta) {
       customerIndex !== undefined ? cellValue(row[customerIndex]) : ''
     ] : [];
     if (Core.isBlankRow(values)) {
-      skippedRows++;
+      pendingBlankRows++;
       continue;
     }
+    // Ignore trailing blank rows (including preformatted Account No. cells in
+    // the downloaded template); only blank rows between data count as skipped.
+    skippedRows += pendingBlankRows;
+    pendingBlankRows = 0;
     dataRows.push(values);
     rowNumbers.push(i + 1);
   }
