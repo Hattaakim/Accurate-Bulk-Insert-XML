@@ -260,6 +260,30 @@
     };
   }
 
+  async function saveAccountList(accountList) {
+    var updatedAt = Date.now();
+    var value = {
+      activeSource: accountList && accountList.activeSource === 'user' ? 'user' : 'default',
+      userAccounts: Array.isArray(accountList && accountList.userAccounts) ? accountList.userAccounts : [],
+      userFileName: String((accountList && accountList.userFileName) || ''),
+      uploadedAt: Number(accountList && accountList.uploadedAt) || updatedAt,
+      updatedAt: updatedAt
+    };
+    var db = await open();
+    var tx = db.transaction('settings', 'readwrite');
+    tx.objectStore('settings').put({ key: 'account-list', value: value, updatedAt: updatedAt });
+    await transactionDone(tx);
+    return value;
+  }
+
+  async function readAccountList() {
+    var records = await getAll('settings');
+    for (var i = 0; i < records.length; i++) {
+      if (records[i].key === 'account-list') return records[i].value || null;
+    }
+    return null;
+  }
+
   async function resetAll() {
     var db = await open();
     var tx = db.transaction(['settings', 'logs', 'sessions', 'history', 'historyData', 'historySessions'], 'readwrite');
@@ -621,6 +645,8 @@
     open: open,
     readSettings: readSettings,
     saveSettings: saveSettings,
+    readAccountList: readAccountList,
+    saveAccountList: saveAccountList,
     resetAll: resetAll,
     addLog: addLog,
     getLogs: getLogs,
