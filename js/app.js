@@ -1053,7 +1053,7 @@
     dom.statDebit.textContent = '—';
     dom.statCredit.textContent = '—';
     dom.statRowsSub.textContent = 'baris akun non-kosong';
-    dom.statJvsSub.textContent = 'grup JV_NUMBER unik';
+    dom.statJvsSub.textContent = 'grup Voucher No. unik';
     [dom.statDebit, dom.statCredit].forEach(function (el) { el.classList.remove('is-medium', 'is-long'); el.removeAttribute('title'); });
     dom.summaryEmpty.hidden = false;
     dom.balanceStrip.hidden = true;
@@ -1374,7 +1374,7 @@
       input.className = 'direct-input' + (field === 'DEBIT' || field === 'CREDIT' || field === 'RATE' ? ' num' : '');
       input.setAttribute('data-field', field);
       input.setAttribute('data-col', String(c));
-      input.setAttribute('aria-label', field + ' baris ' + (index + 1));
+      input.setAttribute('aria-label', Core.fieldLabel(field) + ' baris ' + (index + 1));
       input.autocomplete = 'off';
       input.spellcheck = false;
       input.value = state.directRows[index][c] == null ? '' : String(state.directRows[index][c]);
@@ -2842,11 +2842,20 @@
   /* Template Excel                                                      */
   /* ------------------------------------------------------------------ */
   function buildTemplateWorkbook() {
-    var headers = Core.COLUMNS.slice();
+    var headers = Core.TEMPLATE_HEADERS.slice();
     var ws = XLSX.utils.aoa_to_sheet([headers]);
+    var ACCOUNT_COL = Core.COLUMNS.indexOf('GL_ACCOUNT');
+    var ACCOUNT_TEXT_ROWS = 5000;
+    // Force the Account No. input cells to Excel Text (@) so leading zeros,
+    // hyphens, decimal-looking codes, and long numbers stay intact.
+    for (var r = 1; r <= ACCOUNT_TEXT_ROWS; r++) {
+      var accountAddr = XLSX.utils.encode_cell({ r: r, c: ACCOUNT_COL });
+      ws[accountAddr] = { t: 's', v: '', z: '@' };
+    }
+    ws['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: ACCOUNT_TEXT_ROWS, c: headers.length - 1 } });
     ws['!cols'] = [
-      { wch: 25 }, { wch: 14 }, { wch: 54 }, { wch: 17 }, { wch: 17 }, { wch: 17 },
-      { wch: 14 }, { wch: 36 }, { wch: 12 }, { wch: 10 }
+      { wch: 25 }, { wch: 14 }, { wch: 54 }, { wch: 22 }, { wch: 17 }, { wch: 17 },
+      { wch: 14 }, { wch: 36 }, { wch: 12 }, { wch: 12 }
     ];
     ws['!autofilter'] = { ref: 'A1:J1' };
     for (var c = 0; c < headers.length; c++) {
@@ -2856,22 +2865,24 @@
 
     var guide = [
       ['PETUNJUK PENGISIAN TEMPLATE AKURATXML'],
-      ['Sheet JURNAL diisi mulai baris 2. Satu baris = satu <ACCOUNTLINE>; baris dengan JV_NUMBER sama digabung menjadi satu <JV>.'],
+      ['Sheet JURNAL diisi mulai baris 2. Satu baris = satu <ACCOUNTLINE>; baris dengan Voucher No. sama digabung menjadi satu <JV>.'],
       [],
       ['Nama Kolom', 'Wajib', 'Tipe', 'Keterangan / Contoh'],
-      ['JV_NUMBER', 'Wajib', 'Teks', 'BM/BCA-713/26/11099 — satu nomor mewakili satu blok JV.'],
-      ['TRANS_DATE', 'Wajib', 'Tanggal', 'YYYY-MM-DD (2026-11-28). Serial Excel seperti 46354 juga dikonversi otomatis.'],
-      ['TRANS_DESCRIPTION', 'Wajib', 'Teks', 'Pembayaran Inv 2169 PCM Kabel — harus sama untuk semua baris dalam satu JV.'],
-      ['GL_ACCOUNT', 'Wajib', 'Teks', '1000.03.02 — kode akun perkiraan sesuai database Accurate 5.'],
+      ['Voucher No.', 'Wajib', 'Teks', 'BM/BCA-713/26/11099 — satu nomor mewakili satu blok JV.'],
+      ['Date', 'Wajib', 'Tanggal', 'YYYY-MM-DD (2026-11-28). Serial Excel seperti 46354 juga dikonversi otomatis.'],
+      ['Description', 'Wajib', 'Teks', 'Pembayaran Inv 2169 PCM Kabel — harus sama untuk semua baris dalam satu JV.'],
+      ['Account No.', 'Wajib', 'Teks (@)', '0101, 1-1001, 1101.01 — kode akun perkiraan sesuai database Accurate 5. Kolom D sudah diformat Text (@); jangan ubah ke Number/Custom/Date.'],
       ['DEBIT', 'Wajib jika sisi debit', 'Angka', '43944900 — isi angka positif. Hanya salah satu DEBIT atau CREDIT yang boleh > 0.'],
       ['CREDIT', 'Wajib jika sisi kredit', 'Angka', '43944900 — isi angka positif; akan menjadi GLAMOUNT negatif di XML.'],
       ['VENDOR_NO', 'Opsional', 'Teks', '1000 — jika terisi, <VENDORNO> dicetak tepat setelah <GLAMOUNT>.'],
-      ['LINE_DESCRIPTION', 'Opsional', 'Teks', 'Keterangan khusus per baris akun. Jika kosong, dicetak <DESCRIPTION/>.'],
+      ['Memo', 'Opsional', 'Teks', 'Keterangan khusus per baris akun. Jika kosong, dicetak <DESCRIPTION/>.'],
       ['CURRENCY', 'Opsional', 'Teks', 'IDR, USD, dll (3 huruf kapital). Kosongkan untuk <CURRENCYNAME/>.'],
-      ['RATE', 'Opsional', 'Angka', '1 (default). Valas: PRIMEAMOUNT = GLAMOUNT / RATE.'],
+      ['Nilai Tukar', 'Opsional', 'Angka', '1 (default). Valas: PRIMEAMOUNT = GLAMOUNT / RATE.'],
       ['CUSTOMER_NO', 'Opsional', 'Teks', 'Boleh ditambahkan manual di kolom K; jika terisi dicetak <CUSTOMERNO>.'],
       [],
-      ['Aturan wajib', '', '', 'Total DEBIT = total CREDIT untuk setiap JV_NUMBER, minimal 2 baris akun (1 debit dan 1 kredit).'],
+      ['Aturan wajib', '', '', 'Total DEBIT = total CREDIT untuk setiap Voucher No., minimal 2 baris akun (1 debit dan 1 kredit).'],
+      ['Account No. aman', '', '', 'Template mengunci format kolom Account No. (D) sebagai Text (@) mulai baris 2. Jika mengetik manual, atur format sel ke Text atau awali nilai dengan apostrof (0101, 1-1001, 1101.01, angka panjang).'],
+      ['Header lama', '', '', 'Alias kompatibilitas yang tetap dikenali saat upload: JV_NUMBER, TRANS_DATE, TRANS_DESCRIPTION, GL_ACCOUNT, LINE_DESCRIPTION, RATE.'],
       ['Data contoh', '', '', 'Gunakan tombol "Muat data contoh (7 JV)" di aplikasi untuk melihat contoh XML yang valid.']
     ];
     var wsGuide = XLSX.utils.aoa_to_sheet(guide);
@@ -2925,7 +2936,7 @@
       var err = errors[i];
       var tr = document.createElement('tr');
       var affectedRows = (err.rows && err.rows.length > 1) ? err.rows.join(', ') : err.row;
-      var cells = [affectedRows, err.jv || '—', err.field || '—', err.cell || '—', err.message];
+      var cells = [affectedRows, err.jv || '—', Core.fieldLabel(err.field) || '—', err.cell || '—', err.message];
       for (var c = 0; c < cells.length; c++) {
         var td = document.createElement('td');
         td.textContent = cells[c];
@@ -3131,7 +3142,7 @@
     var columns = [
       { label: 'No', width: 28 },
       { label: 'Baris', width: 62 },
-      { label: 'JV_NUMBER', width: 112 },
+      { label: 'Voucher No.', width: 112 },
       { label: 'Kolom', width: 92 },
       { label: 'Sel', width: 60 },
       { label: 'Pesan', width: 0 }
@@ -3207,7 +3218,7 @@
         String(ei + 1),
         affectedRows || '-',
         err.jv || '-',
-        err.field || '-',
+        Core.fieldLabel(err.field) || '-',
         err.cell || '-',
         err.message || ''
       ];
@@ -5277,7 +5288,7 @@
         var headRow = document.createElement('tr');
         DIRECT_FIELDS.forEach(function (field) {
           var th = document.createElement('th');
-          th.textContent = field;
+          th.textContent = Core.fieldLabel(field);
           headRow.appendChild(th);
         });
         thead.appendChild(headRow);
@@ -5362,12 +5373,12 @@
             var etable = document.createElement('table');
             etable.className = 'data-table history-errors-table';
             var ethead = document.createElement('thead');
-            ethead.innerHTML = '<tr><th>Baris</th><th>JV</th><th>Field</th><th>Pesan</th></tr>';
+            ethead.innerHTML = '<tr><th>Baris</th><th>Voucher No.</th><th>Kolom</th><th>Pesan</th></tr>';
             etable.appendChild(ethead);
             var etbody = document.createElement('tbody');
             errs.slice(0, 50).forEach(function (err) {
               var tr = document.createElement('tr');
-              var cells = [String(err.row || '—'), err.jv || '—', err.field || '—', err.message || ''];
+              var cells = [String(err.row || '—'), err.jv || '—', Core.fieldLabel(err.field) || '—', err.message || ''];
               cells.forEach(function (text, idx) {
                 var td = document.createElement('td');
                 td.textContent = text;
