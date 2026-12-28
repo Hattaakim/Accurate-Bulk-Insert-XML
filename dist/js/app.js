@@ -20,7 +20,7 @@
 
     branchCode: $('branchCode'), eximId: $('eximId'), startingId: $('startingId'), maxJv: $('maxJv'),
     resetConfigBtn: $('resetConfigBtn'), branchCodeError: $('branchCodeError'), eximIdError: $('eximIdError'),
-    startingIdError: $('startingIdError'), rootPreview: $('rootPreview'),
+    startingIdError: $('startingIdError'), rootPreview: $('rootPreview'), copyRootBtn: $('copyRootBtn'),
     newIdentityBtn: $('newIdentityBtn'), identityForm: $('identityForm'), identityCode: $('identityCode'),
     identityName: $('identityName'), identitySaveBtn: $('identitySaveBtn'), identityCancelBtn: $('identityCancelBtn'),
     identityError: $('identityError'), identitySelectedMeta: $('identitySelectedMeta'),
@@ -56,9 +56,21 @@
     definitionStatus: $('definitionStatus'), definitionStatusTitle: $('definitionStatusTitle'),
     definitionStatusText: $('definitionStatusText'), definitionStatusPill: $('definitionStatusPill'),
     definitionErrors: $('definitionErrors'), accountLivePanel: $('accountLivePanel'),
+    definitionTotals: $('definitionTotals'), definitionTotalDebit: $('definitionTotalDebit'),
+    definitionTotalDebitSub: $('definitionTotalDebitSub'), definitionTotalCredit: $('definitionTotalCredit'),
+    definitionTotalCreditSub: $('definitionTotalCreditSub'), definitionTotalDiff: $('definitionTotalDiff'),
+    definitionTotalStatus: $('definitionTotalStatus'), definitionTotalStatusCard: $('definitionTotalStatusCard'),
     accountLiveMeta: $('accountLiveMeta'), accountLiveBody: $('accountLiveBody'),
+    accountLiveSummary: $('accountLiveSummary'), accountLiveCoverage: $('accountLiveCoverage'),
+    accountLiveTotalDebit: $('accountLiveTotalDebit'), accountLiveTotalDebitSub: $('accountLiveTotalDebitSub'),
+    accountLiveTotalCredit: $('accountLiveTotalCredit'), accountLiveTotalCreditSub: $('accountLiveTotalCreditSub'),
+    accountLiveTotalDiff: $('accountLiveTotalDiff'), accountLiveStatusText: $('accountLiveStatusText'),
+    accountLiveStatusCard: $('accountLiveStatusCard'), accountLiveTotalBalance: $('accountLiveTotalBalance'),
+    accountLiveTotalBalanceSub: $('accountLiveTotalBalanceSub'),
     accountLiveDialog: $('accountLiveDialog'), accountLiveError: $('accountLiveError'),
     accountReportDialog: $('accountReportDialog'), accountReportMeta: $('accountReportMeta'),
+    accountReportMetaTitle: $('accountReportMetaTitle'), accountReportMetaDetail: $('accountReportMetaDetail'),
+    accountReportStatusPill: $('accountReportStatusPill'),
     accountReportFeedback: $('accountReportFeedback'), accountReportError: $('accountReportError'),
     downloadAccountReportExcelBtn: $('downloadAccountReportExcelBtn'),
     downloadAccountReportPdfBtn: $('downloadAccountReportPdfBtn'),
@@ -315,7 +327,7 @@
     stagedRowsReqId: 0,
     accountReportBusy: false,
     accountCatalog: makeEmptyCatalog(),
-    accountPicker: { input: null, slotKey: '', results: [], activeIndex: 0, totalMatches: 0, open: false },
+    accountPicker: { input: null, targetType: 'bulk', slotKey: '', rowKey: '', results: [], activeIndex: 0, totalMatches: 0, open: false },
     definitions: makeEmptyDefinitions(),
     directRows: [],
     excelIsSample: false,
@@ -1570,7 +1582,7 @@
       no: no,
       name: name,
       type: String(raw.type || 'Tanpa Tipe').trim() || 'Tanpa Tipe',
-      level: Math.max(1, Number(raw.level) || 1),
+      level: Core && Core.resolveAccountLevel ? Core.resolveAccountLevel(raw) : Math.max(1, Number(raw.level) || 1),
       openingBalanceCents: opening,
       endingBalanceCents: ending
     };
@@ -1864,6 +1876,7 @@
     if (dom.definitionEmpty) dom.definitionEmpty.hidden = true;
     if (dom.definitionPager) dom.definitionPager.hidden = true;
     if (dom.definitionErrors) { dom.definitionErrors.hidden = true; dom.definitionErrors.innerHTML = ''; }
+    updateDefinitionTotals();
     if (dom.accountLiveBody) dom.accountLiveBody.innerHTML = '';
     if (dom.accountLiveDialog && dom.accountLiveDialog.open) dom.accountLiveDialog.close();
     if (dom.accountReportDialog && dom.accountReportDialog.open) dom.accountReportDialog.close();
@@ -2023,33 +2036,63 @@
       picker.input.removeAttribute('aria-activedescendant');
     }
     picker.input = null;
+    picker.targetType = 'bulk';
     picker.slotKey = '';
+    picker.rowKey = '';
     picker.results = [];
     picker.activeIndex = 0;
     picker.totalMatches = 0;
     picker.open = false;
   }
 
+  function accountPickerHost(input) {
+    if (!input) return document.body;
+    var dialog = typeof input.closest === 'function' ? input.closest('dialog[open]') : null;
+    return dialog || document.body;
+  }
+
   function positionAccountPicker(input) {
     if (!dom.accountPickerList || !input || !state.accountPicker.open) return;
-    var dialog = dom.bulkSetDialog;
+    var host = accountPickerHost(input);
     var rect = input.getBoundingClientRect();
-    if (!dialog || !dialog.open) return;
-    var dr = dialog.getBoundingClientRect();
+    if (!rect.width && !rect.height && !input.isConnected) return;
+    if (dom.accountPickerList.parentNode !== host) host.appendChild(dom.accountPickerList);
+    var floating = host === document.body;
+    dom.accountPickerList.classList.toggle('is-floating', floating);
     var pad = 8;
-    var width = Math.min(Math.max(rect.width, 260), Math.max(200, dr.width - pad * 2));
-    var left = Math.max(pad, Math.min(rect.left - dr.left, dr.width - width - pad));
-    var spaceBelow = dr.bottom - rect.bottom - 12;
-    var spaceAbove = rect.top - dr.top - 12;
-    var placeAbove = spaceBelow < 190 && spaceAbove > spaceBelow;
-    var height = Math.max(96, Math.min(280, placeAbove ? spaceAbove : spaceBelow));
-    var top = placeAbove
-      ? Math.max(pad, rect.top - dr.top - height - 4)
-      : Math.min(dr.height - height - pad, rect.bottom - dr.top + 4);
-    dom.accountPickerList.style.left = left + 'px';
-    dom.accountPickerList.style.top = Math.max(pad, top) + 'px';
-    dom.accountPickerList.style.width = width + 'px';
-    dom.accountPickerList.style.maxHeight = height + 'px';
+    if (floating) {
+      var vw = Math.max(240, window.innerWidth || document.documentElement.clientWidth || 320);
+      var vh = Math.max(320, window.innerHeight || document.documentElement.clientHeight || 480);
+      var width = Math.min(Math.max(rect.width, 280), Math.max(220, vw - pad * 2));
+      var left = Math.max(pad, Math.min(rect.left, vw - width - pad));
+      var spaceBelow = vh - rect.bottom - 10;
+      var spaceAbove = rect.top - 10;
+      var placeAbove = spaceBelow < 200 && spaceAbove > spaceBelow;
+      var height = Math.max(110, Math.min(300, placeAbove ? spaceAbove : spaceBelow));
+      var top = placeAbove
+        ? Math.max(pad, rect.top - height - 6)
+        : Math.min(vh - height - pad, rect.bottom + 6);
+      dom.accountPickerList.style.left = left + 'px';
+      dom.accountPickerList.style.top = Math.max(pad, top) + 'px';
+      dom.accountPickerList.style.width = width + 'px';
+      dom.accountPickerList.style.maxHeight = height + 'px';
+      return;
+    }
+    var dr = host.getBoundingClientRect();
+    var dialogWidth = Math.min(Math.max(dr.width, 200), Math.max(240, dr.width));
+    var pickerWidth = Math.min(Math.max(rect.width, 260), Math.max(200, dialogWidth - pad * 2));
+    var pickerLeft = Math.max(pad, Math.min(rect.left - dr.left, dialogWidth - pickerWidth - pad));
+    var below = dr.bottom - rect.bottom - 12;
+    var above = rect.top - dr.top - 12;
+    var openAbove = below < 190 && above > below;
+    var pickerHeight = Math.max(96, Math.min(280, openAbove ? above : below));
+    var pickerTop = openAbove
+      ? Math.max(pad, rect.top - dr.top - pickerHeight - 4)
+      : Math.min(dr.height - pickerHeight - pad, rect.bottom - dr.top + 4);
+    dom.accountPickerList.style.left = pickerLeft + 'px';
+    dom.accountPickerList.style.top = Math.max(pad, pickerTop) + 'px';
+    dom.accountPickerList.style.width = pickerWidth + 'px';
+    dom.accountPickerList.style.maxHeight = pickerHeight + 'px';
   }
 
   function renderAccountPickerList() {
@@ -2064,7 +2107,14 @@
       list.appendChild(empty);
       return;
     }
-    var selectedSlot = state.definitions.bulkSlots[picker.slotKey] || {};
+    var selectedAccountNo = '';
+    if (picker.targetType === 'definition') {
+      var definitionAssignment = state.definitions.assignments[picker.rowKey];
+      if (definitionAssignment) selectedAccountNo = definitionAssignment.accountNo;
+    } else {
+      var selectedSlot = state.definitions.bulkSlots[picker.slotKey] || {};
+      if (selectedSlot.valid) selectedAccountNo = selectedSlot.accountNo;
+    }
     picker.results.forEach(function (acc, idx) {
       var opt = document.createElement('div');
       opt.className = 'account-picker-option' + (idx === picker.activeIndex ? ' is-active' : '');
@@ -2072,6 +2122,8 @@
       opt.setAttribute('role', 'option');
       opt.setAttribute('data-picker-index', String(idx));
       opt.setAttribute('aria-selected', idx === picker.activeIndex ? 'true' : 'false');
+      var level = Core.resolveAccountLevel ? Core.resolveAccountLevel(acc) : 1;
+      opt.style.setProperty('--acct-depth', String(Math.max(0, Math.min(7, level - 1))));
       var copy = document.createElement('span');
       copy.className = 'account-picker-option__copy';
       var name = document.createElement('strong');
@@ -2082,7 +2134,7 @@
       copy.appendChild(name);
       copy.appendChild(meta);
       opt.appendChild(copy);
-      if (selectedSlot.valid && selectedSlot.accountNo === acc.no) {
+      if (selectedAccountNo && selectedAccountNo === acc.no) {
         var check = document.createElement('span');
         check.className = 'account-picker-option__selected';
         check.textContent = 'Dipilih';
@@ -2110,9 +2162,16 @@
   function openAccountPicker(input, slotKey) {
     if (!input || !dom.accountPickerList) return;
     var picker = state.accountPicker;
+    var isDefinition = !!(input.matches && input.matches('.def-name-input'));
     var sameInput = picker.input === input && picker.open;
+    if (picker.input && picker.input !== input) {
+      picker.input.setAttribute('aria-expanded', 'false');
+      picker.input.removeAttribute('aria-activedescendant');
+    }
     picker.input = input;
-    picker.slotKey = slotKey;
+    picker.targetType = isDefinition ? 'definition' : 'bulk';
+    picker.slotKey = isDefinition ? '' : String(slotKey || input.getAttribute('data-slot-key') || '');
+    picker.rowKey = isDefinition ? String(input.getAttribute('data-row-number') || '') : '';
     if (!sameInput) picker.activeIndex = 0;
     var query = String(input.value || '').trim().toLowerCase();
     var compactQuery = query.replace(/[.,]/g, '');
@@ -2204,6 +2263,58 @@
     updateBulkSlotUI(slotKey);
     closeAccountPicker();
     updateBulkSummary();
+  }
+
+  function updateDefinitionRowUI(input, res, text) {
+    if (!input) return;
+    var trimmed = String(text == null ? input.value : text).trim();
+    input.classList.toggle('is-invalid', !!trimmed && !res.ok);
+    input.classList.toggle('is-valid', !!res.ok);
+    if (trimmed && !res.ok) {
+      input.setAttribute('aria-invalid', 'true');
+      input.title = res.error || '';
+    } else {
+      input.removeAttribute('aria-invalid');
+      input.removeAttribute('title');
+    }
+    var tr = input.closest('tr');
+    if (!tr) return;
+    var noCell = tr.querySelector('.def-line-no');
+    if (noCell) noCell.textContent = res.ok ? res.account.no : '—';
+    var statusEl = tr.querySelector('.def-line-status');
+    if (statusEl) {
+      statusEl.className = 'def-line-status ' + (res.ok ? 'is-ok' : (trimmed ? 'is-danger' : 'is-pending'));
+      statusEl.textContent = res.ok ? 'Terpetakan' : (trimmed ? 'Tidak valid' : 'Belum diisi');
+    }
+    var errEl = tr.querySelector('.def-line-error');
+    if (errEl) {
+      errEl.textContent = res.error || '';
+      errEl.hidden = !(!res.ok && trimmed);
+    }
+  }
+
+  function selectAccountForDefinitionRow(rowKey, account) {
+    if (!account || !account.no || !account.name) return;
+    var defs = state.definitions;
+    var key = String(rowKey);
+    var line = defs.lineByRow[key];
+    if (!line) return;
+    defs.assignments[key] = { accountNo: account.no, name: account.name };
+    defs.entryText[key] = account.name;
+    line.accountNo = account.no;
+    line.accountName = account.name;
+    var input = state.accountPicker.input;
+    if (!input || input.getAttribute('data-row-number') !== key) {
+      input = dom.definitionGroups ? dom.definitionGroups.querySelector('.def-name-input[data-row-number="' + key + '"]') : null;
+    }
+    if (input) input.value = account.name;
+    closeAccountPicker();
+    updateDefinitionRowUI(input, { ok: true, account: account, error: '' }, account.name);
+    syncAssignmentsToTargets();
+    if (state.summary) invalidateValidatedForEdit();
+    updateDefinitionsUI();
+    updateValidateState();
+    scheduleHistorySnapshot('definition', 'Nama Akun baris ' + key + ' dipilih: ' + account.no);
   }
 
   function clearBulkSlot(slotKey) {
@@ -2658,13 +2769,16 @@
     renderAccountPickerList();
   }
 
-  function handleBulkSlotKeydown(event) {
+  function handleAccountComboboxKeydown(event) {
     var input = event.target;
-    if (!input || !input.matches || !input.matches('.bulk-account-input')) return;
+    if (!input || !input.matches) return;
+    var isBulk = input.matches('.bulk-account-input');
+    var isDefinition = input.matches('.def-name-input');
+    if (!isBulk && !isDefinition) return;
     var picker = state.accountPicker;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
-      if (!picker.open || picker.input !== input) openAccountPicker(input, input.getAttribute('data-slot-key'));
+      if (!picker.open || picker.input !== input) openAccountPicker(input, isBulk ? input.getAttribute('data-slot-key') : null);
       else moveAccountPickerActive(event.key === 'ArrowDown' ? 1 : -1);
       return;
     }
@@ -2672,7 +2786,10 @@
       if (picker.open && picker.input === input && picker.results.length) {
         event.preventDefault();
         var chosen = picker.results[picker.activeIndex] || picker.results[0];
-        if (chosen) selectAccountForSlot(input.getAttribute('data-slot-key'), chosen);
+        if (chosen) {
+          if (isDefinition) selectAccountForDefinitionRow(input.getAttribute('data-row-number'), chosen);
+          else selectAccountForSlot(input.getAttribute('data-slot-key'), chosen);
+        }
       }
       return;
     }
@@ -2687,8 +2804,42 @@
     if (event.key === 'Tab') closeAccountPicker();
   }
 
+  function handleBulkSlotKeydown(event) {
+    handleAccountComboboxKeydown(event);
+  }
+
+  function updateDefinitionTotals() {
+    if (!dom.definitionTotals) return;
+    var defs = state.definitions;
+    var groups = defs.applied && defs.data ? (defs.data.groups || []) : [];
+    if (!groups.length) {
+      dom.definitionTotals.hidden = true;
+      if (dom.definitionTotalDebit) dom.definitionTotalDebit.textContent = '—';
+      if (dom.definitionTotalCredit) dom.definitionTotalCredit.textContent = '—';
+      if (dom.definitionTotalDiff) dom.definitionTotalDiff.textContent = '—';
+      if (dom.definitionTotalStatus) dom.definitionTotalStatus.textContent = 'Belum ada transaksi';
+      if (dom.definitionTotalStatusCard) dom.definitionTotalStatusCard.dataset.tone = 'pending';
+      return;
+    }
+    dom.definitionTotals.hidden = false;
+    var totals = Core.computeDefinitionTotals(groups);
+    var rowLabel = Core.formatInteger(totals.rowCount) + ' baris transaksi';
+    if (dom.definitionTotalDebit) dom.definitionTotalDebit.textContent = Core.formatMoneyIdr(totals.debitCents);
+    if (dom.definitionTotalCredit) dom.definitionTotalCredit.textContent = Core.formatMoneyIdr(totals.creditCents);
+    if (dom.definitionTotalDebitSub) dom.definitionTotalDebitSub.textContent = 'semua ' + rowLabel;
+    if (dom.definitionTotalCreditSub) dom.definitionTotalCreditSub.textContent = 'semua ' + rowLabel;
+    if (dom.definitionTotalDiff) dom.definitionTotalDiff.textContent = Core.formatSignedMoneyIdr(totals.diffCents);
+    if (dom.definitionTotalStatus) {
+      dom.definitionTotalStatus.textContent = totals.balanced
+        ? 'Seimbang · seluruh baris dihitung'
+        : 'Tidak seimbang · D ≠ K';
+    }
+    if (dom.definitionTotalStatusCard) dom.definitionTotalStatusCard.dataset.tone = totals.balanced ? 'ok' : 'warn';
+  }
+
   function updateDefinitionsUI() {
     if (!state.definitions.applied) return;
+    updateDefinitionTotals();
     var stats = getDefinitionStats();
     var status = dom.definitionStatus;
     if (status) {
@@ -2764,7 +2915,11 @@
 
   function renderDefinitionGroups() {
     if (!dom.definitionGroups) return;
+    if (state.accountPicker && state.accountPicker.open && state.accountPicker.targetType === 'definition') {
+      closeAccountPicker();
+    }
     dom.definitionGroups.innerHTML = '';
+    updateDefinitionTotals();
     if (!state.definitions.applied || !state.definitions.data) {
       if (dom.definitionEmpty) dom.definitionEmpty.hidden = true;
       if (dom.definitionPager) dom.definitionPager.hidden = true;
@@ -2871,8 +3026,13 @@
         input.className = 'input input--sm def-name-input' + (invalid ? ' is-invalid' : '') + (assignment ? ' is-valid' : '');
         input.setAttribute('data-row-number', rowKey);
         input.setAttribute('data-field', 'ACCOUNT_NAME');
-        input.setAttribute('list', 'accountNameOptions');
+        input.setAttribute('role', 'combobox');
+        input.setAttribute('aria-autocomplete', 'list');
+        input.setAttribute('aria-haspopup', 'listbox');
+        input.setAttribute('aria-expanded', 'false');
+        input.setAttribute('aria-controls', 'accountPickerList');
         input.setAttribute('autocomplete', 'off');
+        input.setAttribute('spellcheck', 'false');
         input.setAttribute('placeholder', 'Ketik / pilih Nama atau No. Akun…');
         input.setAttribute('aria-label', 'Nama atau No. Akun baris ' + line.rowNumber + ' (' + (line.slotLabel || '') + ')');
         input.value = typed;
@@ -2946,30 +3106,9 @@
       input.value = res.account.name;
       showToast('Nomor Akun ' + res.original + ' diformat menjadi ' + res.account.no + '.');
     }
-    input.classList.toggle('is-invalid', !!text.trim() && !res.ok);
-    input.classList.toggle('is-valid', res.ok);
-    if (text.trim() && !res.ok) {
-      input.setAttribute('aria-invalid', 'true');
-      input.title = res.error || '';
-    } else {
-      input.removeAttribute('aria-invalid');
-      input.removeAttribute('title');
-    }
-    var tr = input.closest('tr');
-    if (tr) {
-      var noCell = tr.querySelector('.def-line-no');
-      if (noCell) noCell.textContent = res.ok ? res.account.no : '—';
-      var statusEl = tr.querySelector('.def-line-status');
-      if (statusEl) {
-        statusEl.className = 'def-line-status ' + (res.ok ? 'is-ok' : (text.trim() ? 'is-danger' : 'is-pending'));
-        statusEl.textContent = res.ok ? 'Terpetakan' : (text.trim() ? 'Tidak valid' : 'Belum diisi');
-      }
-      var errEl = tr.querySelector('.def-line-error');
-      if (errEl) {
-        errEl.textContent = res.error || '';
-        errEl.hidden = !(!res.ok && text.trim());
-      }
-    }
+    updateDefinitionRowUI(input, res, text);
+    state.accountPicker.activeIndex = 0;
+    openAccountPicker(input, null);
     syncAssignmentsToTargets();
     if (state.summary) invalidateValidatedForEdit();
     updateDefinitionsUI();
@@ -2990,6 +3129,7 @@
       var accounts = activeAccounts();
       var entries = [];
       var groups = defs.data ? (defs.data.groups || []) : [];
+      var definitionTotals = Core.computeDefinitionTotals(groups);
       for (var g = 0; g < groups.length; g++) {
         for (var i = 0; i < groups[g].rows.length; i++) {
           var line = groups[g].rows[i];
@@ -3003,20 +3143,54 @@
         }
       }
       var balances = Core.computeAccountBalances(accounts, entries);
+      var unmappedRows = Math.max(0, definitionTotals.rowCount - entries.length);
+      var statusText = definitionTotals.balanced ? 'Seimbang' : 'Tidak seimbang';
       if (dom.accountLiveMeta) {
         dom.accountLiveMeta.textContent = activeAccountLabel() + ' · ' + Core.formatInteger(accounts.length) + ' akun · ' +
-          Core.formatInteger(entries.length) + ' baris terpetakan · Total Debit ' + Core.formatMoneyIdr(balances.totals.debitCents) +
-          ' · Total Kredit ' + Core.formatMoneyIdr(balances.totals.creditCents) +
-          ' · Saldo Akhir ' + Core.formatSignedMoneyIdr(balances.totals.balanceCents);
+          Core.formatInteger(entries.length) + ' baris terpetakan';
+      }
+      if (dom.accountLiveTotalDebit) dom.accountLiveTotalDebit.textContent = Core.formatMoneyIdr(definitionTotals.debitCents);
+      if (dom.accountLiveTotalCredit) dom.accountLiveTotalCredit.textContent = Core.formatMoneyIdr(definitionTotals.creditCents);
+      if (dom.accountLiveTotalDebitSub) dom.accountLiveTotalDebitSub.textContent = 'semua ' + Core.formatInteger(definitionTotals.rowCount) + ' baris transaksi';
+      if (dom.accountLiveTotalCreditSub) dom.accountLiveTotalCreditSub.textContent = 'semua ' + Core.formatInteger(definitionTotals.rowCount) + ' baris transaksi';
+      if (dom.accountLiveTotalDiff) dom.accountLiveTotalDiff.textContent = Core.formatSignedMoneyIdr(definitionTotals.diffCents);
+      if (dom.accountLiveStatusText) {
+        dom.accountLiveStatusText.textContent = definitionTotals.balanced
+          ? 'Seimbang · D = K'
+          : 'Tidak seimbang · periksa nominal';
+      }
+      if (dom.accountLiveStatusCard) dom.accountLiveStatusCard.dataset.tone = definitionTotals.balanced ? 'ok' : 'warn';
+      if (dom.accountLiveTotalBalance) dom.accountLiveTotalBalance.textContent = Core.formatSignedMoneyIdr(balances.totals.balanceCents);
+      if (dom.accountLiveTotalBalanceSub) {
+        dom.accountLiveTotalBalanceSub.textContent = 'Saldo Awal ' + Core.formatMoneyIdr(balances.totals.openingBalanceCents) +
+          ' + Debit − Kredit terpetakan';
+      }
+      if (dom.accountLiveCoverage) {
+        var coverage = Core.formatInteger(definitionTotals.rowCount) + ' baris transaksi dihitung pada Total Debit/Kredit';
+        coverage += ' · ' + Core.formatInteger(entries.length) + ' baris terpetakan ke ' + Core.formatInteger(balances.accounts.length) + ' akun';
+        if (unmappedRows > 0) coverage += ' · ' + Core.formatInteger(unmappedRows) + ' baris belum memiliki Nama Akun valid (tetap dihitung pada total)';
+        if (balances.unmatched.count > 0) {
+          coverage += ' · ' + Core.formatInteger(balances.unmatched.count) + ' nomor akun tidak ditemukan pada daftar aktif';
+        }
+        dom.accountLiveCoverage.textContent = coverage;
       }
       dom.accountLiveBody.innerHTML = '';
       var frag = document.createDocumentFragment();
+      if (!balances.groups.length) {
+        var emptyRow = document.createElement('tr');
+        var emptyCell = document.createElement('td');
+        emptyCell.colSpan = 6;
+        emptyCell.className = 'account-live-empty';
+        emptyCell.textContent = 'Belum ada akun aktif untuk ditampilkan.';
+        emptyRow.appendChild(emptyCell);
+        frag.appendChild(emptyRow);
+      }
       for (var gi = 0; gi < balances.groups.length; gi++) {
         var grp = balances.groups[gi];
         var typeRow = document.createElement('tr');
         typeRow.className = 'account-live-type';
         var typeCell = document.createElement('td');
-        typeCell.colSpan = 5;
+        typeCell.colSpan = 6;
         typeCell.textContent = grp.type + ' · ' + Core.formatInteger(grp.accounts.length) + ' akun';
         typeRow.appendChild(typeCell);
         frag.appendChild(typeRow);
@@ -3024,9 +3198,12 @@
           var acc = grp.accounts[ai];
           var tr = document.createElement('tr');
           if (acc.lines > 0) tr.className = 'is-used';
+          var level = Core.resolveAccountLevel ? Core.resolveAccountLevel(acc) : (acc.level || 1);
+          tr.setAttribute('data-account-level', String(level));
           var cells = [
             acc.no,
             acc.name,
+            Core.formatMoneyIdr(acc.openingBalanceCents),
             Core.formatMoneyIdr(acc.debitCents),
             Core.formatMoneyIdr(acc.creditCents),
             Core.formatSignedMoneyIdr(acc.balanceCents)
@@ -3035,8 +3212,15 @@
             var td = document.createElement('td');
             td.textContent = cells[ci];
             if (ci === 0) td.className = 'mono';
+            if (ci === 1) {
+              td.className = 'account-live-name';
+              td.style.paddingLeft = (12 + (Math.min(level, 8) - 1) * 16) + 'px';
+              td.title = 'Level hierarki ' + level;
+            }
             if (ci >= 2) td.className = (td.className ? td.className + ' ' : '') + 'num mono';
-            if ((ci === 2 && !acc.debitCents) || (ci === 3 && !acc.creditCents)) td.classList.add('cell-zero');
+            if ((ci === 2 && !acc.openingBalanceCents) || (ci === 3 && !acc.debitCents) || (ci === 4 && !acc.creditCents)) {
+              td.classList.add('cell-zero');
+            }
             tr.appendChild(td);
           }
           frag.appendChild(tr);
@@ -3059,6 +3243,7 @@
       return;
     }
     if (!dom.accountLiveDialog) return;
+    closeAccountPicker();
     if (dom.accountLiveError) { dom.accountLiveError.hidden = true; dom.accountLiveError.textContent = ''; }
     openDialog(dom.accountLiveDialog);
     if (dom.accountBalanceBtn) dom.accountBalanceBtn.setAttribute('aria-expanded', 'true');
@@ -3091,11 +3276,28 @@
   function updateAccountReportMeta() {
     if (!dom.accountReportMeta) return;
     var data = accountReportData();
-    var status = data.stats.complete
-      ? 'definisi lengkap'
-      : Core.formatInteger(data.stats.assigned) + ' / ' + Core.formatInteger(data.stats.total) + ' baris terpetakan';
-    dom.accountReportMeta.textContent = activeAccountLabel() + ' · ' + Core.formatInteger(data.accounts.length) +
-      ' akun · ' + status + ' · ' + Core.formatInteger(data.entries.length) + ' baris terpakai';
+    var stats = data.stats;
+    if (dom.accountReportMetaTitle) dom.accountReportMetaTitle.textContent = activeAccountLabel();
+    if (dom.accountReportMetaDetail) {
+      var detail = Core.formatInteger(data.accounts.length) + ' akun · ' +
+        Core.formatInteger(data.entries.length) + ' baris terpakai';
+      if (stats.applied) {
+        detail += ' · Saldo akhir ' + Core.formatSignedMoneyIdr(data.balances.totals.balanceCents);
+      }
+      dom.accountReportMetaDetail.textContent = detail;
+    }
+    if (dom.accountReportStatusPill) {
+      if (!stats.applied) {
+        dom.accountReportStatusPill.className = 'pill pill--muted pill--xs';
+        dom.accountReportStatusPill.textContent = 'Belum ada transaksi';
+      } else if (stats.complete) {
+        dom.accountReportStatusPill.className = 'pill pill--ok pill--xs';
+        dom.accountReportStatusPill.textContent = 'Definisi lengkap';
+      } else {
+        dom.accountReportStatusPill.className = 'pill pill--warn pill--xs';
+        dom.accountReportStatusPill.textContent = Core.formatInteger(stats.assigned) + ' / ' + Core.formatInteger(stats.total) + ' baris';
+      }
+    }
   }
 
   function clearAccountReportMessages() {
@@ -3123,6 +3325,7 @@
 
   function openAccountReportDialog() {
     if (!dom.accountReportDialog) return;
+    closeAccountPicker();
     updateAccountReportMeta();
     clearAccountReportMessages();
     updateAccountReportBusyUI();
@@ -9080,6 +9283,58 @@
     else dialog.setAttribute('open', '');
   }
 
+  function copyTextToClipboard(text) {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      return navigator.clipboard.writeText(text).catch(function () { return copyTextFallback(text); });
+    }
+    return copyTextFallback(text);
+  }
+
+  function copyTextFallback(text) {
+    return new Promise(function (resolve, reject) {
+      try {
+        var area = document.createElement('textarea');
+        area.value = text;
+        area.setAttribute('readonly', 'readonly');
+        area.style.position = 'fixed';
+        area.style.opacity = '0';
+        document.body.appendChild(area);
+        area.select();
+        var ok = document.execCommand && document.execCommand('copy');
+        area.remove();
+        if (ok) resolve();
+        else reject(new Error('Copy tidak tersedia di browser ini.'));
+      } catch (error) {
+        reject(error);
+      }
+    });
+  }
+
+  function copyRootTag() {
+    var text = dom.rootPreview ? String(dom.rootPreview.textContent || '') : '';
+    if (!text) return;
+    var btn = dom.copyRootBtn;
+    copyTextToClipboard(text).then(function () {
+      showToast('Root tag XML disalin ke clipboard.');
+      if (btn) {
+        var original = btn.getAttribute('data-label') || btn.textContent || 'Salin';
+        btn.setAttribute('data-label', original);
+        btn.textContent = 'Tersalin';
+        clearTimeout(btn._copyTimer);
+        btn._copyTimer = setTimeout(function () { btn.textContent = original; }, 1600);
+      }
+    }).catch(function () {
+      showToast('Gagal menyalin otomatis. Pilih teks root tag secara manual.');
+    });
+  }
+
+  function handleAccountPickerSelect(account) {
+    var picker = state.accountPicker;
+    if (!picker || !picker.open || !account) return;
+    if (picker.targetType === 'definition') selectAccountForDefinitionRow(picker.rowKey, account);
+    else selectAccountForSlot(picker.slotKey, account);
+  }
+
   /* ------------------------------------------------------------------ */
   /* Dynamic glass spotlight + hover / leave / press / click motion      */
   /* ------------------------------------------------------------------ */
@@ -9476,6 +9731,7 @@
         if (file) handleXmlImportFile(file);
       });
     }
+    if (dom.copyRootBtn) dom.copyRootBtn.addEventListener('click', copyRootTag);
     if (dom.maxJvRecommendation) dom.maxJvRecommendation.addEventListener('click', applyMaxJvRecommendation);
     if (dom.branchCode) dom.branchCode.addEventListener('change', handleBranchSelectChange);
     [dom.eximId, dom.startingId, dom.maxJv].forEach(function (input) {
@@ -9558,7 +9814,16 @@
       });
     }
     if (dom.accountSourceSelect) dom.accountSourceSelect.addEventListener('change', handleAccountSourceChange);
-    if (dom.definitionGroups) dom.definitionGroups.addEventListener('input', handleDefinitionInput);
+    if (dom.definitionGroups) {
+      dom.definitionGroups.addEventListener('input', handleDefinitionInput);
+      dom.definitionGroups.addEventListener('focusin', function (event) {
+        var input = event.target;
+        if (!input || !input.matches || !input.matches('.def-name-input')) return;
+        if (!state.definitions.applied) return;
+        openAccountPicker(input, null);
+      });
+      dom.definitionGroups.addEventListener('keydown', handleAccountComboboxKeydown);
+    }
     if (dom.definitionPrevBtn) {
       dom.definitionPrevBtn.addEventListener('click', function () {
         var page = Number(state.definitions.page) || 1;
@@ -9623,7 +9888,7 @@
         var picker = state.accountPicker;
         if (!picker.open) return;
         var account = picker.results[idx];
-        if (account) selectAccountForSlot(picker.slotKey, account);
+        if (account) handleAccountPickerSelect(account);
       });
       dom.accountPickerList.addEventListener('pointermove', function (event) {
         var opt = event.target.closest ? event.target.closest('.account-picker-option') : null;
