@@ -3052,6 +3052,27 @@
       }
       grid.push(row);
     }
+    // Replicate merged-cell values across their range, matching what the
+    // report displays so headers/account bands spanning columns stay readable.
+    var merges = Array.isArray(ws['!merges']) ? ws['!merges'] : [];
+    for (var mi = 0; mi < merges.length; mi++) {
+      var merge = merges[mi];
+      if (!merge || !merge.s || !merge.e) continue;
+      var sr = merge.s.r - range.s.r;
+      var sc = merge.s.c - range.s.c;
+      var er = Math.min(grid.length - 1, merge.e.r - range.s.r);
+      var ec = Math.min((grid[sr] ? grid[sr].length : 0) - 1, merge.e.c - range.s.c);
+      if (sr < 0 || sc < 0 || er < sr || ec < sc) continue;
+      var topLeft = grid[sr] ? grid[sr][sc] : '';
+      if (topLeft === '' || topLeft === null || topLeft === undefined) continue;
+      for (var mr = sr; mr <= er; mr++) {
+        if (!grid[mr]) continue;
+        for (var mc = sc; mc <= ec; mc++) {
+          var current = grid[mr][mc];
+          if (current === '' || current === null || current === undefined) grid[mr][mc] = topLeft;
+        }
+      }
+    }
     return grid;
   }
 
@@ -3085,6 +3106,90 @@
     }
   }
 
+  async function saveAccountListHistorySnapshot(file, parsed, parseResult) {
+    if (!History || !Storage || !Storage.supported() || !History.saveSnapshot) {
+      return { saved: false, reason: 'unavailable' };
+    }
+    var cat = state.accountCatalog;
+    var meta = parseResult.meta || {};
+    var uploadedAt = cat.uploadedAt || Date.now();
+    var warnings = parseResult.warnings || [];
+    var payload = {
+      schema: 3,
+      kind: 'account-list',
+      accountList: {
+        fileName: file.name,
+        fileSize: Number(file.size) || 0,
+        uploadedAt: uploadedAt,
+        accountCount: parsed.length,
+        accounts: parsed,
+        sheetName: meta.sheetName || '',
+        sheetCount: meta.sheetCount || 0,
+        parsedSheetCount: meta.parsedSheetCount || 0,
+        warningCount: warnings.length,
+        warnings: warnings.slice(0, 100),
+        parseMeta: {
+          headerRow: meta.headerRow || 0,
+          columns: meta.columns || {},
+          rawCount: meta.rawCount || 0,
+          skippedRows: meta.skippedRows || 0,
+          skippedHeaderRows: meta.skippedHeaderRows || 0,
+          skippedNonDataRows: meta.skippedNonDataRows || 0,
+          duplicateCount: meta.duplicateCount || 0,
+          sheetCount: meta.sheetCount || 0,
+          parsedSheetCount: meta.parsedSheetCount || 0,
+          sheets: (meta.sheets || []).map(function (sh) {
+            return {
+              sheetName: sh.sheetName,
+              headerFound: !!sh.headerFound,
+              count: sh.count || 0,
+              rawCount: sh.rawCount || 0,
+              skippedRows: sh.skippedRows || 0,
+              skippedHeaderRows: sh.skippedHeaderRows || 0,
+              skippedNonDataRows: sh.skippedNonDataRows || 0,
+              duplicateCount: sh.duplicateCount || 0,
+              warnings: sh.warnings || 0
+            };
+          })
+        }
+      }
+    };
+    var result = await History.saveSnapshot({
+      kind: 'account-list',
+      payload: payload,
+      force: true,
+      trigger: 'account-upload',
+      triggerLabel: 'Unggah daftar akun',
+      source: {
+        type: 'account-list',
+        kind: 'account-list',
+        name: file.name,
+        rowCount: parsed.length,
+        accountCount: parsed.length,
+        sheetName: meta.sheetName || ''
+      },
+      accountList: {
+        fileName: file.name,
+        uploadedAt: uploadedAt,
+        accountCount: parsed.length,
+        sheetName: meta.sheetName || ''
+      },
+      summary: { accountCount: parsed.length },
+      verification: { done: false, errorCount: 0, validJvs: 0, totalJvs: 0 },
+      xmlMeta: { created: false },
+      accurate: {}
+    });
+    if (result && result.saved) {
+      state.history.lastResult = 'Snapshot daftar akun disimpan · ' + formatBytes(result.record.compressedSize) +
+        (result.pruned > 0 ? ' · ' + result.pruned + ' snapshot lama dipangkas' : '');
+      if (result.pruned > 0) {
+        addLog('HISTORI', 'Prune otomatis: ' + result.pruned + ' snapshot tertua dipangkas setelah menyimpan histori daftar akun.', 'warn', { quiet: true });
+      }
+      if (isSettingsOpen()) refreshHistoryList();
+    }
+    return result;
+  }
+
   async function handleAccountFile(file) {
     if (!file || state.busy) return;
     if (typeof XLSX === 'undefined') {
@@ -3102,23 +3207,21 @@
       var wb = XLSX.read(new Uint8Array(buffer), {
         type: 'array', raw: true, cellNF: true, cellDates: false, cellStyles: false, bookVBA: false
       });
-      var best = null;
-      var lastErrors = [];
+      var sheets = [];
       for (var s = 0; s < wb.SheetNames.length; s++) {
         var sheetName = wb.SheetNames[s];
-        var ws = wb.Sheets[sheetName];
-        var grid = accountGridFromSheet(ws);
-        var result = Core.parseAccountSheet(grid, { sheetName: sheetName });
-        if (result.ok) { best = result; break; }
-        if (result.errors && result.errors.length) lastErrors = result.errors;
+        sheets.push({ name: sheetName, grid: accountGridFromSheet(wb.Sheets[sheetName]) });
       }
-      if (!best || !best.accounts.length) {
-        throw new Error((lastErrors[0] || 'Daftar akun tidak ditemukan pada file.') +
-          ' Pastikan file adalah ekspor Accurate 5 dengan kolom No. Akun, Nama Akun, Tipe Akun, dan Saldo.');
+      var parseResult = Core.parseAccountWorkbook(sheets);
+      if (!parseResult || !parseResult.accounts.length) {
+        var firstError = parseResult && parseResult.errors && parseResult.errors.length
+          ? parseResult.errors[0]
+          : 'Daftar akun tidak ditemukan pada file.';
+        throw new Error(firstError + ' Pastikan file adalah ekspor Accurate 5 dengan kolom No. Akun, Nama Akun, Tipe Akun, dan Saldo.');
       }
       var parsed = [];
-      for (var a = 0; a < best.accounts.length; a++) {
-        var acc = sanitizeAccountRecord(best.accounts[a], false);
+      for (var a = 0; a < parseResult.accounts.length; a++) {
+        var acc = sanitizeAccountRecord(parseResult.accounts[a], false);
         if (acc) parsed.push(acc);
       }
       if (!parsed.length) throw new Error('Tidak ada akun valid pada file.');
@@ -3129,11 +3232,34 @@
       cat.activeSource = 'user';
       persistAccountCatalog();
       handleCatalogChanged({ silent: true });
+
+      var snapshotResult = null;
+      var snapshotError = '';
+      if (History && Storage && Storage.supported()) {
+        try {
+          snapshotResult = await saveAccountListHistorySnapshot(file, parsed, parseResult);
+          if (snapshotResult && !snapshotResult.saved && snapshotResult.reason && snapshotResult.reason !== 'unavailable') {
+            snapshotError = snapshotResult.reason;
+          }
+        } catch (historyErr) {
+          snapshotError = historyErr && historyErr.message ? historyErr.message : String(historyErr);
+        }
+      }
+      if (snapshotError) {
+        addLog('HISTORI', 'Daftar akun berhasil dimuat, tetapi snapshot histori gagal disimpan: ' + snapshotError, 'warn', { quiet: true });
+      }
+
+      var warnings = parseResult.warnings || [];
+      var meta = parseResult.meta || {};
       var msg = 'Daftar akun "' + file.name + '" dimuat: ' + Core.formatInteger(parsed.length) + ' akun' +
-        (best.warnings && best.warnings.length ? ' · ' + best.warnings.length + ' peringatan' : '') + '.';
-      showAccountFeedback(best.warnings && best.warnings.length ? 'warn' : 'ok', msg +
-        (best.warnings && best.warnings.length ? ' ' + best.warnings[0] : ''));
-      addLog('AKUN', msg, best.warnings && best.warnings.length ? 'warn' : 'ok');
+        (meta.sheetCount > 1 ? ' dari ' + (meta.parsedSheetCount || 1) + ' sheet' : '') +
+        (warnings.length ? ' · ' + warnings.length + ' peringatan' : '') +
+        (snapshotResult && snapshotResult.saved ? ' · tersimpan di Histori Backup' : '') +
+        (snapshotError ? ' · histori gagal disimpan' : '') + '.';
+      var badTone = warnings.length || snapshotError;
+      showAccountFeedback(badTone ? 'warn' : 'ok', msg +
+        (warnings.length ? ' ' + warnings[0] : (snapshotError ? ' ' + snapshotError : '')));
+      addLog('AKUN', msg, badTone ? 'warn' : 'ok');
       showToast('Daftar akun dimuat: ' + Core.formatInteger(parsed.length) + ' akun.');
       updateValidateState();
     } catch (error) {
@@ -6311,7 +6437,8 @@
       'after-xml': 'Sesudah XML',
       periodic: 'Berkala',
       restore: 'Pemulihan',
-      manual: 'Manual'
+      manual: 'Manual',
+      'account-upload': 'Unggah daftar akun'
     };
     return map[trigger] || String(trigger || 'Snapshot');
   }
@@ -6320,7 +6447,29 @@
     if (kind === 'excel') return 'Excel template';
     if (kind === 'demo') return 'Data contoh';
     if (kind === 'direct') return 'Input langsung';
+    if (kind === 'account-list') return 'Daftar Akun';
     return kind ? String(kind) : 'Tidak diketahui';
+  }
+
+  function historyPolicyReasonLabel(reason) {
+    var map = {
+      'initial-default': 'Ambang awal default',
+      'frequently-opened': 'Sering dibuka (≤1 hari)',
+      'recently-opened': 'Baru dibuka (≤7 hari)',
+      'regularly-opened': 'Pola buka teratur',
+      'less-frequent': 'Jarang dibuka (≤30 hari)',
+      'infrequent': 'Tidak dibuka >30 hari',
+      'long-inactive': 'Lama tidak aktif (>90 hari)',
+      'quota-pressure': 'Tekanan kuota tinggi',
+      'quota-watch': 'Kuota mulai tinggi',
+      steady: 'Stabil'
+    };
+    return map[reason] || (reason ? String(reason) : '—');
+  }
+
+  function isAccountListSnapshot(rec) {
+    if (!rec) return false;
+    return rec.kind === 'account-list' || (rec.source && rec.source.kind === 'account-list');
   }
 
   function clipSnapshotText(text, max) {
@@ -6717,15 +6866,29 @@
     var srcLine = document.createElement('div');
     srcLine.className = 'history-cell-sub';
     var summary = rec.summary || {};
-    var parts = [sourceKindLabel(rec.source && rec.source.kind), Core.formatInteger(rec.source && rec.source.rowCount ? rec.source.rowCount : 0) + ' baris'];
-    if (rec.source && rec.source.sample) parts.push(rec.source.sampleEdited ? 'contoh diedit' : 'data contoh');
-    if (summary.totalJvs) parts.push(Core.formatInteger(summary.totalJvs) + ' JV');
+    var accountSnap = isAccountListSnapshot(rec);
+    var parts;
+    if (accountSnap) {
+      var accountCount = (rec.source && rec.source.accountCount) || (rec.source && rec.source.rowCount) || summary.accountCount || 0;
+      parts = [sourceKindLabel('account-list'), Core.formatInteger(accountCount) + ' akun'];
+      if (rec.source && rec.source.sheetName) parts.push('sheet "' + rec.source.sheetName + '"');
+    } else {
+      parts = [sourceKindLabel(rec.source && rec.source.kind), Core.formatInteger(rec.source && rec.source.rowCount ? rec.source.rowCount : 0) + ' baris'];
+      if (rec.source && rec.source.sample) parts.push(rec.source.sampleEdited ? 'contoh diedit' : 'data contoh');
+      if (summary.totalJvs) parts.push(Core.formatInteger(summary.totalJvs) + ' JV');
+    }
     srcLine.textContent = parts.join(' · ');
     tdSource.appendChild(srcLine);
     var accLine = document.createElement('div');
     accLine.className = 'history-cell-sub mono';
     var acc = rec.accurate || {};
-    accLine.textContent = 'Cabang ' + (acc.branchCode || '—') + ' · EximID ' + (acc.eximId || '—') + ' · Start ' + (acc.startingId || '—');
+    if (accountSnap) {
+      var acMeta = rec.accountList || {};
+      accLine.textContent = 'Daftar akun lokal · ' + Core.formatInteger(acMeta.accountCount || (rec.source && rec.source.rowCount) || 0) +
+        ' akun · ' + (acMeta.fileName || (rec.source && rec.source.name) || '—');
+    } else {
+      accLine.textContent = 'Cabang ' + (acc.branchCode || '—') + ' · EximID ' + (acc.eximId || '—') + ' · Start ' + (acc.startingId || '—');
+    }
     tdSource.appendChild(accLine);
     var sizeLine = document.createElement('div');
     sizeLine.className = 'history-cell-sub';
@@ -6736,7 +6899,16 @@
     var tdVer = document.createElement('td');
     tdVer.setAttribute('data-label', 'Verifikasi');
     var v = rec.verification || {};
-    if (!v.done) {
+    if (accountSnap) {
+      var pa = document.createElement('span');
+      pa.className = 'pill pill--xs pill--ok';
+      pa.textContent = Core.formatInteger((rec.source && rec.source.accountCount) || (rec.source && rec.source.rowCount) || 0) + ' akun terbaca';
+      tdVer.appendChild(pa);
+      var av = document.createElement('div');
+      av.className = 'history-cell-sub';
+      av.textContent = 'Snapshot daftar akun (bukan transaksi)';
+      tdVer.appendChild(av);
+    } else if (!v.done) {
       var pv = document.createElement('span');
       pv.className = 'pill pill--xs pill--muted';
       pv.textContent = 'Belum diverifikasi';
@@ -6765,7 +6937,16 @@
     var tdXml = document.createElement('td');
     tdXml.setAttribute('data-label', 'XML');
     var x = rec.xml || {};
-    if (x.created) {
+    if (accountSnap) {
+      var pna = document.createElement('span');
+      pna.className = 'pill pill--xs pill--muted';
+      pna.textContent = 'Tidak berlaku';
+      tdXml.appendChild(pna);
+      var xna = document.createElement('div');
+      xna.className = 'history-cell-sub';
+      xna.textContent = 'Khusus pemulihan daftar akun';
+      tdXml.appendChild(xna);
+    } else if (x.created) {
       var px = document.createElement('span');
       px.className = 'pill pill--xs pill--ok';
       px.textContent = 'ZIP XML dibuat';
@@ -6803,7 +6984,7 @@
     var wrap = document.createElement('div');
     wrap.className = 'history-actions';
     wrap.appendChild(makeHistoryActionButton('Lihat', 'view', rec.id));
-    wrap.appendChild(makeHistoryActionButton('Pulihkan', 'restore', rec.id));
+    wrap.appendChild(makeHistoryActionButton(accountSnap ? 'Pulihkan Akun' : 'Pulihkan', 'restore', rec.id));
     wrap.appendChild(makeHistoryActionButton('Hapus', 'delete', rec.id, 'danger'));
     tdAct.appendChild(wrap);
     tr.appendChild(tdAct);
@@ -7001,7 +7182,248 @@
     dl.appendChild(dd);
   }
 
+  function extractAccountSnapshotInfo(meta, payload) {
+    meta = meta || {};
+    payload = payload || {};
+    var al = payload.accountList && typeof payload.accountList === 'object' ? payload.accountList : null;
+    if (!al && payload.account_list && typeof payload.account_list === 'object') al = payload.account_list;
+    if (!al && Array.isArray(payload.accounts)) al = payload;
+    if (!al && payload.data && typeof payload.data === 'object' && Array.isArray(payload.data.accounts)) al = payload.data;
+    al = al || {};
+    var accounts = Array.isArray(al.accounts) ? al.accounts : (Array.isArray(meta.accounts) ? meta.accounts : []);
+    var metaAl = meta.accountList && typeof meta.accountList === 'object' ? meta.accountList : {};
+    var source = payload.source && typeof payload.source === 'object' ? payload.source : (meta.source || {});
+    var parseMeta = al.parseMeta && typeof al.parseMeta === 'object' ? al.parseMeta : {};
+    return {
+      accounts: accounts,
+      fileName: al.fileName || metaAl.fileName || source.name || 'Daftar Akun',
+      fileSize: Number(al.fileSize) || 0,
+      uploadedAt: Number(al.uploadedAt) || Number(metaAl.uploadedAt) || Number(meta.createdAt) || 0,
+      accountCount: Number(al.accountCount) || accounts.length || Number(metaAl.accountCount) || 0,
+      sheetName: al.sheetName || parseMeta.sheetName || metaAl.sheetName || source.sheetName || '',
+      sheetCount: Number(al.sheetCount) || Number(parseMeta.sheetCount) || 0,
+      parsedSheetCount: Number(al.parsedSheetCount) || Number(parseMeta.parsedSheetCount) || 0,
+      warningCount: Number(al.warningCount) || (Array.isArray(al.warnings) ? al.warnings.length : 0),
+      warnings: Array.isArray(al.warnings) ? al.warnings : [],
+      parseMeta: parseMeta
+    };
+  }
+
+  function renderAccountListSnapshotDetail(meta, payload) {
+    var info = extractAccountSnapshotInfo(meta, payload);
+    if (dom.historyDetailTitle) dom.historyDetailTitle.textContent = 'Snapshot Daftar Akun · ' + formatDateTime(meta.createdAt);
+
+    if (dom.historyDetailPills) {
+      dom.historyDetailPills.innerHTML = '';
+      var addPill = function (text, tone) {
+        var span = document.createElement('span');
+        span.className = 'pill pill--xs ' + (tone || 'pill--muted');
+        span.textContent = text;
+        dom.historyDetailPills.appendChild(span);
+      };
+      addPill('Daftar Akun', 'pill--teal');
+      addPill(triggerShortLabel(meta.trigger), 'pill--muted');
+      addPill('Sesi: ' + (meta.sessionId || '—'), 'pill--muted');
+      addPill(Core.formatInteger(info.accountCount) + ' akun', 'pill--ok');
+      if (meta.compressionFallback) addPill('Fallback raw — CompressionStream tidak tersedia', 'pill--warn');
+      else if (meta.encoding === 'gzip') {
+        var ratio = meta.originalSize > 0 ? Math.max(0, Math.round((1 - meta.compressedSize / meta.originalSize) * 100)) : 0;
+        addPill('gzip · -' + ratio + '%', 'pill--ok');
+      } else addPill('raw', 'pill--muted');
+      addPill(formatBytes(meta.compressedSize || 0) + ' / ' + formatBytes(meta.originalSize || 0), 'pill--muted');
+      if (meta.hash) addPill('Hash ' + String(meta.hash).slice(0, 14), 'pill--muted');
+    }
+
+    if (dom.historyDetailStatuses) {
+      dom.historyDetailStatuses.innerHTML = '';
+      var addChip = function (label, value, tone) {
+        var div = document.createElement('div');
+        div.className = 'history-status-chip';
+        var span = document.createElement('span');
+        span.textContent = label;
+        var strong = document.createElement('strong');
+        strong.textContent = value;
+        if (tone === 'ok') strong.className = 'is-ok';
+        if (tone === 'danger') strong.className = 'is-danger';
+        if (tone === 'warn') strong.className = 'is-warn';
+        div.appendChild(span);
+        div.appendChild(strong);
+        dom.historyDetailStatuses.appendChild(div);
+      };
+      addChip('Snapshot', formatDateTime(meta.createdAt), '');
+      addChip('Jenis', 'Daftar Akun (bukan transaksi)', 'ok');
+      addChip('Akun Terbaca', Core.formatInteger(info.accountCount), info.accountCount ? 'ok' : 'danger');
+      addChip('Peringatan', info.warningCount ? info.warningCount + ' peringatan' : 'Tidak ada', info.warningCount ? 'warn' : 'ok');
+    }
+
+    if (dom.historyDetailAccurateTitle) {
+      dom.historyDetailAccurateTitle.innerHTML = '<svg class="icon icon--sm" aria-hidden="true"><use href="#i-database"/></svg>Metadata Daftar Akun';
+    }
+    if (dom.historyDetailAccurate) {
+      dom.historyDetailAccurate.innerHTML = '';
+      appendKv(dom.historyDetailAccurate, 'Nama File', info.fileName);
+      appendKv(dom.historyDetailAccurate, 'Waktu Unggah', formatDateTime(info.uploadedAt));
+      appendKv(dom.historyDetailAccurate, 'Jumlah Akun', Core.formatInteger(info.accountCount) + ' akun');
+      appendKv(dom.historyDetailAccurate, 'Sheet Utama', info.sheetName || '—');
+      appendKv(dom.historyDetailAccurate, 'Sheet Terbaca', info.sheetCount
+        ? (info.parsedSheetCount || 0) + ' dari ' + info.sheetCount + ' sheet'
+        : '—');
+      if (info.fileSize) appendKv(dom.historyDetailAccurate, 'Ukuran File', formatBytes(info.fileSize));
+      appendKv(dom.historyDetailAccurate, 'Duplikat Digabung', Core.formatInteger(info.parseMeta.duplicateCount || 0));
+      appendKv(dom.historyDetailAccurate, 'Baris Non-Data Dilewati', Core.formatInteger((info.parseMeta.skippedRows || 0)));
+      appendKv(dom.historyDetailAccurate, 'Baris Header Berulang', Core.formatInteger(info.parseMeta.skippedHeaderRows || 0));
+    }
+
+    if (dom.historyDetailInputTitle) {
+      dom.historyDetailInputTitle.innerHTML = '<svg class="icon icon--sm" aria-hidden="true"><use href="#i-table"/></svg>Akun Tersimpan di Snapshot';
+    }
+    var accounts = info.accounts;
+    if (dom.historyDetailInput) {
+      dom.historyDetailInput.innerHTML = '';
+      var infoLine = document.createElement('p');
+      infoLine.className = 'history-detail__info';
+      infoLine.textContent = 'Daftar akun "' + info.fileName + '" · ' + Core.formatInteger(info.accountCount) +
+        ' akun tersimpan' + (info.sheetName ? ' · sheet "' + info.sheetName + '"' : '') +
+        '. Seluruh akun disimpan terkompresi dan dapat dipulihkan sebagai sumber aktif.';
+      dom.historyDetailInput.appendChild(infoLine);
+      if (accounts.length) {
+        var aWrap = document.createElement('div');
+        aWrap.className = 'table-scroll history-detail__table-wrap';
+        var aTable = document.createElement('table');
+        aTable.className = 'data-table history-accounts-table';
+        var aHead = document.createElement('thead');
+        aHead.innerHTML = '<tr><th>No. Akun</th><th>Nama Akun</th><th>Tipe</th><th class="num">Saldo Awal</th><th class="num">Saldo Akhir</th></tr>';
+        aTable.appendChild(aHead);
+        var aBody = document.createElement('tbody');
+        var aLimit = Math.min(100, accounts.length);
+        for (var ai = 0; ai < aLimit; ai++) {
+          var rawAcc = accounts[ai] || {};
+          var tr = document.createElement('tr');
+          var values = [
+            [Core.normalizeAccountNumber(rawAcc.no != null ? rawAcc.no : rawAcc.accountNo) || '—', 'mono'],
+            [String(rawAcc.name || '—'), ''],
+            [String(rawAcc.type || 'Tanpa Tipe'), ''],
+            [Core.formatMoneyIdr(Number(rawAcc.openingBalanceCents) || 0), 'num mono'],
+            [Core.formatMoneyIdr(Number(rawAcc.endingBalanceCents != null ? rawAcc.endingBalanceCents : rawAcc.openingBalanceCents) || 0), 'num mono']
+          ];
+          values.forEach(function (cell) {
+            var td = document.createElement('td');
+            td.textContent = cell[0];
+            if (cell[1]) td.className = cell[1];
+            tr.appendChild(td);
+          });
+          aBody.appendChild(tr);
+        }
+        aTable.appendChild(aBody);
+        aWrap.appendChild(aTable);
+        dom.historyDetailInput.appendChild(aWrap);
+        if (accounts.length > aLimit) {
+          var aMore = document.createElement('p');
+          aMore.className = 'history-detail__info history-detail__muted';
+          aMore.textContent = 'Menampilkan ' + aLimit + ' dari ' + Core.formatInteger(accounts.length) + ' akun. Seluruh akun tetap ikut dipulihkan.';
+          dom.historyDetailInput.appendChild(aMore);
+        }
+      } else {
+        var aEmpty = document.createElement('p');
+        aEmpty.className = 'history-detail__empty';
+        aEmpty.textContent = 'Snapshot daftar akun ini tidak memuat daftar akun yang dapat dipulihkan.';
+        dom.historyDetailInput.appendChild(aEmpty);
+      }
+    }
+
+    if (dom.historyDetailRekening) {
+      dom.historyDetailRekening.innerHTML = '';
+      dom.historyDetailRekening.hidden = true;
+    }
+
+    if (dom.historyDetailVerificationTitle) {
+      dom.historyDetailVerificationTitle.innerHTML = '<svg class="icon icon--sm" aria-hidden="true"><use href="#i-check-circle"/></svg>Ringkasan Parsing Daftar Akun';
+    }
+    if (dom.historyDetailVerification) {
+      dom.historyDetailVerification.innerHTML = '';
+      var vGrid = document.createElement('div');
+      vGrid.className = 'history-verify-grid';
+      var addStat = function (label, value, tone) {
+        var div = document.createElement('div');
+        div.className = 'history-verify-item';
+        var span = document.createElement('span');
+        span.textContent = label;
+        var strong = document.createElement('strong');
+        strong.textContent = value;
+        if (tone) strong.className = tone;
+        div.appendChild(span);
+        div.appendChild(strong);
+        vGrid.appendChild(div);
+      };
+      addStat('Akun Valid', Core.formatInteger(info.accountCount), 'is-ok');
+      addStat('Peringatan', Core.formatInteger(info.warningCount), info.warningCount ? 'is-warn' : 'is-ok');
+      addStat('Duplikat Digabung', Core.formatInteger(info.parseMeta.duplicateCount || 0));
+      addStat('Header Berulang', Core.formatInteger(info.parseMeta.skippedHeaderRows || 0));
+      addStat('Baris Non-Data', Core.formatInteger(info.parseMeta.skippedNonDataRows || 0));
+      addStat('Sheet Diparse', Core.formatInteger(info.parsedSheetCount || (info.sheetCount ? 1 : 0)) + (info.sheetCount ? ' / ' + info.sheetCount : ''));
+      dom.historyDetailVerification.appendChild(vGrid);
+      if (info.warnings.length) {
+        var wList = document.createElement('ul');
+        wList.className = 'history-warning-list';
+        info.warnings.slice(0, 12).forEach(function (warning) {
+          var li = document.createElement('li');
+          li.textContent = typeof warning === 'string' ? warning : (warning.message || JSON.stringify(warning));
+          wList.appendChild(li);
+        });
+        dom.historyDetailVerification.appendChild(wList);
+        if (info.warningCount > 12) {
+          var wMore = document.createElement('p');
+          wMore.className = 'history-detail__info history-detail__muted';
+          wMore.textContent = 'Menampilkan 12 dari ' + Core.formatInteger(info.warningCount) + ' peringatan parsing.';
+          dom.historyDetailVerification.appendChild(wMore);
+        }
+      } else {
+        var wOk = document.createElement('p');
+        wOk.className = 'history-detail__info';
+        wOk.textContent = 'Parser tidak menghasilkan peringatan untuk daftar akun ini.';
+        dom.historyDetailVerification.appendChild(wOk);
+      }
+    }
+
+    if (dom.historyDetailXmlTitle) {
+      dom.historyDetailXmlTitle.innerHTML = '<svg class="icon icon--sm" aria-hidden="true"><use href="#i-code"/></svg>Status XML';
+    }
+    if (dom.historyDetailXml) {
+      dom.historyDetailXml.innerHTML = '';
+      var noXml = document.createElement('p');
+      noXml.className = 'history-detail__empty';
+      noXml.textContent = 'Snapshot ini adalah histori daftar akun, bukan snapshot transaksi. Status XML dan verifikasi JV tidak berlaku.';
+      dom.historyDetailXml.appendChild(noXml);
+    }
+
+    if (dom.historyDetailRestoreBtn) {
+      var rLabel = dom.historyDetailRestoreBtn.querySelector('span');
+      if (rLabel) rLabel.textContent = 'Pulihkan Akun';
+      dom.historyDetailRestoreBtn.title = 'Jadikan daftar akun pada snapshot ini sebagai sumber aktif';
+    }
+    if (dom.historyDetailNote) {
+      dom.historyDetailNote.textContent = 'Payload ' + (meta.encoding === 'gzip' ? 'gzip ' : 'raw/fallback ') + formatBytes(meta.compressedSize || 0) +
+        ' di IndexedDB lokal · Pulihkan Akun menyalin daftar akun ke sumber aktif tanpa mengubah data transaksi.';
+    }
+  }
+
   function renderHistoryDetail(detail) {
+    var meta = detail.meta || {};
+    var payload = detail.payload || {};
+    if (isAccountListSnapshot(meta)) {
+      renderAccountListSnapshotDetail(meta, payload);
+      return;
+    }
+    if (dom.historyDetailAccurateTitle) dom.historyDetailAccurateTitle.innerHTML = '<svg class="icon icon--sm" aria-hidden="true"><use href="#i-database"/></svg>Data Accurate';
+    if (dom.historyDetailInputTitle) dom.historyDetailInputTitle.innerHTML = '<svg class="icon icon--sm" aria-hidden="true"><use href="#i-table"/></svg>Data Input Pengguna &amp; Rekening Koran';
+    if (dom.historyDetailVerificationTitle) dom.historyDetailVerificationTitle.innerHTML = '<svg class="icon icon--sm" aria-hidden="true"><use href="#i-check-circle"/></svg>Status Verifikasi';
+    if (dom.historyDetailXmlTitle) dom.historyDetailXmlTitle.innerHTML = '<svg class="icon icon--sm" aria-hidden="true"><use href="#i-code"/></svg>Status &amp; Konten XML';
+    if (dom.historyDetailRekening) dom.historyDetailRekening.hidden = false;
+    if (dom.historyDetailRestoreBtn) {
+      var restoreLabel = dom.historyDetailRestoreBtn.querySelector('span');
+      if (restoreLabel) restoreLabel.textContent = 'Pulihkan Data';
+      dom.historyDetailRestoreBtn.removeAttribute('title');
+    }
     var meta = detail.meta || {};
     var payload = detail.payload || {};
     var acc = payload.accurate || {};
@@ -7340,11 +7762,47 @@
     hideSettingsLoading();
   }
 
+  async function restoreAccountListSnapshot(detail) {
+    var meta = detail.meta || {};
+    var payload = detail.payload || {};
+    var info = extractAccountSnapshotInfo(meta, payload);
+    if (!info.accounts.length) {
+      throw new Error('Snapshot daftar akun tidak memuat akun yang dapat dipulihkan.');
+    }
+    var parsed = [];
+    for (var i = 0; i < info.accounts.length; i++) {
+      var acc = sanitizeAccountRecord(info.accounts[i], false);
+      if (acc) parsed.push(acc);
+    }
+    if (!parsed.length) throw new Error('Tidak ada akun valid pada snapshot daftar akun.');
+
+    var cat = state.accountCatalog;
+    cat.userAccounts = parsed;
+    cat.userFileName = info.fileName || 'Daftar Akun.xls';
+    cat.uploadedAt = info.uploadedAt || Date.now();
+    cat.activeSource = 'user';
+    persistAccountCatalog();
+    handleCatalogChanged({ silent: true });
+    updateValidateState();
+
+    if (dom.historyDetailDialog && dom.historyDetailDialog.open) dom.historyDetailDialog.close();
+    if (isSettingsOpen()) closeSettingsSafely();
+    addLog('HISTORI', 'Snapshot daftar akun ' + formatDateTime(meta.createdAt) + ' dipulihkan: "' + cat.userFileName +
+      '" · ' + Core.formatInteger(parsed.length) + ' akun aktif sebagai sumber daftar akun.', 'ok');
+    showToast('Daftar akun dipulihkan: ' + Core.formatInteger(parsed.length) + ' akun dari "' + cat.userFileName + '".');
+    announce('Daftar akun dipulihkan dari histori. ' + Core.formatInteger(parsed.length) + ' akun aktif.');
+    return true;
+  }
+
   async function restoreHistorySnapshot(id) {
     if (!History) return;
     try {
       var detail = await History.getSnapshotDetail(id);
       var payload = detail.payload || {};
+      if (isAccountListSnapshot(detail.meta || {})) {
+        await restoreAccountListSnapshot(detail);
+        return;
+      }
       var acc = payload.accurate || {};
       var settings = normalizeSettings(acc.settings || state.savedSettings || state.settings || DEFAULT_SETTINGS);
       if (acc.branchCode) {

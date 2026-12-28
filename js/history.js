@@ -2,7 +2,7 @@
  * AkuratXML compressed backup history coordinator.
  * - Serializes, hashes and gzip-compresses snapshots inside js/history-worker.js.
  * - Stores compressed blobs in IndexedDB via AccurateStorage.
- * - Handles pruning (max 50 snapshots and 100 MB total compressed size, oldest removed first).
+ * - Handles adaptive pruning (up to 1000 snapshots / 512 MB compressed, oldest removed first).
  */
 (function (root) {
   'use strict';
@@ -11,6 +11,7 @@
   var worker = null;
   var pending = {};
   var nextId = 1;
+  var lastHashByKind = {};
   var lastHash = null;
   var activeSessionId = null;
   var touchTimer = null;
@@ -235,9 +236,10 @@
     if (!Storage || !Storage.supported()) {
       return { saved: false, reason: 'unavailable' };
     }
+    var kind = options.kind || 'data';
     var payload = options.payload || {};
     var compressed = await compressPayload(payload);
-    if (!options.force && lastHash === compressed.hash) {
+    if (!options.force && lastHashByKind[kind] === compressed.hash) {
       return { saved: false, reason: 'identical', hash: compressed.hash };
     }
     var sessionId = options.sessionId || activeSessionId;
@@ -251,6 +253,7 @@
       id: id,
       sessionId: sessionId,
       createdAt: createdAt,
+      kind: kind,
       trigger: options.trigger || 'auto',
       triggerLabel: options.triggerLabel || '',
       hash: compressed.hash,
@@ -264,8 +267,10 @@
       xml: options.xmlMeta || { created: false },
       accurate: options.accurate || {}
     });
+    if (options.accountList) meta.accountList = options.accountList;
     var result = await Storage.addHistory(meta, compressed.data, normalizeLimits(options.limits));
-    lastHash = compressed.hash;
+    lastHashByKind[kind] = compressed.hash;
+    if (kind === 'data') lastHash = compressed.hash;
     if (sessionId && Storage.touchHistorySession) {
       try { await Storage.touchHistorySession(sessionId, createdAt); } catch (error) { /* ignore */ }
     }
@@ -274,7 +279,10 @@
       record: result.record,
       pruned: result.pruned,
       totalBytes: result.totalBytes,
-      remaining: result.remaining
+      remaining: result.remaining,
+      threshold: result.threshold,
+      maxBytes: result.maxBytes,
+      lastPrune: result.lastPrune
     };
   }
 
@@ -318,28 +326,43 @@
     var keep = keepSessionId === undefined ? activeSessionId : keepSessionId;
     await Storage.clearHistory(keep);
     lastHash = null;
+    lastHashByKind = {};
   }
 
   async function stats() {
-    if (!Storage || !Storage.supported()) return { count: 0, sessionCount: 0, totalBytes: 0, limit: 50, maxBytes: 100 * 1024 * 1024 };
+    if (!Storage || !Storage.supported()) {
+      return {
+        count: 0, sessionCount: 0, totalBytes: 0, limit: 1000, hardLimit: 1000,
+        maxBytes: 512 * 1024 * 1024, defaultThreshold: 500, threshold: 500
+      };
+    }
     return Storage.getHistoryStats();
   }
 
   async function seedLastHash() {
     try {
       var list = await listSnapshots();
-      lastHash = list && list.length ? (list[0].hash || null) : null;
+      lastHashByKind = {};
+      lastHash = null;
+      for (var i = 0; i < (list || []).length; i++) {
+        var rec = list[i];
+        if (!rec || !rec.hash) continue;
+        var kind = rec.kind || 'data';
+        if (!Object.prototype.hasOwnProperty.call(lastHashByKind, kind)) lastHashByKind[kind] = rec.hash;
+        if (kind === 'data' && !lastHash) lastHash = rec.hash;
+      }
     } catch (error) { /* ignore */ }
   }
 
   function resetHash() {
     lastHash = null;
+    lastHashByKind = {};
   }
 
   root.AccurateHistory = {
     LIMITS: {
-      maxEntries: (Storage && Storage.HISTORY_LIMIT) || 50,
-      maxBytes: (Storage && Storage.HISTORY_MAX_BYTES) || 100 * 1024 * 1024
+      maxEntries: (Storage && Storage.HISTORY_LIMIT) || 1000,
+      maxBytes: (Storage && Storage.HISTORY_MAX_BYTES) || 512 * 1024 * 1024
     },
     saveSnapshot: saveSnapshot,
     listSnapshots: listSnapshots,
