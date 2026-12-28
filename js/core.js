@@ -2055,6 +2055,66 @@
   }
 
   /**
+   * Derive a display depth for an account row from available metadata
+   * (account.level) and/or hierarchy separators in the account number.
+   * No account numbers are hardcoded: explicit metadata establishes the
+   * minimum depth, while dotted/comma codes still communicate nesting when a
+   * source file has shallow or missing level information.
+   */
+  function resolveAccountLevel(account) {
+    var code = '';
+    var explicit = 0;
+    if (account && typeof account === 'object') {
+      code = account.no != null ? account.no : account.accountNo;
+      explicit = Math.floor(Number(account.level));
+      if (!Number.isFinite(explicit) || explicit < 1) explicit = 0;
+    } else {
+      code = account;
+    }
+    var text = String(code == null ? '' : code).trim();
+    var clean = text.replace(/^[^0-9A-Za-z]+|[^0-9A-Za-z]+$/g, '');
+    var segments = clean ? clean.split(/[.,:/\\-]+/).filter(Boolean) : [];
+    var inferred = Math.max(1, segments.length);
+    return Math.min(8, Math.max(explicit || 1, inferred));
+  }
+
+  /**
+   * Sum Debit/Kredit over every transaction row, independently of whether an
+   * account has been assigned yet. Used by the live totals in the definition
+   * table and the live balance summary so pagination never changes the scope.
+   */
+  function computeDefinitionTotals(groups) {
+    var list = Array.isArray(groups) ? groups : [];
+    var totals = {
+      debitCents: 0,
+      creditCents: 0,
+      diffCents: 0,
+      rowCount: 0,
+      groupCount: list.length,
+      balancedGroupCount: 0,
+      unbalancedGroupCount: 0,
+      balanced: true
+    };
+    for (var g = 0; g < list.length; g++) {
+      var grp = list[g];
+      if (!grp) continue;
+      if (grp.balanced) totals.balancedGroupCount++;
+      var rows = Array.isArray(grp.rows) ? grp.rows : [];
+      for (var i = 0; i < rows.length; i++) {
+        var row = rows[i];
+        if (!row) continue;
+        totals.rowCount++;
+        totals.debitCents += Number(row.debitCents) || 0;
+        totals.creditCents += Number(row.creditCents) || 0;
+      }
+    }
+    totals.diffCents = totals.debitCents - totals.creditCents;
+    totals.balanced = totals.diffCents === 0;
+    totals.unbalancedGroupCount = totals.groupCount - totals.balancedGroupCount;
+    return totals;
+  }
+
+  /**
    * Analyze transaction input rows into balanced/unbalanced JV groups for the
    * "Definisi Nama & Nomor Akun" panel. Account No. is intentionally ignored
    * here; each line starts without a Nama Akun selection.
@@ -2229,7 +2289,7 @@
         no: acc.no,
         name: acc.name || '',
         type: acc.type || 'Tanpa Tipe',
-        level: acc.level || 1,
+        level: resolveAccountLevel(acc),
         openingBalanceCents: opening,
         debitCents: mv.debitCents,
         creditCents: mv.creditCents,
@@ -2322,6 +2382,8 @@
     findCompositionGroups: findCompositionGroups,
     groupAccountsByType: groupAccountsByType,
     buildTransactionDefinitions: buildTransactionDefinitions,
+    computeDefinitionTotals: computeDefinitionTotals,
+    resolveAccountLevel: resolveAccountLevel,
     computeAccountBalances: computeAccountBalances,
     formatSignedMoneyIdr: formatSignedMoneyIdr
   };
