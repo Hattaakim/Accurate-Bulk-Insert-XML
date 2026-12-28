@@ -433,27 +433,15 @@
               </div>
               <ul class="definition-errors" id="definitionErrors" hidden></ul>
 
-              <div class="bulk-set-panel" id="bulkSetPanel">
-                <div class="bulk-set-panel__head">
-                  <div class="bulk-set-panel__title">
-                    <span class="bulk-set-panel__icon" aria-hidden="true"><svg class="icon"><use href="#i-layers"/></svg></span>
-                    <div>
-                      <strong>Bulk Set Nama Akun</strong>
-                      <span>Terapkan komposisi Nama Akun yang sama ke semua transaksi seimbang dengan pola baris identik.</span>
-                    </div>
-                  </div>
-                  <div class="bulk-set-panel__picker">
-                    <label for="bulkCompositionSelect">Komposisi</label>
-                    <select class="input input--sm" id="bulkCompositionSelect"></select>
-                  </div>
+              <div class="bulk-set-launcher" id="bulkSetLauncher">
+                <span class="bulk-set-launcher__icon" aria-hidden="true"><svg class="icon"><use href="#i-layers"/></svg></span>
+                <div class="bulk-set-launcher__copy">
+                  <strong>Bulk Set Nama Akun</strong>
+                  <span>Terapkan komposisi Debit/Kredit dinamis ke seluruh transaksi seimbang dengan pola baris identik.</span>
                 </div>
-                <div class="bulk-set-slots" id="bulkSetSlots"></div>
-                <div class="bulk-set-actions">
-                  <span id="bulkSetSummary">Pilih transaksi seimbang untuk melihat komposisi.</span>
-                  <button class="btn btn--primary btn--sm" id="bulkApplyBtn" type="button">
-                    <svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span>Terapkan Bulk Set</span>
-                  </button>
-                </div>
+                <button class="btn btn--secondary btn--sm" id="bulkSetOpenBtn" type="button" aria-haspopup="dialog" aria-controls="bulkSetDialog">
+                  <svg class="icon" aria-hidden="true"><use href="#i-layers"/></svg><span>Buka Bulk Set</span>
+                </button>
               </div>
 
               <div class="definition-groups-head">
@@ -812,7 +800,7 @@
           <div class="settings-section__head">
             <div>
               <h3><span class="settings-icon" aria-hidden="true"><svg class="icon icon--sm"><use href="#i-clock"/></svg></span>Histori Backup Terkompresi</h3>
-              <p>Backup dikelompokkan per sesi aplikasi dan hanya disimpan saat state data benar-benar berubah. Data contoh tidak di-backup saat dimuat/diverifikasi tanpa edit; input pengguna dicatat saat dibuat, diubah, diverifikasi, atau dihapus. Payload disimpan gzip di IndexedDB dengan batas <strong>50 snapshot</strong> dan total <strong>100 MB</strong>; snapshot tertua dipangkas otomatis.</p>
+              <p>Backup dikelompokkan per sesi aplikasi dan hanya disimpan saat state data benar-benar berubah. Data contoh tidak di-backup saat dimuat/diverifikasi tanpa edit; input pengguna dan unggahan daftar akun dicatat otomatis. Payload disimpan gzip di IndexedDB dengan batas keras <strong>1.000 snapshot</strong> dan total <strong>512 MB</strong>. <strong>Auto-prune adaptif</strong> berjalan saat aplikasi dibuka dengan ambang awal <strong>500 snapshot</strong> (rentang aman 250–1.000) serta memangkas snapshot tertua lebih dulu tanpa menghapus snapshot terbaru.</p>
             </div>
             <div class="history-head-actions">
               <button class="btn btn--secondary btn--sm" id="historyRefreshBtn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg><span>Segarkan</span></button>
@@ -820,6 +808,7 @@
             </div>
           </div>
           <div class="history-meta" id="historyMetaPills"><span class="pill pill--muted pill--xs">Memuat…</span></div>
+          <div class="history-policy" id="historyPolicyInfo" aria-live="polite"></div>
           <div class="history-sessions" id="historySessions"></div>
           <p class="history-empty" id="historyEmpty" hidden>Belum ada sesi histori. Setiap kali aplikasi dibuka, sesi baru akan tercatat di sini.</p>
           <p class="settings-hint history-hint"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-info"/></svg><span>Setiap sesi menampilkan ID unik, waktu mulai, serta aktivitas terakhir/berakhir. Pilih <strong>Lihat</strong> pada aktivitas untuk membuka detail input, data Accurate, status verifikasi, serta pratinjau/unduh XML yang tersimpan. Semua tombol hapus memakai dialog konfirmasi permanen. Data rekening koran ditampilkan sebagai metadata yang belum tersedia pada versi ini.</span></p>
@@ -1203,20 +1192,20 @@
       <div id="historyDetailContent" hidden>
         <div class="history-detail__status" id="historyDetailStatuses"></div>
         <section class="history-detail__section">
-          <h3><svg class="icon icon--sm" aria-hidden="true"><use href="#i-database"/></svg>Data Accurate</h3>
+          <h3 id="historyDetailAccurateTitle"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-database"/></svg>Data Accurate</h3>
           <dl class="history-kv" id="historyDetailAccurate"></dl>
         </section>
         <section class="history-detail__section">
-          <h3><svg class="icon icon--sm" aria-hidden="true"><use href="#i-table"/></svg>Data Input Pengguna &amp; Rekening Koran</h3>
+          <h3 id="historyDetailInputTitle"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-table"/></svg>Data Input Pengguna &amp; Rekening Koran</h3>
           <div id="historyDetailInput"></div>
           <div class="history-rekening" id="historyDetailRekening"></div>
         </section>
         <section class="history-detail__section">
-          <h3><svg class="icon icon--sm" aria-hidden="true"><use href="#i-check-circle"/></svg>Status Verifikasi</h3>
+          <h3 id="historyDetailVerificationTitle"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-check-circle"/></svg>Status Verifikasi</h3>
           <div id="historyDetailVerification"></div>
         </section>
         <section class="history-detail__section">
-          <h3><svg class="icon icon--sm" aria-hidden="true"><use href="#i-code"/></svg>Status &amp; Konten XML</h3>
+          <h3 id="historyDetailXmlTitle"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-code"/></svg>Status &amp; Konten XML</h3>
           <div id="historyDetailXml"></div>
         </section>
       </div>
@@ -1339,6 +1328,113 @@
       <span class="modal__foot-note">File dibuat langsung di browser ini tanpa mengunggah data ke server.</span>
       <div class="modal__foot-actions">
         <button class="btn btn--secondary" type="button" data-close-dialog>Tutup</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- ============================ BULK SET DIALOG ============================ -->
+  <dialog class="modal modal--bulk-set" id="bulkSetDialog" aria-labelledby="bulkSetTitle">
+    <div class="modal__head">
+      <div>
+        <p class="modal__kicker">Definisi akun · bulk set</p>
+        <h2 id="bulkSetTitle">Bulk Set Nama Akun</h2>
+      </div>
+      <button class="icon-btn" type="button" data-close-dialog aria-label="Tutup bulk set" title="Tutup bulk set"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="modal__body bulk-set-dialog__body" id="bulkSetBody">
+      <div class="bulk-composition">
+        <div class="bulk-composition__intro">
+          <strong>Komposisi baris transaksi</strong>
+          <span>Atur jumlah baris Debit dan Kredit (1–10 tiap sisi). Pola yang sama diterapkan ke seluruh transaksi seimbang dengan komposisi identik.</span>
+        </div>
+        <div class="bulk-composition__controls">
+          <div class="bulk-stepper">
+            <label for="bulkDebitInput">Debit</label>
+            <div class="bulk-stepper__control">
+              <button class="icon-btn bulk-stepper__btn" id="bulkDebitDec" type="button" aria-label="Kurangi jumlah Debit">−</button>
+              <input class="input input--sm mono bulk-stepper__input" id="bulkDebitInput" type="number" min="1" max="10" step="1" value="1" inputmode="numeric" aria-label="Jumlah baris Debit">
+              <button class="icon-btn bulk-stepper__btn" id="bulkDebitInc" type="button" aria-label="Tambah jumlah Debit">+</button>
+            </div>
+          </div>
+          <span class="bulk-composition__times" aria-hidden="true">×</span>
+          <div class="bulk-stepper">
+            <label for="bulkCreditInput">Kredit</label>
+            <div class="bulk-stepper__control">
+              <button class="icon-btn bulk-stepper__btn" id="bulkCreditDec" type="button" aria-label="Kurangi jumlah Kredit">−</button>
+              <input class="input input--sm mono bulk-stepper__input" id="bulkCreditInput" type="number" min="1" max="10" step="1" value="1" inputmode="numeric" aria-label="Jumlah baris Kredit">
+              <button class="icon-btn bulk-stepper__btn" id="bulkCreditInc" type="button" aria-label="Tambah jumlah Kredit">+</button>
+            </div>
+          </div>
+          <span class="pill pill--xs pill--muted" id="bulkCompositionPill">1 Debit · 1 Kredit</span>
+        </div>
+        <p class="field-error" id="bulkCompositionError" role="alert" hidden></p>
+      </div>
+
+      <section class="bulk-section">
+        <div class="bulk-section__head">
+          <div>
+            <strong>Pratinjau transaksi cocok</strong>
+            <span id="bulkPreviewMeta">—</span>
+          </div>
+        </div>
+        <div class="bulk-preview-wrap table-scroll" id="bulkPreviewWrap">
+          <table class="data-table bulk-preview-table">
+            <thead id="bulkPreviewHead"></thead>
+            <tbody id="bulkPreviewBody"></tbody>
+          </table>
+        </div>
+        <div class="bulk-empty" id="bulkPreviewEmpty" hidden>
+          <svg class="icon" aria-hidden="true"><use href="#i-table"/></svg>
+          <p id="bulkPreviewEmptyText">Belum ada transaksi seimbang yang cocok dengan komposisi ini.</p>
+        </div>
+      </section>
+
+      <section class="bulk-section">
+        <div class="bulk-section__head">
+          <div>
+            <strong>Pemetaan akun per slot</strong>
+            <span>Cari akun dengan mengetik nama atau nomor akun. Seluruh slot wajib diisi sebelum tombol Terapkan aktif.</span>
+          </div>
+        </div>
+        <div class="bulk-set-slots" id="bulkSetSlots"></div>
+      </section>
+    </div>
+    <div class="modal__foot">
+      <span class="modal__foot-note" id="bulkSetSummary">Pilih komposisi untuk melihat transaksi yang cocok.</span>
+      <div class="modal__foot-actions">
+        <button class="btn btn--secondary" type="button" data-close-dialog>Batal</button>
+        <button class="btn btn--primary" id="bulkApplyBtn" type="button" disabled>
+          <svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span>Terapkan Bulk Set</span>
+        </button>
+      </div>
+    </div>
+    <div class="account-picker-list" id="accountPickerList" role="listbox" aria-label="Pilihan akun" hidden></div>
+  </dialog>
+
+  <!-- ============================ BULK SET CONFIRM DIALOG ============================ -->
+  <dialog class="modal modal--bulk-confirm" id="bulkConfirmDialog" aria-labelledby="bulkConfirmTitle">
+    <div class="modal__head">
+      <div>
+        <p class="modal__kicker">Konfirmasi akhir</p>
+        <h2 id="bulkConfirmTitle">Terapkan Bulk Set Nama Akun?</h2>
+      </div>
+      <button class="icon-btn" type="button" data-close-dialog aria-label="Tutup konfirmasi bulk set" title="Tutup konfirmasi"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="modal__body bulk-confirm">
+      <p class="bulk-confirm__lead">Komposisi <strong id="bulkConfirmComposition">—</strong> akan diterapkan ke <strong id="bulkConfirmCount">0</strong> transaksi seimbang (<span id="bulkConfirmRows">0</span> baris akun). Periksa kembali pemetaan akun berikut:</p>
+      <dl class="bulk-confirm__mapping" id="bulkConfirmMapping"></dl>
+      <div class="bulk-confirm__warning">
+        <svg class="icon icon--sm" aria-hidden="true"><use href="#i-alert-triangle"/></svg>
+        <span>Nama Akun pada seluruh transaksi dengan komposisi dan pola baris identik akan ditimpa secara atomik.</span>
+      </div>
+    </div>
+    <div class="modal__foot">
+      <span class="modal__foot-note">Tindakan ini dapat diubah kembali lewat tabel definisi atau Bulk Set berikutnya.</span>
+      <div class="modal__foot-actions">
+        <button class="btn btn--secondary" id="bulkConfirmCancel" type="button">Batal</button>
+        <button class="btn btn--primary" id="bulkConfirmApply" type="button">
+          <svg class="icon" aria-hidden="true"><use href="#i-check-circle"/></svg><span>Ya, Terapkan</span>
+        </button>
       </div>
     </div>
   </dialog>
