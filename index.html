@@ -812,7 +812,7 @@
           <div class="settings-section__head">
             <div>
               <h3><span class="settings-icon" aria-hidden="true"><svg class="icon icon--sm"><use href="#i-clock"/></svg></span>Histori Backup Terkompresi</h3>
-              <p>Backup dikelompokkan per sesi aplikasi dan hanya disimpan saat state data benar-benar berubah. Data contoh tidak di-backup saat dimuat/diverifikasi tanpa edit; input pengguna dicatat saat dibuat, diubah, diverifikasi, atau dihapus. Payload disimpan gzip di IndexedDB dengan batas <strong>50 snapshot</strong> dan total <strong>100 MB</strong>; snapshot tertua dipangkas otomatis.</p>
+              <p>Backup dikelompokkan per sesi aplikasi dan hanya disimpan saat state data benar-benar berubah. Data contoh tidak di-backup saat dimuat/diverifikasi tanpa edit; input pengguna dan unggahan daftar akun dicatat otomatis. Payload disimpan gzip di IndexedDB dengan batas keras <strong>1.000 snapshot</strong> dan total <strong>512 MB</strong>. <strong>Auto-prune adaptif</strong> berjalan saat aplikasi dibuka dengan ambang awal <strong>500 snapshot</strong> (rentang aman 250–1.000) serta memangkas snapshot tertua lebih dulu tanpa menghapus snapshot terbaru.</p>
             </div>
             <div class="history-head-actions">
               <button class="btn btn--secondary btn--sm" id="historyRefreshBtn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg><span>Segarkan</span></button>
@@ -820,6 +820,7 @@
             </div>
           </div>
           <div class="history-meta" id="historyMetaPills"><span class="pill pill--muted pill--xs">Memuat…</span></div>
+          <div class="history-policy" id="historyPolicyInfo" aria-live="polite"></div>
           <div class="history-sessions" id="historySessions"></div>
           <p class="history-empty" id="historyEmpty" hidden>Belum ada sesi histori. Setiap kali aplikasi dibuka, sesi baru akan tercatat di sini.</p>
           <p class="settings-hint history-hint"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-info"/></svg><span>Setiap sesi menampilkan ID unik, waktu mulai, serta aktivitas terakhir/berakhir. Pilih <strong>Lihat</strong> pada aktivitas untuk membuka detail input, data Accurate, status verifikasi, serta pratinjau/unduh XML yang tersimpan. Semua tombol hapus memakai dialog konfirmasi permanen. Data rekening koran ditampilkan sebagai metadata yang belum tersedia pada versi ini.</span></p>

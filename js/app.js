@@ -146,8 +146,11 @@
 
     settingsNavHistoryCount: $('settingsNavHistoryCount'), historyRefreshBtn: $('historyRefreshBtn'),
     historyClearBtn: $('historyClearBtn'), historyMetaPills: $('historyMetaPills'),
+    historyPolicyInfo: $('historyPolicyInfo'),
     historySessions: $('historySessions'), historyEmpty: $('historyEmpty'),
     historyDetailDialog: $('historyDetailDialog'), historyDetailTitle: $('historyDetailTitle'),
+    historyDetailAccurateTitle: $('historyDetailAccurateTitle'), historyDetailInputTitle: $('historyDetailInputTitle'),
+    historyDetailVerificationTitle: $('historyDetailVerificationTitle'), historyDetailXmlTitle: $('historyDetailXmlTitle'),
     historyDetailPills: $('historyDetailPills'), historyDetailLoading: $('historyDetailLoading'),
     historyDetailContent: $('historyDetailContent'), historyDetailStatuses: $('historyDetailStatuses'),
     historyDetailAccurate: $('historyDetailAccurate'), historyDetailInput: $('historyDetailInput'),
@@ -351,7 +354,9 @@
       sessionToggles: {},
       deleteTarget: null,
       deleteBusy: false,
-      listLoading: false
+      listLoading: false,
+      autoPrune: null,
+      stats: null
     },
     snapshotReqId: 0,
     pendingSnapshotRequests: {},
@@ -6722,7 +6727,10 @@
           (result.pruned > 0 ? ' · ' + result.pruned + ' snapshot lama dipangkas' : '');
         if (seqAtStart === state.history.editSeq) state.history.dirty = false;
         if (result.pruned > 0) {
-          addLog('HISTORI', 'Retensi 100 MB / 50 snapshot tercapai: ' + result.pruned + ' snapshot tertua dipangkas otomatis.', 'warn', { quiet: true });
+          var pruneThreshold = result.threshold || (result.lastPrune && result.lastPrune.threshold) || ((Storage && Storage.HISTORY_DEFAULT_PRUNE_THRESHOLD) || 500);
+          var pruneBytes = result.maxBytes || (result.lastPrune && result.lastPrune.maxBytes) || ((Storage && Storage.HISTORY_MAX_BYTES) || 512 * 1024 * 1024);
+          addLog('HISTORI', 'Prune otomatis: ' + result.pruned + ' snapshot tertua dipangkas (ambang ' + Core.formatInteger(pruneThreshold) +
+            ' snapshot / ' + formatBytes(pruneBytes) + ').', 'warn', { quiet: true });
         }
         if (trigger === 'before-xml' || trigger === 'after-xml' || trigger === 'restore') {
           addLog('HISTORI', 'Snapshot "' + (label || triggerShortLabel(trigger)) + '" disimpan (' + formatBytes(result.record.compressedSize) + ', ' +
@@ -6734,8 +6742,12 @@
       }
       return result;
     } catch (error) {
-      addLog('HISTORI', 'Gagal menyimpan snapshot: ' + (error && error.message ? error.message : String(error)), 'warn', { quiet: true });
-      return { saved: false, error: error && error.message ? error.message : String(error) };
+      var historyError = error && error.message ? error.message : String(error);
+      addLog('HISTORI', 'Gagal menyimpan snapshot: ' + historyError, 'warn', { quiet: true });
+      if (error && (error.name === 'QuotaExceededError' || error.code === 'QUOTA_EXCEEDED')) {
+        showToast('Penyimpanan browser penuh. Kosongkan sebagian ruang atau hapus beberapa snapshot histori.');
+      }
+      return { saved: false, error: historyError };
     }
   }
 
@@ -6779,28 +6791,88 @@
   }
 
   function renderHistoryMeta(stats, list, sessions) {
-    if (!dom.historyMetaPills) return;
-    dom.historyMetaPills.innerHTML = '';
-    function addPill(text, tone) {
-      var span = document.createElement('span');
-      span.className = 'pill pill--xs ' + (tone || 'pill--muted');
-      span.textContent = text;
-      dom.historyMetaPills.appendChild(span);
+    stats = stats || {};
+    var count = typeof stats.count === 'number' ? stats.count : (list ? list.length : 0);
+    var sessionCount = typeof stats.sessionCount === 'number' ? stats.sessionCount : (sessions ? sessions.length : 0);
+    var bytes = stats.totalBytes || 0;
+    var hardLimit = stats.hardLimit || stats.limit || (Storage && Storage.HISTORY_LIMIT) || 1000;
+    var threshold = stats.threshold || stats.defaultThreshold || (Storage && Storage.HISTORY_DEFAULT_PRUNE_THRESHOLD) || 500;
+    var defaultThreshold = stats.defaultThreshold || (Storage && Storage.HISTORY_DEFAULT_PRUNE_THRESHOLD) || 500;
+    var minThreshold = stats.minThreshold || (Storage && Storage.HISTORY_MIN_PRUNE_THRESHOLD) || 250;
+    var maxBytes = stats.maxBytes || (Storage && Storage.HISTORY_MAX_BYTES) || 512 * 1024 * 1024;
+    var hardMaxBytes = stats.hardMaxBytes || (Storage && Storage.HISTORY_MAX_BYTES) || 512 * 1024 * 1024;
+    var quota = stats.quota || null;
+    var quotaRatio = quota && quota.quota > 0 ? (Number(quota.ratio) || 0) : 0;
+    var policy = stats.policy || {};
+    var lastPrune = stats.lastPrune || null;
+
+    if (dom.historyMetaPills) {
+      dom.historyMetaPills.innerHTML = '';
+      var addPill = function (text, tone) {
+        var span = document.createElement('span');
+        span.className = 'pill pill--xs ' + (tone || 'pill--muted');
+        span.textContent = text;
+        dom.historyMetaPills.appendChild(span);
+      };
+      addPill(sessionCount + ' sesi', sessionCount ? 'pill--teal' : 'pill--muted');
+      addPill(count + ' / ' + Core.formatInteger(threshold) + ' snapshot', count ? 'pill--teal' : 'pill--muted');
+      addPill(formatBytes(bytes) + ' / ' + formatBytes(maxBytes) + ' terkompresi',
+        bytes > maxBytes * 0.85 ? 'pill--warn' : 'pill--ok');
+      addPill('Auto ±800 ms · berkala 15 dtk', 'pill--muted');
+      addPill('Prune adaptif · default ' + Core.formatInteger(defaultThreshold) + ' · maks ' + Core.formatInteger(hardLimit), 'pill--muted');
+      if (lastPrune) {
+        addPill('Prune terakhir ' + formatDateTime(lastPrune.at) + ' · ' + Core.formatInteger(lastPrune.pruned || 0) + ' dihapus',
+          (lastPrune.pruned || 0) > 0 ? 'pill--warn' : 'pill--muted');
+      }
+      if (quota) {
+        addPill('Kuota browser ' + Math.round(quotaRatio * 100) + '% · ' + formatBytes(quota.usage || 0) + ' / ' + formatBytes(quota.quota || 0),
+          quotaRatio >= 0.8 ? 'pill--warn' : 'pill--muted');
+      }
+      if (stats.quotaWarning) {
+        addPill('Penyimpanan browser hampir penuh — kurangi snapshot lama', 'pill--warn');
+      }
+      if (state.history.lastResult) {
+        var status = document.createElement('span');
+        status.className = 'history-last-status';
+        status.textContent = state.history.lastResult;
+        dom.historyMetaPills.appendChild(status);
+      }
     }
-    var count = stats ? stats.count : (list ? list.length : 0);
-    var sessionCount = stats && typeof stats.sessionCount === 'number' ? stats.sessionCount : (sessions ? sessions.length : 0);
-    var bytes = stats ? stats.totalBytes : 0;
-    var maxBytes = stats ? stats.maxBytes : 100 * 1024 * 1024;
-    addPill(sessionCount + ' sesi', sessionCount ? 'pill--teal' : 'pill--muted');
-    addPill(count + ' / ' + ((stats && stats.limit) || 50) + ' snapshot', count ? 'pill--teal' : 'pill--muted');
-    addPill(formatBytes(bytes) + ' / ' + formatBytes(maxBytes) + ' terkompresi', bytes > maxBytes * 0.85 ? 'pill--warn' : 'pill--ok');
-    addPill('Auto ±800 ms · berkala 15 dtk', 'pill--muted');
-    addPill('Prune tertua 50 snapshot / 100 MB', 'pill--muted');
-    if (state.history.lastResult) {
-      var status = document.createElement('span');
-      status.className = 'history-last-status';
-      status.textContent = state.history.lastResult;
-      dom.historyMetaPills.appendChild(status);
+
+    if (dom.historyPolicyInfo) {
+      dom.historyPolicyInfo.innerHTML = '';
+      var grid = document.createElement('div');
+      grid.className = 'history-policy__grid';
+      function addItem(label, value, tone) {
+        var item = document.createElement('div');
+        item.className = 'history-policy__item' + (tone ? ' is-' + tone : '');
+        var span = document.createElement('span');
+        span.textContent = label;
+        var strong = document.createElement('strong');
+        strong.textContent = value;
+        item.appendChild(span);
+        item.appendChild(strong);
+        grid.appendChild(item);
+      }
+      addItem('Kapasitas snapshot', Core.formatInteger(count) + ' / ' + Core.formatInteger(hardLimit) + ' snapshot (hard cap)',
+        count >= hardLimit ? 'warn' : '');
+      addItem('Ambang prune adaptif', Core.formatInteger(threshold) + ' snapshot (default ' + Core.formatInteger(defaultThreshold) +
+        ' · range ' + Core.formatInteger(minThreshold) + '–' + Core.formatInteger(hardLimit) + ')' +
+        (policy.thresholdReason ? ' · ' + historyPolicyReasonLabel(policy.thresholdReason) : ''));
+      addItem('Batas ukuran terkompresi', formatBytes(bytes) + ' / ' + formatBytes(maxBytes) +
+        ' · hard cap ' + formatBytes(hardMaxBytes), bytes > maxBytes * 0.85 ? 'warn' : '');
+      addItem('Prune terakhir', lastPrune
+        ? formatDateTime(lastPrune.at) + ' · ' + Core.formatInteger(lastPrune.pruned || 0) + ' dihapus · sisa ' +
+          Core.formatInteger(lastPrune.remaining || 0) + ' snapshot' + (lastPrune.trigger ? ' · ' + lastPrune.trigger : '')
+        : 'Belum ada catatan prune otomatis/manual.');
+      addItem('Kuota penyimpanan browser', quota
+        ? formatBytes(quota.usage || 0) + ' / ' + formatBytes(quota.quota || 0) + ' (' + Math.round(quotaRatio * 100) + '%)' +
+          (stats.quotaWarning ? ' · peringatan: hampir penuh' : '')
+        : 'Estimasi kuota (navigator.storage.estimate) tidak tersedia di browser ini.', stats.quotaWarning ? 'warn' : '');
+      addItem('Jadwal auto-prune', 'Dievaluasi saat aplikasi dibuka' +
+        (policy.lastOpenAt ? ' · terakhir ' + formatDateTime(policy.lastOpenAt) : '') +
+        (policy.openCount ? ' · ' + Core.formatInteger(policy.openCount) + 'x dibuka' : ''));
+      dom.historyPolicyInfo.appendChild(grid);
     }
   }
 
@@ -8421,6 +8493,33 @@
     }, Math.max(0, minDuration - elapsed));
   }
 
+  async function runHistoryAutoPruneOnOpen() {
+    if (!Storage || !Storage.supported() || !Storage.runAutoPrune) return null;
+    try {
+      var keepSessionId = History && History.getActiveSessionId ? History.getActiveSessionId() : null;
+      var result = await Storage.runAutoPrune({ keepSessionId: keepSessionId, trigger: 'startup-open' });
+      state.history.autoPrune = result;
+      var quota = result.quotaInfo || null;
+      var quotaWarning = !!(quota && Number(quota.quota) > 0 && (Number(quota.ratio) || 0) >= 0.8);
+      if (result.pruned > 0) {
+        addLog('HISTORI', 'Auto-prune saat aplikasi dibuka: ' + Core.formatInteger(result.pruned) + ' snapshot tertua dipangkas · ambang adaptif ' +
+          Core.formatInteger(result.threshold) + ' snapshot (' + historyPolicyReasonLabel(result.thresholdReason) + ') · sisa ' +
+          Core.formatInteger(result.remaining || 0) + ' snapshot / ' + formatBytes(result.totalBytes || 0) + '.', 'warn', { quiet: true });
+      } else if (result.previousThreshold && result.threshold !== result.previousThreshold) {
+        addLog('HISTORI', 'Ambang auto-prune adaptif disesuaikan menjadi ' + Core.formatInteger(result.threshold) +
+          ' snapshot (' + historyPolicyReasonLabel(result.thresholdReason) + '); tidak ada snapshot yang perlu dipangkas.', 'info', { quiet: true });
+      }
+      if (quotaWarning) {
+        addLog('HISTORI', 'Peringatan kuota penyimpanan browser: terpakai ' + Math.round((Number(quota.ratio) || 0) * 100) +
+          '% (' + formatBytes(quota.usage || 0) + ' / ' + formatBytes(quota.quota || 0) + '). Snapshot lama akan dipangkas lebih agresif.', 'warn', { quiet: true });
+      }
+      return result;
+    } catch (error) {
+      addLog('HISTORI', 'Auto-prune saat aplikasi dibuka gagal dijalankan: ' + (error && error.message ? error.message : String(error)), 'warn', { quiet: true });
+      return null;
+    }
+  }
+
   async function initStorageAndTheme() {
     applyTheme(state.settings);
     setLoader(32, 'Memuat preferensi lokal…');
@@ -8474,6 +8573,7 @@
         if (History.seedLastHash) await History.seedLastHash();
       } catch (seedError) { /* ignore */ }
       state.history.sessionId = History.getActiveSessionId ? History.getActiveSessionId() : null;
+      if (storageAvailable) await runHistoryAutoPruneOnOpen();
     }
     finishLoader();
   }
