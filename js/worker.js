@@ -430,12 +430,12 @@ function handleApplyStagedAccounts(msg) {
 /* ------------------------------------------------------------------ */
 /* Validation (runs only after the user presses "Verifikasi Data")       */
 /* ------------------------------------------------------------------ */
-async function validateRows(rows, rowNumbers, meta, date1904, runId) {
+async function validateRows(rows, rowNumbers, meta, date1904, runId, accounts) {
   cancelRequested = false;
   if (!rows || !rows.length) throw new Error('Belum ada data untuk diverifikasi.');
   var startedAt = Date.now();
   validationProgress(runId, 4, 'Menyiapkan pemeriksaan...');
-  var ds = Core.createDataset({ date1904: !!date1904 });
+  var ds = Core.createDataset({ date1904: !!date1904, accounts: accounts });
   var span = rows.length;
   var step = Math.max(1, Math.floor(span / 80));
   var lastYield = Date.now();
@@ -484,14 +484,14 @@ async function validateRows(rows, rowNumbers, meta, date1904, runId) {
 
 async function handleValidateFile(msg) {
   if (!pendingFile) throw new Error('File belum siap diverifikasi. Unggah ulang file template.');
-  return validateRows(pendingFile.rows, pendingFile.rowNumbers, pendingFile.meta, pendingFile.date1904, msg.runId);
+  return validateRows(pendingFile.rows, pendingFile.rowNumbers, pendingFile.meta, pendingFile.date1904, msg.runId, msg.accounts);
 }
 
 async function handleValidateDirect(msg) {
   var rows = msg.rows || [];
   var rowNumbers = msg.rowNumbers || [];
   var meta = msg.meta || { name: 'Input langsung', type: 'direct', size: 0, sheetName: '' };
-  return validateRows(rows, rowNumbers, meta, false, msg.runId);
+  return validateRows(rows, rowNumbers, meta, false, msg.runId, msg.accounts);
 }
 
 function handlePreview(msg) {

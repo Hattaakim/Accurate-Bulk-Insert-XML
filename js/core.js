@@ -476,6 +476,7 @@
       totalDebit: 0,
       totalCredit: 0,
       date1904: !!options.date1904,
+      accounts: Array.isArray(options.accounts) ? options.accounts.slice() : null,
       sampleRows: [],
       allRows: [],
       sampleLimit: options.sampleLimit || 8
@@ -526,7 +527,8 @@
     var jv = toText(values[0]);
     var dateRaw = values[1];
     var desc = toText(values[2]);
-    var account = toText(values[3]);
+    var accountRaw = values[3];
+    var account = normalizeAccountNumber(accountRaw);
     var debitRaw = values[4];
     var creditRaw = values[5];
     var vendor = toText(values[6]);
@@ -553,10 +555,17 @@
       if (desc.length > 1000) addErr('TRANS_DESCRIPTION', 'Description terlalu panjang (maksimal 1.000 karakter).');
     }
 
-    if (!account) addErr('GL_ACCOUNT', 'Account No. wajib diisi.');
-    else if (hasIllegalXmlChars(account)) addErr('GL_ACCOUNT', 'Account No. mengandung karakter kontrol yang tidak diizinkan XML.');
-    else if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(account)) {
-      addErr('GL_ACCOUNT', 'Account No. tidak valid. Gunakan huruf, angka, titik, garis bawah, atau tanda hubung (contoh 0101, 1-1001, atau 1000.03.02).');
+    var accountRes = resolveAccountNumber(accountRaw, ds.accounts);
+    if (accountRes.ok) {
+      account = accountRes.accountNo;
+    } else if (accountRes.empty) {
+      account = '';
+      addErr('GL_ACCOUNT', 'Account No. wajib diisi.');
+    } else if (hasIllegalXmlChars(account)) {
+      addErr('GL_ACCOUNT', 'Account No. mengandung karakter kontrol yang tidak diizinkan XML.');
+    } else {
+      account = accountRes.accountNo || '';
+      addErr('GL_ACCOUNT', accountRes.error || 'Account No. tidak valid.');
     }
 
     var debitRes = parseAmountValue(debitRaw);
@@ -823,7 +832,7 @@
       var line = group.lines[i];
       out += '<ACCOUNTLINE operation="Add">';
       out += '<KeyID>' + i + '</KeyID>';
-      out += '<GLACCOUNT>' + escapeXml(line.account) + '</GLACCOUNT>';
+      out += '<GLACCOUNT>' + escapeXml(normalizeAccountNumber(line.account)) + '</GLACCOUNT>';
       out += '<GLAMOUNT>' + formatCents(line.amount) + '</GLAMOUNT>';
       if (line.vendor) out += '<VENDORNO>' + escapeXml(line.vendor) + '</VENDORNO>';
       if (line.customer) out += '<CUSTOMERNO>' + escapeXml(line.customer) + '</CUSTOMERNO>';
@@ -1352,6 +1361,183 @@
     // Accurate stores sub-account levels with commas ("1000,03,01"); the app
     // canonicalizes them to dots. Leading zeros and other characters are kept.
     return raw.replace(/[,\uFF0C]/g, '.').replace(/\s+/g, '');
+  }
+
+  function accountNoOf(account) {
+    if (!account) return '';
+    return normalizeAccountNumber(account.no != null ? account.no : account.accountNo);
+  }
+
+  function compactAccountNo(value) {
+    return normalizeAccountNumber(value).replace(/\./g, '').toUpperCase();
+  }
+
+  /**
+   * Insert the standard Accurate sub-account dots for plain numeric codes when
+   * no account catalog is available (XXXXXX -> XXXX.XX, XXXXXXXX -> XXXX.XX.XX).
+   * Four-digit parent accounts (e.g. 1000) are valid without a dot. Returns null
+   * when the undotted length cannot be mapped safely.
+   */
+  function insertDefaultAccountDots(value) {
+    if (!/^\d+$/.test(value)) return value;
+    if (value.length === 4) return value;
+    if (value.length === 6) return value.slice(0, 4) + '.' + value.slice(4);
+    if (value.length === 8) return value.slice(0, 4) + '.' + value.slice(4, 6) + '.' + value.slice(6);
+    return null;
+  }
+
+  /**
+   * Validate and canonicalize an account number for XML. When an active
+   * account catalog is supplied it is authoritative: exact catalog codes are
+   * preserved (including legitimate undotted codes such as 110302), while
+   * undotted input that uniquely matches a dotted catalog code is formatted to
+   * the catalog representation (100003 -> 1000.03). Unknown codes are rejected
+   * with a clear message instead of emitting an invalid <GLACCOUNT>.
+   */
+  function resolveAccountNumber(value, accounts) {
+    var normalized = normalizeAccountNumber(value);
+    var original = String(value == null ? '' : value).trim();
+    if (!normalized) {
+      return { ok: false, empty: true, accountNo: '', formatted: false, original: original, error: '' };
+    }
+    if (hasIllegalXmlChars(normalized)) {
+      return {
+        ok: false,
+        empty: false,
+        accountNo: '',
+        formatted: false,
+        original: original,
+        error: 'Account No. mengandung karakter kontrol yang tidak diizinkan XML.'
+      };
+    }
+    if (!ACCOUNT_NO_RE.test(normalized)) {
+      return {
+        ok: false,
+        empty: false,
+        accountNo: '',
+        formatted: false,
+        original: original,
+        error: 'Account No. tidak valid. Gunakan huruf, angka, titik, garis bawah, atau tanda hubung (contoh 0101, 1-1001, atau 1000.03.02).'
+      };
+    }
+
+    var list = Array.isArray(accounts) ? accounts : [];
+    if (list.length) {
+      var compact = compactAccountNo(normalized);
+      var exact = null;
+      var compactMatches = [];
+      for (var i = 0; i < list.length; i++) {
+        var accNo = accountNoOf(list[i]);
+        if (!accNo) continue;
+        if (accNo === normalized) exact = list[i];
+        if (compactAccountNo(accNo) === compact) compactMatches.push(list[i]);
+      }
+      if (exact) {
+        var exactNo = accountNoOf(exact);
+        return {
+          ok: true, empty: false, accountNo: exactNo,
+          formatted: exactNo !== original, account: exact, original: original, error: ''
+        };
+      }
+      if (compactMatches.length === 1) {
+        var matched = compactMatches[0];
+        var matchedNo = accountNoOf(matched);
+        return {
+          ok: true, empty: false, accountNo: matchedNo,
+          formatted: matchedNo !== original, account: matched, original: original, error: ''
+        };
+      }
+      if (compactMatches.length > 1) {
+        return {
+          ok: false, empty: false, accountNo: '', formatted: false, original: original,
+          error: 'Account No. "' + normalized + '" cocok dengan lebih dari satu akun pada daftar akun aktif. Gunakan nomor akun bertitik lengkap.'
+        };
+      }
+      return {
+        ok: false, empty: false, accountNo: '', formatted: false, original: original,
+        error: 'Account No. "' + normalized + '" tidak ditemukan pada daftar akun aktif. Gunakan nomor akun bertitik sesuai daftar (contoh 1000.03).'
+      };
+    }
+
+    // Without catalog context, keep already dotted codes and format plain
+    // numeric sub-account codes into the conventional dotted representation.
+    var canonical = normalized;
+    if (normalized.indexOf('.') < 0 && /^\d+$/.test(normalized)) {
+      var dotted = insertDefaultAccountDots(normalized);
+      if (dotted === null) {
+        return {
+          ok: false, empty: false, accountNo: '', formatted: false, original: original,
+          error: 'Account No. "' + normalized + '" harus menggunakan pemisah titik sesuai format daftar akun (contoh 1000.03 atau 1000.03.02).'
+        };
+      }
+      canonical = dotted;
+    }
+    return {
+      ok: true, empty: false, accountNo: canonical,
+      formatted: canonical !== original, original: original, error: ''
+    };
+  }
+
+  function resolveAccountReference(value, accounts) {
+    var text = String(value == null ? '' : value).trim();
+    if (!text) {
+      return { ok: false, empty: true, account: null, accountNo: '', formatted: false, original: '', matchedBy: '', error: '' };
+    }
+    var list = Array.isArray(accounts) ? accounts : [];
+    var normalized = normalizeAccountNumber(text);
+    var numericError = '';
+    if (!/\s/.test(text) && /\d/.test(normalized) && ACCOUNT_NO_RE.test(normalized)) {
+      var numRes = resolveAccountNumber(text, list);
+      if (numRes.ok) {
+        var matchedAccount = numRes.account || null;
+        if (!matchedAccount) {
+          for (var n = 0; n < list.length; n++) {
+            if (accountNoOf(list[n]) === numRes.accountNo) { matchedAccount = list[n]; break; }
+          }
+        }
+        return {
+          ok: true, empty: false, account: matchedAccount, accountNo: numRes.accountNo,
+          formatted: !!numRes.formatted, original: numRes.original, matchedBy: 'number', error: ''
+        };
+      }
+      numericError = numRes.error || '';
+    }
+
+    var lower = text.toLowerCase();
+    var matches = [];
+    for (var i = 0; i < list.length; i++) {
+      var name = String(list[i] && list[i].name != null ? list[i].name : '').trim();
+      if (name.toLowerCase() === lower) matches.push(list[i]);
+    }
+    if (matches.length === 1) {
+      return {
+        ok: true, empty: false, account: matches[0], accountNo: accountNoOf(matches[0]),
+        formatted: false, original: text, matchedBy: 'name', error: ''
+      };
+    }
+    if (matches.length > 1) {
+      var exactName = matches.filter(function (acc) { return String(acc.name || '').trim() === text; });
+      if (exactName.length === 1) {
+        return {
+          ok: true, empty: false, account: exactName[0], accountNo: accountNoOf(exactName[0]),
+          formatted: false, original: text, matchedBy: 'name', error: ''
+        };
+      }
+      return {
+        ok: false, empty: false, account: null, accountNo: '', formatted: false, original: text, matchedBy: '',
+        error: 'Nama atau No. Akun "' + text + '" ganda pada daftar akun aktif. Gunakan nama yang unik.'
+      };
+    }
+    if (numericError) {
+      return {
+        ok: false, empty: false, account: null, accountNo: '', formatted: false, original: text, matchedBy: '',
+        error: numericError
+      };
+    }
+    return {
+      ok: false, empty: false, account: null, accountNo: '', formatted: false, original: text, matchedBy: '',
+      error: 'Nama atau No. Akun "' + text + '" tidak ditemukan pada daftar akun aktif.'
+    };
   }
 
   function headerMatches(token, list) {
@@ -2127,6 +2313,8 @@
     detectDelimiter: detectDelimiter,
     parseCsv: parseCsv,
     normalizeAccountNumber: normalizeAccountNumber,
+    resolveAccountNumber: resolveAccountNumber,
+    resolveAccountReference: resolveAccountReference,
     parseAccountBalanceCents: parseAccountBalanceCents,
     parseAccountSheet: parseAccountSheet,
     parseAccountWorkbook: parseAccountWorkbook,

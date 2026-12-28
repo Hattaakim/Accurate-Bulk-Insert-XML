@@ -1673,34 +1673,25 @@
   }
 
   function resolveAccountName(value) {
-    var text = String(value == null ? '' : value).trim();
-    if (!text) return { ok: false, empty: true, error: '' };
-    var accounts = activeAccounts();
-    var lower = text.toLowerCase();
-    var matches = [];
-    for (var i = 0; i < accounts.length; i++) {
-      if (accounts[i].name.trim().toLowerCase() === lower) matches.push(accounts[i]);
-    }
-    if (!matches.length) {
-      return { ok: false, error: 'Nama Akun "' + text + '" tidak ditemukan pada daftar akun aktif.' };
-    }
-    if (matches.length > 1) {
-      var exact = matches.filter(function (acc) { return acc.name.trim() === text; });
-      if (exact.length === 1) return { ok: true, account: exact[0] };
-      return { ok: false, error: 'Nama Akun "' + text + '" ganda pada daftar akun aktif. Gunakan nama yang unik.' };
-    }
-    return { ok: true, account: matches[0] };
+    return resolveAccountReference(value);
+  }
+
+  function resolveAccountReference(value) {
+    return Core.resolveAccountReference(value, activeAccounts());
   }
 
   function applyAssignmentFromText(line, text) {
     var rowKey = String(line.rowNumber);
-    var res = resolveAccountName(text);
+    var res = resolveAccountReference(text);
     if (res.ok) {
-      state.definitions.assignments[rowKey] = { accountNo: res.account.no, name: res.account.name };
+      state.definitions.assignments[rowKey] = { accountNo: res.accountNo, name: res.account.name };
       state.definitions.entryText[rowKey] = res.account.name;
-      line.accountNo = res.account.no;
+      line.accountNo = res.accountNo;
       line.accountName = res.account.name;
-      return { ok: true, account: res.account, error: '' };
+      return {
+        ok: true, account: res.account, formatted: !!res.formatted,
+        original: res.original || String(text == null ? '' : text).trim(), error: ''
+      };
     }
     delete state.definitions.assignments[rowKey];
     if (String(text == null ? '' : text).trim()) state.definitions.entryText[rowKey] = String(text);
@@ -1779,8 +1770,8 @@
         if (text && !defs.assignments[rowKey]) {
           invalid++;
           if (errors.length < 12) {
-            var res = resolveAccountName(text);
-            errors.push('Baris ' + line.rowNumber + ': ' + (res.error || ('Nama Akun "' + text + '" belum valid.')));
+            var res = resolveAccountReference(text);
+            errors.push('Baris ' + line.rowNumber + ': ' + (res.error || ('Nama atau No. Akun "' + text + '" belum valid.')));
           }
         }
       }
@@ -2124,6 +2115,7 @@
     picker.slotKey = slotKey;
     if (!sameInput) picker.activeIndex = 0;
     var query = String(input.value || '').trim().toLowerCase();
+    var compactQuery = query.replace(/[.,]/g, '');
     var tokens = query ? query.split(/\s+/) : [];
     var accounts = activeAccounts();
     var results = [];
@@ -2132,7 +2124,9 @@
       var acc = accounts[i];
       var nameLower = String(acc.name || '').toLowerCase();
       var noLower = String(acc.no || '').toLowerCase();
-      var match = !query || nameLower.indexOf(query) >= 0 || noLower.indexOf(query) >= 0;
+      var noCompact = noLower.replace(/[.,]/g, '');
+      var match = !query || nameLower.indexOf(query) >= 0 || noLower.indexOf(query) >= 0 ||
+        (!!compactQuery && noCompact.indexOf(compactQuery) >= 0);
       if (!match && tokens.length > 1) {
         var hay = nameLower + ' ' + noLower + ' ' + String(acc.type || '').toLowerCase();
         match = tokens.every(function (token) { return hay.indexOf(token) >= 0; });
@@ -2848,7 +2842,7 @@
         var assignment = defs.assignments[rowKey];
         var typed = defs.entryText[rowKey] !== undefined ? defs.entryText[rowKey] : (assignment ? assignment.name : '');
         var invalid = !!typed && !assignment;
-        var invalidMsg = invalid ? (resolveAccountName(typed).error || 'Nama Akun tidak valid.') : '';
+        var invalidMsg = invalid ? (resolveAccountReference(typed).error || 'Nama atau No. Akun tidak valid.') : '';
         var tr = document.createElement('tr');
         tr.className = 'definition-line definition-line--' + (line.side || 'unknown');
         tr.setAttribute('data-row-number', rowKey);
@@ -2879,8 +2873,8 @@
         input.setAttribute('data-field', 'ACCOUNT_NAME');
         input.setAttribute('list', 'accountNameOptions');
         input.setAttribute('autocomplete', 'off');
-        input.setAttribute('placeholder', 'Ketik / pilih Nama Akun…');
-        input.setAttribute('aria-label', 'Nama Akun baris ' + line.rowNumber + ' (' + (line.slotLabel || '') + ')');
+        input.setAttribute('placeholder', 'Ketik / pilih Nama atau No. Akun…');
+        input.setAttribute('aria-label', 'Nama atau No. Akun baris ' + line.rowNumber + ' (' + (line.slotLabel || '') + ')');
         input.value = typed;
         if (invalid) {
           input.setAttribute('aria-invalid', 'true');
@@ -2948,6 +2942,10 @@
     var text = input.value;
     state.definitions.entryText[rowKey] = text;
     var res = applyAssignmentFromText(line, text);
+    if (res.ok && res.formatted) {
+      input.value = res.account.name;
+      showToast('Nomor Akun ' + res.original + ' diformat menjadi ' + res.account.no + '.');
+    }
     input.classList.toggle('is-invalid', !!text.trim() && !res.ok);
     input.classList.toggle('is-valid', res.ok);
     if (text.trim() && !res.ok) {
@@ -4875,6 +4873,7 @@
         runId: runId,
         rows: rows,
         rowNumbers: rowNumbers,
+        accounts: activeAccounts().map(function (acc) { return { no: acc.no, name: acc.name }; }),
         meta: { name: 'Input langsung', type: 'direct', size: 0, sheetName: '' }
       });
     } else {
@@ -4883,7 +4882,11 @@
         return;
       }
       addLog('VERIFIKASI', 'Memverifikasi file template "' + (state.stagedFile.meta.name || '') + '"...', 'info');
-      sent = postToWorker({ type: 'validateFile', runId: runId });
+      sent = postToWorker({
+        type: 'validateFile',
+        runId: runId,
+        accounts: activeAccounts().map(function (acc) { return { no: acc.no, name: acc.name }; })
+      });
     }
     if (!sent) {
       handleValidationError({ runId: runId, message: 'Worker tidak tersedia.' });
