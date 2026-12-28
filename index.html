@@ -255,7 +255,13 @@
                     <span class="root-details__hint">Lihat struktur NMEXML</span>
                   </summary>
                   <div class="root-preview" aria-label="Pratinjau root tag XML">
-                    <div class="root-preview__head"><span>Root tag aktif</span><span class="live-tag"><span class="live-dot" aria-hidden="true"></span>LIVE</span></div>
+                    <div class="root-preview__head">
+                      <span>Root tag aktif · read-only</span>
+                      <span class="root-preview__actions">
+                        <span class="live-tag"><span class="live-dot" aria-hidden="true"></span>LIVE</span>
+                        <button class="root-preview__copy" id="copyRootBtn" type="button" title="Salin root tag XML" aria-label="Salin root tag XML">Salin</button>
+                      </span>
+                    </div>
                     <code id="rootPreview">&lt;NMEXML EximID="3" BranchCode="257511105" ACCOUNTANTCOPYID=""&gt;</code>
                   </div>
                 </details>
@@ -452,6 +458,23 @@
                 <div class="definition-legend" aria-hidden="true">
                   <span class="def-legend def-legend--debit">Debit</span>
                   <span class="def-legend def-legend--credit">Kredit</span>
+                </div>
+              </div>
+              <div class="definition-totals" id="definitionTotals" aria-live="polite" aria-label="Total Debit dan Kredit seluruh baris transaksi">
+                <div class="definition-total definition-total--debit">
+                  <span class="definition-total__label">Total Debit</span>
+                  <strong class="definition-total__value mono" id="definitionTotalDebit">—</strong>
+                  <span class="definition-total__sub" id="definitionTotalDebitSub">semua baris transaksi</span>
+                </div>
+                <div class="definition-total definition-total--credit">
+                  <span class="definition-total__label">Total Kredit</span>
+                  <strong class="definition-total__value mono" id="definitionTotalCredit">—</strong>
+                  <span class="definition-total__sub" id="definitionTotalCreditSub">semua baris transaksi</span>
+                </div>
+                <div class="definition-total definition-total--status" id="definitionTotalStatusCard" data-tone="ok">
+                  <span class="definition-total__label">Selisih D − K</span>
+                  <strong class="definition-total__value mono" id="definitionTotalDiff">—</strong>
+                  <span class="definition-total__status" id="definitionTotalStatus">—</span>
                 </div>
               </div>
               <div class="definition-groups" id="definitionGroups"></div>
@@ -1270,10 +1293,33 @@
           </div>
           <span class="live-tag"><span class="live-dot" aria-hidden="true"></span>LIVE</span>
         </div>
+        <div class="account-live-summary" id="accountLiveSummary">
+          <div class="account-live-stat account-live-stat--debit">
+            <span class="account-live-stat__label">Total Debit</span>
+            <strong class="account-live-stat__value mono" id="accountLiveTotalDebit">—</strong>
+            <span class="account-live-stat__sub" id="accountLiveTotalDebitSub">seluruh baris transaksi</span>
+          </div>
+          <div class="account-live-stat account-live-stat--credit">
+            <span class="account-live-stat__label">Total Kredit</span>
+            <strong class="account-live-stat__value mono" id="accountLiveTotalCredit">—</strong>
+            <span class="account-live-stat__sub" id="accountLiveTotalCreditSub">seluruh baris transaksi</span>
+          </div>
+          <div class="account-live-stat account-live-stat--status" id="accountLiveStatusCard" data-tone="ok">
+            <span class="account-live-stat__label">Selisih D − K</span>
+            <strong class="account-live-stat__value mono" id="accountLiveTotalDiff">—</strong>
+            <span class="account-live-stat__sub" id="accountLiveStatusText">—</span>
+          </div>
+          <div class="account-live-stat account-live-stat--balance">
+            <span class="account-live-stat__label">Saldo Akhir Akun</span>
+            <strong class="account-live-stat__value mono" id="accountLiveTotalBalance">—</strong>
+            <span class="account-live-stat__sub" id="accountLiveTotalBalanceSub">Saldo Awal + Debit − Kredit</span>
+          </div>
+        </div>
+        <p class="account-live-coverage" id="accountLiveCoverage">—</p>
         <div class="account-live-table-wrap">
           <table class="data-table account-live-table">
             <thead>
-              <tr><th>No. Akun</th><th>Nama Akun</th><th class="num">Debit</th><th class="num">Kredit</th><th class="num">Saldo Akhir</th></tr>
+              <tr><th>No. Akun</th><th>Nama Akun</th><th class="num">Saldo Awal</th><th class="num">Debit</th><th class="num">Kredit</th><th class="num">Saldo Akhir</th></tr>
             </thead>
             <tbody id="accountLiveBody"></tbody>
           </table>
@@ -1282,7 +1328,7 @@
       <p class="field-error" id="accountLiveError" role="alert" hidden></p>
     </div>
     <div class="modal__foot">
-      <span class="modal__foot-note">Saldo Akhir = Saldo Awal + Debit − Kredit. Nilai diperbarui mengikuti definisi Nama Akun yang sedang dibuat.</span>
+      <span class="modal__foot-note">Saldo Akhir akun = Saldo Awal + Debit − Kredit. Total Debit/Kredit dihitung dari seluruh baris transaksi, termasuk baris yang belum terpetakan.</span>
       <div class="modal__foot-actions">
         <button class="btn btn--primary" type="button" data-close-dialog>Tutup</button>
       </div>
@@ -1300,7 +1346,13 @@
     </div>
     <div class="modal__body account-report-dialog__body">
       <p class="account-report-intro">Pilih format laporan daftar akun aktif beserta saldo akhirnya. Laporan dapat diunduh kapan saja, termasuk sebelum semua Nama Akun selesai didefinisikan.</p>
-      <p class="account-report-meta" id="accountReportMeta">—</p>
+      <div class="account-report-meta" id="accountReportMeta">
+        <div class="account-report-meta__copy">
+          <strong id="accountReportMetaTitle">—</strong>
+          <span id="accountReportMetaDetail">—</span>
+        </div>
+        <span class="pill pill--muted pill--xs" id="accountReportStatusPill">—</span>
+      </div>
       <div class="account-report-options">
         <button class="account-report-option" id="downloadAccountReportExcelBtn" type="button">
           <span class="account-report-option__icon" aria-hidden="true"><svg class="icon"><use href="#i-sheet"/></svg></span>
