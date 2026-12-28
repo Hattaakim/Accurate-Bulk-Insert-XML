@@ -2164,6 +2164,10 @@
     var picker = state.accountPicker;
     var isDefinition = !!(input.matches && input.matches('.def-name-input'));
     var sameInput = picker.input === input && picker.open;
+    if (picker.input && picker.input !== input) {
+      picker.input.setAttribute('aria-expanded', 'false');
+      picker.input.removeAttribute('aria-activedescendant');
+    }
     picker.input = input;
     picker.targetType = isDefinition ? 'definition' : 'bulk';
     picker.slotKey = isDefinition ? '' : String(slotKey || input.getAttribute('data-slot-key') || '');
