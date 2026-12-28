@@ -62,8 +62,21 @@
     accountReportFeedback: $('accountReportFeedback'), accountReportError: $('accountReportError'),
     downloadAccountReportExcelBtn: $('downloadAccountReportExcelBtn'),
     downloadAccountReportPdfBtn: $('downloadAccountReportPdfBtn'),
-    bulkSetPanel: $('bulkSetPanel'), bulkCompositionSelect: $('bulkCompositionSelect'),
+    bulkSetLauncher: $('bulkSetLauncher'), bulkSetOpenBtn: $('bulkSetOpenBtn'),
+    bulkSetDialog: $('bulkSetDialog'), bulkSetBody: $('bulkSetBody'),
+    bulkDebitInput: $('bulkDebitInput'), bulkCreditInput: $('bulkCreditInput'),
+    bulkDebitDec: $('bulkDebitDec'), bulkDebitInc: $('bulkDebitInc'),
+    bulkCreditDec: $('bulkCreditDec'), bulkCreditInc: $('bulkCreditInc'),
+    bulkCompositionPill: $('bulkCompositionPill'), bulkCompositionError: $('bulkCompositionError'),
+    bulkPreviewMeta: $('bulkPreviewMeta'), bulkPreviewWrap: $('bulkPreviewWrap'),
+    bulkPreviewHead: $('bulkPreviewHead'), bulkPreviewBody: $('bulkPreviewBody'),
+    bulkPreviewEmpty: $('bulkPreviewEmpty'), bulkPreviewEmptyText: $('bulkPreviewEmptyText'),
     bulkSetSlots: $('bulkSetSlots'), bulkSetSummary: $('bulkSetSummary'), bulkApplyBtn: $('bulkApplyBtn'),
+    accountPickerList: $('accountPickerList'),
+    bulkConfirmDialog: $('bulkConfirmDialog'), bulkConfirmComposition: $('bulkConfirmComposition'),
+    bulkConfirmCount: $('bulkConfirmCount'), bulkConfirmRows: $('bulkConfirmRows'),
+    bulkConfirmMapping: $('bulkConfirmMapping'), bulkConfirmCancel: $('bulkConfirmCancel'),
+    bulkConfirmApply: $('bulkConfirmApply'),
     definitionGroupsMeta: $('definitionGroupsMeta'), definitionGroups: $('definitionGroups'),
     definitionEmpty: $('definitionEmpty'), definitionPager: $('definitionPager'),
     definitionPageInfo: $('definitionPageInfo'), definitionPagerNav: $('definitionPagerNav'),
@@ -238,7 +251,7 @@
       entryText: {},
       lineByRow: {},
       page: 1,
-      bulkKey: '',
+      bulkComposition: { debit: 1, credit: 1 },
       bulkSlots: {},
       staleSummary: false
     };
@@ -302,6 +315,7 @@
     stagedRowsReqId: 0,
     accountReportBusy: false,
     accountCatalog: makeEmptyCatalog(),
+    accountPicker: { input: null, slotKey: '', results: [], activeIndex: 0, totalMatches: 0, open: false },
     definitions: makeEmptyDefinitions(),
     directRows: [],
     excelIsSample: false,
@@ -1863,7 +1877,9 @@
     if (dom.accountLiveDialog && dom.accountLiveDialog.open) dom.accountLiveDialog.close();
     if (dom.accountReportDialog && dom.accountReportDialog.open) dom.accountReportDialog.close();
     if (dom.bulkSetSlots) dom.bulkSetSlots.innerHTML = '';
-    if (dom.bulkCompositionSelect) dom.bulkCompositionSelect.innerHTML = '';
+    if (dom.bulkConfirmDialog && dom.bulkConfirmDialog.open) dom.bulkConfirmDialog.close();
+    if (dom.bulkSetDialog && dom.bulkSetDialog.open) dom.bulkSetDialog.close();
+    closeAccountPicker();
     updateApplyState();
   }
 
@@ -1973,161 +1989,651 @@
     }
   }
 
-  function getGroupSlotKeys(group) {
-    var keys = [];
-    var dc = 0, cc = 0, uc = 0;
-    for (var i = 0; i < group.rows.length; i++) {
-      var line = group.rows[i];
-      if (line.side === 'debit') { dc++; keys.push({ key: 'debit-' + dc, label: 'Debit ' + dc, side: 'debit', slot: dc }); }
-      else if (line.side === 'credit') { cc++; keys.push({ key: 'credit-' + cc, label: 'Kredit ' + cc, side: 'credit', slot: cc }); }
-      else { uc++; keys.push({ key: 'unknown-' + uc, label: 'Baris ' + uc, side: 'unknown', slot: uc }); }
-    }
-    return keys;
+  var BULK_MIN_SLOTS = 1;
+  var BULK_MAX_SLOTS = 10;
+  var BULK_PREVIEW_LIMIT = 100;
+  var BULK_ACCOUNT_LIMIT = 80;
+
+  function bulkClampCount(value) {
+    var n = Math.round(Number(value));
+    if (!Number.isFinite(n)) n = BULK_MIN_SLOTS;
+    return Math.min(BULK_MAX_SLOTS, Math.max(BULK_MIN_SLOTS, n));
   }
 
-  function bulkCompositionGroups() {
+  function getBulkComposition() {
+    var defs = state.definitions;
+    if (!defs.bulkComposition) defs.bulkComposition = { debit: 1, credit: 1 };
+    defs.bulkComposition.debit = bulkClampCount(defs.bulkComposition.debit);
+    defs.bulkComposition.credit = bulkClampCount(defs.bulkComposition.credit);
+    return defs.bulkComposition;
+  }
+
+  function bulkMatchingGroups(debit, credit) {
     var groups = state.definitions.data ? (state.definitions.data.groups || []) : [];
-    var map = {};
-    var out = [];
-    for (var i = 0; i < groups.length; i++) {
-      var grp = groups[i];
-      if (!grp.balanced) continue;
-      if (!map[grp.compositionKey]) {
-        map[grp.compositionKey] = {
-          key: grp.compositionKey,
-          groups: [],
-          debitCount: grp.debitCount,
-          creditCount: grp.creditCount,
-          rowCount: grp.rows.length,
-          slots: getGroupSlotKeys(grp)
-        };
-        out.push(map[grp.compositionKey]);
-      }
-      map[grp.compositionKey].groups.push(grp);
-    }
-    out.sort(function (a, b) {
-      if (b.groups.length !== a.groups.length) return b.groups.length - a.groups.length;
-      return a.rowCount - b.rowCount;
-    });
-    return out;
+    return Core.findCompositionGroups(groups, debit, credit);
   }
 
-  function renderBulkSet() {
-    if (!dom.bulkCompositionSelect || !state.definitions.applied) return;
-    var comps = bulkCompositionGroups();
-    dom.bulkCompositionSelect.innerHTML = '';
-    if (!comps.length) {
-      var emptyOpt = document.createElement('option');
-      emptyOpt.value = '';
-      emptyOpt.textContent = 'Belum ada transaksi seimbang';
-      dom.bulkCompositionSelect.appendChild(emptyOpt);
-      dom.bulkCompositionSelect.disabled = true;
-      dom.bulkSetSlots.innerHTML = '';
-      dom.bulkSetSummary.textContent = 'Belum ada transaksi seimbang yang dapat diisi dengan Bulk Set.';
-      dom.bulkApplyBtn.disabled = true;
-      state.definitions.bulkKey = '';
-      state.definitions.bulkSlots = {};
+  function setBulkCompositionError(message) {
+    state.definitions.bulkCompositionError = message || '';
+    if (!dom.bulkCompositionError) return;
+    dom.bulkCompositionError.hidden = !message;
+    dom.bulkCompositionError.textContent = message || '';
+  }
+
+  function closeAccountPicker() {
+    var picker = state.accountPicker;
+    if (!picker) return;
+    if (dom.accountPickerList) {
+      dom.accountPickerList.hidden = true;
+      dom.accountPickerList.innerHTML = '';
+    }
+    if (picker.input) {
+      picker.input.setAttribute('aria-expanded', 'false');
+      picker.input.removeAttribute('aria-activedescendant');
+    }
+    picker.input = null;
+    picker.slotKey = '';
+    picker.results = [];
+    picker.activeIndex = 0;
+    picker.totalMatches = 0;
+    picker.open = false;
+  }
+
+  function positionAccountPicker(input) {
+    if (!dom.accountPickerList || !input || !state.accountPicker.open) return;
+    var dialog = dom.bulkSetDialog;
+    var rect = input.getBoundingClientRect();
+    if (!dialog || !dialog.open) return;
+    var dr = dialog.getBoundingClientRect();
+    var pad = 8;
+    var width = Math.min(Math.max(rect.width, 260), Math.max(200, dr.width - pad * 2));
+    var left = Math.max(pad, Math.min(rect.left - dr.left, dr.width - width - pad));
+    var spaceBelow = dr.bottom - rect.bottom - 12;
+    var spaceAbove = rect.top - dr.top - 12;
+    var placeAbove = spaceBelow < 190 && spaceAbove > spaceBelow;
+    var height = Math.max(96, Math.min(280, placeAbove ? spaceAbove : spaceBelow));
+    var top = placeAbove
+      ? Math.max(pad, rect.top - dr.top - height - 4)
+      : Math.min(dr.height - height - pad, rect.bottom - dr.top + 4);
+    dom.accountPickerList.style.left = left + 'px';
+    dom.accountPickerList.style.top = Math.max(pad, top) + 'px';
+    dom.accountPickerList.style.width = width + 'px';
+    dom.accountPickerList.style.maxHeight = height + 'px';
+  }
+
+  function renderAccountPickerList() {
+    var picker = state.accountPicker;
+    var list = dom.accountPickerList;
+    if (!list || !picker.open) return;
+    list.innerHTML = '';
+    if (!picker.results.length) {
+      var empty = document.createElement('div');
+      empty.className = 'account-picker-empty';
+      empty.textContent = 'Tidak ada akun yang cocok dengan pencarian.';
+      list.appendChild(empty);
       return;
     }
-    dom.bulkCompositionSelect.disabled = state.busy;
-    for (var i = 0; i < comps.length; i++) {
-      var c = comps[i];
-      var opt = document.createElement('option');
-      opt.value = c.key;
-      opt.textContent = c.debitCount + ' Debit · ' + c.creditCount + ' Kredit (' + c.rowCount + ' baris) — ' +
-        c.groups.length + ' transaksi seimbang';
-      dom.bulkCompositionSelect.appendChild(opt);
+    var selectedSlot = state.definitions.bulkSlots[picker.slotKey] || {};
+    picker.results.forEach(function (acc, idx) {
+      var opt = document.createElement('div');
+      opt.className = 'account-picker-option' + (idx === picker.activeIndex ? ' is-active' : '');
+      opt.id = 'account-picker-opt-' + idx;
+      opt.setAttribute('role', 'option');
+      opt.setAttribute('data-picker-index', String(idx));
+      opt.setAttribute('aria-selected', idx === picker.activeIndex ? 'true' : 'false');
+      var copy = document.createElement('span');
+      copy.className = 'account-picker-option__copy';
+      var name = document.createElement('strong');
+      name.textContent = acc.name;
+      var meta = document.createElement('span');
+      meta.className = 'mono';
+      meta.textContent = acc.no + ' · ' + acc.type;
+      copy.appendChild(name);
+      copy.appendChild(meta);
+      opt.appendChild(copy);
+      if (selectedSlot.valid && selectedSlot.accountNo === acc.no) {
+        var check = document.createElement('span');
+        check.className = 'account-picker-option__selected';
+        check.textContent = 'Dipilih';
+        opt.appendChild(check);
+      }
+      list.appendChild(opt);
+    });
+    if (picker.totalMatches > picker.results.length) {
+      var more = document.createElement('div');
+      more.className = 'account-picker-more';
+      more.textContent = 'Menampilkan ' + picker.results.length + ' dari ' + Core.formatInteger(picker.totalMatches) + ' akun. Ketik untuk mempersempit.';
+      list.appendChild(more);
     }
-    var prefer = state.definitions.bulkKey;
-    var exists = comps.some(function (c) { return c.key === prefer; });
-    if (!exists) prefer = comps[0].key;
-    dom.bulkCompositionSelect.value = prefer;
-    selectBulkComposition(prefer, true);
+    var active = list.querySelector('.account-picker-option.is-active');
+    if (active && typeof active.scrollIntoView === 'function') {
+      active.scrollIntoView({ block: 'nearest' });
+    }
+    if (picker.input) {
+      picker.input.setAttribute('aria-expanded', 'true');
+      if (picker.results.length) picker.input.setAttribute('aria-activedescendant', 'account-picker-opt-' + picker.activeIndex);
+      else picker.input.removeAttribute('aria-activedescendant');
+    }
   }
 
-  function selectBulkComposition(key, prefill) {
-    var defs = state.definitions;
-    defs.bulkKey = key;
-    defs.bulkSlots = {};
-    if (!dom.bulkSetSlots) return;
-    dom.bulkSetSlots.innerHTML = '';
-    var comps = bulkCompositionGroups();
-    var comp = null;
-    for (var i = 0; i < comps.length; i++) if (comps[i].key === key) { comp = comps[i]; break; }
-    if (!comp) { updateBulkSummary(); return; }
-    var first = comp.groups[0];
-    var firstComplete = first && first.rows.every(function (line) { return !!defs.assignments[String(line.rowNumber)]; });
-    for (var s = 0; s < comp.slots.length; s++) {
-      var slot = comp.slots[s];
-      var text = '';
-      var accountNo = '';
-      if (prefill && firstComplete) {
-        for (var r = 0; r < first.rows.length; r++) {
-          var ln = first.rows[r];
-          if (ln.side === slot.side && ln.slot === slot.slot) {
-            var asg = defs.assignments[String(ln.rowNumber)];
-            if (asg) { text = asg.name; accountNo = asg.accountNo; }
-            break;
-          }
-        }
+  function openAccountPicker(input, slotKey) {
+    if (!input || !dom.accountPickerList) return;
+    var picker = state.accountPicker;
+    var sameInput = picker.input === input && picker.open;
+    picker.input = input;
+    picker.slotKey = slotKey;
+    if (!sameInput) picker.activeIndex = 0;
+    var query = String(input.value || '').trim().toLowerCase();
+    var tokens = query ? query.split(/\s+/) : [];
+    var accounts = activeAccounts();
+    var results = [];
+    var total = 0;
+    for (var i = 0; i < accounts.length; i++) {
+      var acc = accounts[i];
+      var nameLower = String(acc.name || '').toLowerCase();
+      var noLower = String(acc.no || '').toLowerCase();
+      var match = !query || nameLower.indexOf(query) >= 0 || noLower.indexOf(query) >= 0;
+      if (!match && tokens.length > 1) {
+        var hay = nameLower + ' ' + noLower + ' ' + String(acc.type || '').toLowerCase();
+        match = tokens.every(function (token) { return hay.indexOf(token) >= 0; });
       }
-      defs.bulkSlots[slot.key] = { text: text, accountNo: accountNo, name: text, valid: !!accountNo, error: '' };
+      if (!match) continue;
+      total++;
+      if (results.length < BULK_ACCOUNT_LIMIT) results.push(acc);
+    }
+    picker.results = results;
+    picker.totalMatches = total;
+    if (picker.activeIndex >= results.length) picker.activeIndex = 0;
+    if (picker.activeIndex < 0) picker.activeIndex = 0;
+    picker.open = true;
+    dom.accountPickerList.hidden = false;
+    renderAccountPickerList();
+    positionAccountPicker(input);
+  }
+
+  function findBulkSlotInput(slotKey) {
+    if (!dom.bulkSetSlots) return null;
+    var inputs = dom.bulkSetSlots.querySelectorAll('.bulk-account-input');
+    for (var i = 0; i < inputs.length; i++) {
+      if (inputs[i].getAttribute('data-slot-key') === slotKey) return inputs[i];
+    }
+    return null;
+  }
+
+  function findBulkSlotWrap(slotKey) {
+    if (!dom.bulkSetSlots) return null;
+    var wraps = dom.bulkSetSlots.querySelectorAll('.bulk-slot');
+    for (var i = 0; i < wraps.length; i++) {
+      if (wraps[i].getAttribute('data-slot-key') === slotKey) return wraps[i];
+    }
+    return null;
+  }
+
+  function updateBulkSlotUI(slotKey) {
+    var defs = state.definitions;
+    var slot = defs.bulkSlots[slotKey] || { text: '', accountNo: '', name: '', valid: false, error: '' };
+    var wrap = findBulkSlotWrap(slotKey);
+    var input = findBulkSlotInput(slotKey);
+    if (input) {
+      var hasText = !!String(input.value || '').trim();
+      input.classList.toggle('is-invalid', !slot.valid && hasText);
+      input.classList.toggle('is-valid', !!slot.valid);
+      if (!slot.valid && hasText) input.setAttribute('aria-invalid', 'true');
+      else input.removeAttribute('aria-invalid');
+      if (slot.error) input.title = slot.error; else input.removeAttribute('title');
+    }
+    if (!wrap) return;
+    var meta = wrap.querySelector('.bulk-slot__account');
+    if (meta) meta.textContent = slot.valid ? 'No. Akun ' + slot.accountNo : 'Belum dipilih';
+    var err = wrap.querySelector('.bulk-slot__error');
+    if (err) {
+      err.textContent = slot.error || '';
+      err.hidden = !slot.error;
+    }
+    var clear = wrap.querySelector('.bulk-slot__clear');
+    if (clear) clear.hidden = !(input && String(input.value || '').trim());
+  }
+
+  function selectAccountForSlot(slotKey, account) {
+    if (!account || !account.no || !account.name) return;
+    var defs = state.definitions;
+    if (!defs.bulkSlots) defs.bulkSlots = {};
+    defs.bulkSlots[slotKey] = {
+      text: account.name,
+      name: account.name,
+      accountNo: account.no,
+      valid: true,
+      error: ''
+    };
+    var input = findBulkSlotInput(slotKey);
+    if (input) input.value = account.name;
+    updateBulkSlotUI(slotKey);
+    closeAccountPicker();
+    updateBulkSummary();
+  }
+
+  function clearBulkSlot(slotKey) {
+    var defs = state.definitions;
+    if (!defs.bulkSlots) defs.bulkSlots = {};
+    defs.bulkSlots[slotKey] = { text: '', accountNo: '', name: '', valid: false, error: '' };
+    var input = findBulkSlotInput(slotKey);
+    if (input) {
+      input.value = '';
+      input.classList.remove('is-invalid', 'is-valid');
+      input.removeAttribute('aria-invalid');
+      input.removeAttribute('title');
+    }
+    updateBulkSlotUI(slotKey);
+    closeAccountPicker();
+    updateBulkSummary();
+    if (input) input.focus();
+  }
+
+  function renderBulkSlots(slots) {
+    if (!dom.bulkSetSlots) return;
+    var defs = state.definitions;
+    if (!defs.bulkSlots) defs.bulkSlots = {};
+    dom.bulkSetSlots.innerHTML = '';
+    for (var s = 0; s < slots.length; s++) {
+      var slot = slots[s];
+      if (!defs.bulkSlots[slot.key]) {
+        defs.bulkSlots[slot.key] = { text: '', accountNo: '', name: '', valid: false, error: '' };
+      }
+      var current = defs.bulkSlots[slot.key];
       var wrap = document.createElement('div');
-      wrap.className = 'bulk-slot';
+      wrap.className = 'bulk-slot bulk-slot--' + slot.side;
       wrap.setAttribute('data-slot-key', slot.key);
+
       var label = document.createElement('label');
       label.className = 'bulk-slot__label';
       label.setAttribute('for', 'bulk-slot-' + slot.key);
       label.textContent = slot.label;
+
+      var control = document.createElement('div');
+      control.className = 'bulk-slot__control';
       var input = document.createElement('input');
       input.type = 'text';
       input.className = 'input input--sm bulk-account-input';
       input.id = 'bulk-slot-' + slot.key;
       input.setAttribute('data-slot-key', slot.key);
-      input.setAttribute('list', 'accountNameOptions');
       input.setAttribute('autocomplete', 'off');
-      input.setAttribute('placeholder', 'Pilih Nama Akun…');
-      input.value = text;
-      input.setAttribute('aria-label', 'Nama Akun untuk ' + slot.label);
+      input.setAttribute('role', 'combobox');
+      input.setAttribute('aria-autocomplete', 'list');
+      input.setAttribute('aria-haspopup', 'listbox');
+      input.setAttribute('aria-expanded', 'false');
+      input.setAttribute('aria-controls', 'accountPickerList');
+      input.setAttribute('placeholder', 'Cari nama atau nomor akun…');
+      input.setAttribute('aria-label', 'Nama Akun untuk ' + slot.label + ' — cari nama atau nomor akun');
+      input.value = current.valid ? current.name : (current.text || '');
+      var clear = document.createElement('button');
+      clear.type = 'button';
+      clear.className = 'bulk-slot__clear';
+      clear.setAttribute('data-clear-slot', slot.key);
+      clear.setAttribute('aria-label', 'Hapus pilihan akun untuk ' + slot.label);
+      clear.innerHTML = '<svg class="icon icon--sm" aria-hidden="true"><use href="#i-x"/></svg>';
+      clear.hidden = !input.value;
+      control.appendChild(input);
+      control.appendChild(clear);
+
       var meta = document.createElement('span');
       meta.className = 'bulk-slot__account mono';
       meta.setAttribute('data-account-for', slot.key);
-      meta.textContent = accountNo ? 'No. Akun ' + accountNo : 'Belum dipilih';
+      meta.textContent = current.valid ? 'No. Akun ' + current.accountNo : 'Belum dipilih';
       var err = document.createElement('span');
       err.className = 'bulk-slot__error';
       err.setAttribute('data-error-for', slot.key);
       err.hidden = true;
+
       wrap.appendChild(label);
-      wrap.appendChild(input);
+      wrap.appendChild(control);
       wrap.appendChild(meta);
       wrap.appendChild(err);
       dom.bulkSetSlots.appendChild(wrap);
+      updateBulkSlotUI(slot.key);
     }
+  }
+
+  function findGroupSlotLine(group, slot) {
+    for (var i = 0; i < group.rows.length; i++) {
+      var line = group.rows[i];
+      if (line.side === slot.side && line.slot === slot.slot) return line;
+    }
+    return null;
+  }
+
+  function renderBulkPreview(composition, groups, slots) {
+    if (!dom.bulkPreviewHead || !dom.bulkPreviewBody) return;
+    dom.bulkPreviewHead.innerHTML = '';
+    dom.bulkPreviewBody.innerHTML = '';
+    var hasGroups = groups && groups.length > 0;
+    if (dom.bulkPreviewWrap) dom.bulkPreviewWrap.hidden = !hasGroups;
+    if (dom.bulkPreviewEmpty) dom.bulkPreviewEmpty.hidden = hasGroups;
+    if (dom.bulkPreviewEmptyText) {
+      dom.bulkPreviewEmptyText.textContent = 'Tidak ada transaksi seimbang dengan komposisi ' +
+        composition.debit + ' Debit dan ' + composition.credit + ' Kredit. Ubah komposisi untuk melihat transaksi lain.';
+    }
+    if (dom.bulkPreviewMeta) {
+      dom.bulkPreviewMeta.textContent = hasGroups
+        ? Core.formatInteger(groups.length) + ' transaksi cocok · ' + Core.formatInteger(groups.length * slots.length) + ' baris akun' +
+          (groups.length > BULK_PREVIEW_LIMIT ? ' · menampilkan ' + BULK_PREVIEW_LIMIT + ' teratas' : '')
+        : '0 transaksi cocok untuk komposisi ini.';
+    }
+    if (!hasGroups) return;
+
+    var headRow = document.createElement('tr');
+    ['Voucher No.', 'Tanggal', 'Deskripsi'].forEach(function (title) {
+      var th = document.createElement('th');
+      th.textContent = title;
+      headRow.appendChild(th);
+    });
+    slots.forEach(function (slot) {
+      var th = document.createElement('th');
+      th.className = 'num bulk-preview-side bulk-preview-side--' + slot.side;
+      th.textContent = slot.label;
+      headRow.appendChild(th);
+    });
+    dom.bulkPreviewHead.appendChild(headRow);
+
+    var limit = Math.min(groups.length, BULK_PREVIEW_LIMIT);
+    for (var g = 0; g < limit; g++) {
+      var grp = groups[g];
+      var tr = document.createElement('tr');
+      var tdVoucher = document.createElement('td');
+      tdVoucher.className = 'mono';
+      tdVoucher.textContent = grp.voucher || '(tanpa Voucher No.)';
+      tr.appendChild(tdVoucher);
+      var tdDate = document.createElement('td');
+      tdDate.className = 'mono';
+      tdDate.textContent = grp.date || '—';
+      tr.appendChild(tdDate);
+      var tdDesc = document.createElement('td');
+      tdDesc.className = 'cell-wrap';
+      tdDesc.textContent = grp.description || '—';
+      tr.appendChild(tdDesc);
+      for (var s = 0; s < slots.length; s++) {
+        var slot = slots[s];
+        var line = findGroupSlotLine(grp, slot);
+        var td = document.createElement('td');
+        td.className = 'num mono';
+        if (line) {
+          td.textContent = Core.formatMoneyIdr(line.amountCents || 0);
+          if (line.accountName) {
+            var assigned = document.createElement('span');
+            assigned.className = 'bulk-preview-assigned';
+            assigned.textContent = line.accountName;
+            td.appendChild(assigned);
+          }
+        } else {
+          td.textContent = '—';
+        }
+        tr.appendChild(td);
+      }
+      dom.bulkPreviewBody.appendChild(tr);
+    }
+  }
+
+  function renderBulkSet() {
+    if (!dom.bulkSetSlots) return;
+    var defs = state.definitions;
+    var composition = getBulkComposition();
+    if (dom.bulkDebitInput && document.activeElement !== dom.bulkDebitInput) dom.bulkDebitInput.value = String(composition.debit);
+    if (dom.bulkCreditInput && document.activeElement !== dom.bulkCreditInput) dom.bulkCreditInput.value = String(composition.credit);
+    if (dom.bulkCompositionPill) dom.bulkCompositionPill.textContent = composition.debit + ' Debit · ' + composition.credit + ' Kredit';
+    if (!defs.applied || !defs.data) {
+      if (dom.bulkPreviewHead) dom.bulkPreviewHead.innerHTML = '';
+      if (dom.bulkPreviewBody) dom.bulkPreviewBody.innerHTML = '';
+      if (dom.bulkPreviewWrap) dom.bulkPreviewWrap.hidden = true;
+      if (dom.bulkPreviewEmpty) dom.bulkPreviewEmpty.hidden = false;
+      if (dom.bulkPreviewMeta) dom.bulkPreviewMeta.textContent = 'Terapkan data terlebih dahulu untuk melihat transaksi.';
+      if (dom.bulkSetSlots) dom.bulkSetSlots.innerHTML = '';
+      updateBulkSummary();
+      return;
+    }
+    var slots = Core.buildBulkSlotKeys(composition.debit, composition.credit);
+    if (!defs.bulkSlots) defs.bulkSlots = {};
+    var accounts = activeAccounts();
+    var accountMap = {};
+    accounts.forEach(function (acc) { accountMap[acc.no] = acc; });
+    slots.forEach(function (slot) {
+      var prev = defs.bulkSlots[slot.key];
+      if (prev && prev.valid) {
+        var live = prev.accountNo ? accountMap[prev.accountNo] : null;
+        if (!live || live.name !== prev.name) {
+          defs.bulkSlots[slot.key] = { text: '', accountNo: '', name: '', valid: false, error: '' };
+        }
+      }
+    });
+    var groups = bulkMatchingGroups(composition.debit, composition.credit);
+    renderBulkPreview(composition, groups, slots);
+    renderBulkSlots(slots);
+    updateBulkSummary();
+  }
+
+  function setBulkComposition(debit, credit) {
+    var d = Number(debit);
+    var c = Number(credit);
+    if (!Number.isInteger(d) || !Number.isInteger(c) || d < BULK_MIN_SLOTS || d > BULK_MAX_SLOTS || c < BULK_MIN_SLOTS || c > BULK_MAX_SLOTS) return false;
+    var current = getBulkComposition();
+    if (current.debit === d && current.credit === c) {
+      if (dom.bulkDebitInput) dom.bulkDebitInput.value = String(d);
+      if (dom.bulkCreditInput) dom.bulkCreditInput.value = String(c);
+      setBulkCompositionError('');
+      return true;
+    }
+    state.definitions.bulkComposition = { debit: d, credit: c };
+    state.definitions.bulkSlots = {};
+    if (dom.bulkDebitInput) dom.bulkDebitInput.value = String(d);
+    if (dom.bulkCreditInput) dom.bulkCreditInput.value = String(c);
+    setBulkCompositionError('');
+    closeAccountPicker();
+    renderBulkSet();
+    return true;
+  }
+
+  function handleBulkCompositionInput() {
+    var dText = dom.bulkDebitInput ? String(dom.bulkDebitInput.value || '').trim() : '';
+    var cText = dom.bulkCreditInput ? String(dom.bulkCreditInput.value || '').trim() : '';
+    var d = /^\d+$/.test(dText) ? Number(dText) : NaN;
+    var c = /^\d+$/.test(cText) ? Number(cText) : NaN;
+    if (!Number.isInteger(d) || !Number.isInteger(c) || d < BULK_MIN_SLOTS || d > BULK_MAX_SLOTS || c < BULK_MIN_SLOTS || c > BULK_MAX_SLOTS) {
+      setBulkCompositionError('Jumlah baris Debit dan Kredit wajib bilangan bulat positif antara 1 sampai 10.');
+      if (dom.bulkApplyBtn) dom.bulkApplyBtn.disabled = true;
+      return;
+    }
+    setBulkCompositionError('');
+    setBulkComposition(d, c);
+  }
+
+  function normalizeBulkCompositionInputs() {
+    var current = getBulkComposition();
+    var d = bulkClampCount(dom.bulkDebitInput ? dom.bulkDebitInput.value : current.debit);
+    var c = bulkClampCount(dom.bulkCreditInput ? dom.bulkCreditInput.value : current.credit);
+    setBulkCompositionError('');
+    setBulkComposition(d, c);
+    if (dom.bulkDebitInput) dom.bulkDebitInput.value = String(d);
+    if (dom.bulkCreditInput) dom.bulkCreditInput.value = String(c);
+    updateBulkSummary();
+  }
+
+  function adjustBulkStepper(side, delta) {
+    var current = getBulkComposition();
+    var next = bulkClampCount((side === 'debit' ? current.debit : current.credit) + delta);
+    setBulkCompositionError('');
+    if (side === 'debit') setBulkComposition(next, current.credit);
+    else setBulkComposition(current.debit, next);
     updateBulkSummary();
   }
 
   function updateBulkSummary() {
     if (!dom.bulkSetSummary || !dom.bulkApplyBtn) return;
     var defs = state.definitions;
-    var comps = bulkCompositionGroups();
-    var comp = null;
-    for (var i = 0; i < comps.length; i++) if (comps[i].key === defs.bulkKey) { comp = comps[i]; break; }
-    if (!comp) {
-      dom.bulkSetSummary.textContent = 'Belum ada transaksi seimbang yang dapat diisi dengan Bulk Set.';
+    var composition = getBulkComposition();
+    var slots = Core.buildBulkSlotKeys(composition.debit, composition.credit);
+    var groups = defs.applied && defs.data ? bulkMatchingGroups(composition.debit, composition.credit) : [];
+    var filled = 0;
+    for (var s = 0; s < slots.length; s++) {
+      var slot = defs.bulkSlots && defs.bulkSlots[slots[s].key];
+      if (slot && slot.valid && slot.accountNo) filled++;
+    }
+    var ready = !!defs.applied && groups.length > 0 && slots.length > 0 && filled === slots.length && !defs.bulkCompositionError;
+    var label = dom.bulkApplyBtn.querySelector('span');
+    if (!defs.applied || !defs.data) {
+      dom.bulkSetSummary.textContent = 'Terapkan data terlebih dahulu untuk menggunakan Bulk Set.';
       dom.bulkApplyBtn.disabled = true;
+      if (label) label.textContent = 'Terapkan Bulk Set';
       return;
     }
-    var slotList = comp.slots;
-    var filled = 0;
-    for (var s = 0; s < slotList.length; s++) {
-      if (defs.bulkSlots[slotList[s].key] && defs.bulkSlots[slotList[s].key].valid) filled++;
-    }
-    var ready = filled === slotList.length && slotList.length > 0;
-    dom.bulkSetSummary.textContent = filled + ' / ' + slotList.length + ' slot Nama Akun terisi · akan diterapkan ke ' +
-      Core.formatInteger(comp.groups.length) + ' transaksi seimbang.';
+    dom.bulkSetSummary.textContent = filled + ' / ' + slots.length + ' slot terisi · ' +
+      (groups.length
+        ? 'akan diterapkan ke ' + Core.formatInteger(groups.length) + ' transaksi seimbang (' + Core.formatInteger(groups.length * slots.length) + ' baris).'
+        : 'belum ada transaksi seimbang yang cocok dengan komposisi ini.');
     dom.bulkApplyBtn.disabled = state.busy || !ready;
-    var label = dom.bulkApplyBtn.querySelector('span');
-    if (label) label.textContent = 'Terapkan ke ' + Core.formatInteger(comp.groups.length) + ' Transaksi';
+    if (label) label.textContent = groups.length ? 'Terapkan ke ' + Core.formatInteger(groups.length) + ' Transaksi' : 'Terapkan Bulk Set';
+  }
+
+  function buildBulkPlan() {
+    var defs = state.definitions;
+    if (!defs.applied || !defs.data) return null;
+    var composition = getBulkComposition();
+    if (!Number.isInteger(composition.debit) || !Number.isInteger(composition.credit) ||
+        composition.debit < BULK_MIN_SLOTS || composition.debit > BULK_MAX_SLOTS ||
+        composition.credit < BULK_MIN_SLOTS || composition.credit > BULK_MAX_SLOTS) return null;
+    var slots = Core.buildBulkSlotKeys(composition.debit, composition.credit);
+    var groups = bulkMatchingGroups(composition.debit, composition.credit);
+    if (!groups.length) return null;
+    var slotsData = {};
+    for (var s = 0; s < slots.length; s++) {
+      var key = slots[s].key;
+      var slot = defs.bulkSlots ? defs.bulkSlots[key] : null;
+      if (!slot || !slot.valid || !slot.accountNo || !slot.name) return null;
+      slotsData[key] = slot;
+    }
+    return {
+      composition: { debit: composition.debit, credit: composition.credit },
+      slots: slots,
+      slotsData: slotsData,
+      groups: groups
+    };
+  }
+
+  function openBulkSetDialog() {
+    if (!state.definitions.applied) {
+      showToast('Terapkan data terlebih dahulu sebelum menggunakan Bulk Set.');
+      return;
+    }
+    if (!dom.bulkSetDialog) return;
+    var composition = getBulkComposition();
+    if (dom.bulkDebitInput) dom.bulkDebitInput.value = String(composition.debit);
+    if (dom.bulkCreditInput) dom.bulkCreditInput.value = String(composition.credit);
+    setBulkCompositionError('');
+    closeAccountPicker();
+    renderBulkSet();
+    openDialog(dom.bulkSetDialog);
+    setTimeout(function () {
+      if (dom.bulkSetBody) dom.bulkSetBody.scrollTop = 0;
+      if (dom.bulkSetDialog && dom.bulkSetDialog.open) {
+        var firstInput = dom.bulkSetSlots ? dom.bulkSetSlots.querySelector('.bulk-account-input') : null;
+        if (firstInput) firstInput.focus();
+        else if (dom.bulkDebitInput) dom.bulkDebitInput.focus();
+      }
+    }, 40);
+  }
+
+  function openBulkConfirmDialog() {
+    if (state.busy) return;
+    var plan = buildBulkPlan();
+    if (!plan) {
+      showToast('Lengkapi komposisi dan seluruh slot Nama Akun sebelum menerapkan Bulk Set.');
+      updateBulkSummary();
+      return;
+    }
+    if (!dom.bulkConfirmDialog) return;
+    if (dom.bulkConfirmComposition) {
+      dom.bulkConfirmComposition.textContent = plan.composition.debit + ' Debit · ' + plan.composition.credit + ' Kredit';
+    }
+    if (dom.bulkConfirmCount) dom.bulkConfirmCount.textContent = Core.formatInteger(plan.groups.length);
+    if (dom.bulkConfirmRows) dom.bulkConfirmRows.textContent = Core.formatInteger(plan.groups.length * plan.slots.length);
+    if (dom.bulkConfirmMapping) {
+      dom.bulkConfirmMapping.innerHTML = '';
+      plan.slots.forEach(function (slot) {
+        var chosen = plan.slotsData[slot.key];
+        appendKv(dom.bulkConfirmMapping, slot.label, chosen.name + ' · No. Akun ' + chosen.accountNo);
+      });
+    }
+    openDialog(dom.bulkConfirmDialog);
+    setTimeout(function () {
+      if (dom.bulkConfirmDialog && dom.bulkConfirmDialog.open && dom.bulkConfirmCancel) dom.bulkConfirmCancel.focus();
+    }, 30);
+  }
+
+  function applyBulkSet() {
+    if (state.busy || !state.definitions.applied) return false;
+    var plan = buildBulkPlan();
+    if (!plan) {
+      showToast('Lengkapi seluruh slot Nama Akun pada Bulk Set terlebih dahulu.');
+      updateBulkSummary();
+      return false;
+    }
+    var defs = state.definitions;
+    var updates = [];
+    for (var g = 0; g < plan.groups.length; g++) {
+      var grp = plan.groups[g];
+      for (var r = 0; r < grp.rows.length; r++) {
+        var line = grp.rows[r];
+        var key = line.side + '-' + line.slot;
+        var chosen = plan.slotsData[key];
+        if (!chosen) continue;
+        updates.push({ line: line, rowKey: String(line.rowNumber), chosen: chosen });
+      }
+    }
+    var prevAssignments = Object.assign({}, defs.assignments);
+    var prevEntryText = Object.assign({}, defs.entryText);
+    var prevLines = updates.map(function (u) {
+      return { line: u.line, accountNo: u.line.accountNo, accountName: u.line.accountName };
+    });
+    try {
+      for (var i = 0; i < updates.length; i++) {
+        var u = updates[i];
+        defs.assignments[u.rowKey] = { accountNo: u.chosen.accountNo, name: u.chosen.name };
+        defs.entryText[u.rowKey] = u.chosen.name;
+        u.line.accountNo = u.chosen.accountNo;
+        u.line.accountName = u.chosen.name;
+      }
+      syncAssignmentsToTargets();
+      if (state.summary) invalidateValidatedForEdit();
+    } catch (error) {
+      defs.assignments = prevAssignments;
+      defs.entryText = prevEntryText;
+      prevLines.forEach(function (item) {
+        item.line.accountNo = item.accountNo;
+        item.line.accountName = item.accountName;
+      });
+      try { syncAssignmentsToTargets(); } catch (syncErr) { /* ignore rollback sync failure */ }
+      addLog('ERROR', 'Bulk Set gagal diterapkan, perubahan dibatalkan: ' + (error && error.message ? error.message : String(error)), 'error');
+      showToast('Bulk Set gagal diterapkan. Tidak ada perubahan yang disimpan.');
+      return false;
+    }
+
+    if (dom.bulkConfirmDialog && dom.bulkConfirmDialog.open) dom.bulkConfirmDialog.close();
+    if (dom.bulkSetDialog && dom.bulkSetDialog.open) dom.bulkSetDialog.close();
+    closeAccountPicker();
+    defs.bulkSlots = {};
+    defs.bulkComposition = { debit: 1, credit: 1 };
+    setBulkCompositionError('');
+    if (dom.bulkDebitInput) dom.bulkDebitInput.value = '1';
+    if (dom.bulkCreditInput) dom.bulkCreditInput.value = '1';
+    renderBulkSet();
+    renderDefinitionGroups();
+    updateDefinitionsUI();
+    updateValidateState();
+
+    var transactionCount = plan.groups.length;
+    var rowCount = updates.length;
+    addLog('DEFINISI', 'Bulk Set diterapkan ke ' + Core.formatInteger(transactionCount) + ' transaksi seimbang / ' +
+      Core.formatInteger(rowCount) + ' baris (' + plan.composition.debit + 'D/' + plan.composition.credit + 'K).', 'ok');
+    showToast('Bulk Set diterapkan ke ' + Core.formatInteger(transactionCount) + ' transaksi seimbang.');
+    scheduleHistorySnapshot('definition', 'Bulk Set Nama Akun diterapkan (' + plan.composition.debit + 'D/' + plan.composition.credit + 'K)');
+    return true;
   }
 
   function handleBulkSlotInput(event) {
@@ -2135,74 +2641,56 @@
     if (!input || !input.matches || !input.matches('.bulk-account-input')) return;
     var key = input.getAttribute('data-slot-key');
     var defs = state.definitions;
+    if (!defs.bulkSlots) defs.bulkSlots = {};
     var text = input.value;
-    var res = resolveAccountName(text);
-    var slot = defs.bulkSlots[key] || {};
+    var slot = defs.bulkSlots[key] || { text: '', accountNo: '', name: '', valid: false, error: '' };
     slot.text = text;
-    slot.error = '';
     slot.valid = false;
     slot.accountNo = '';
     slot.name = '';
-    if (res.ok) {
-      slot.valid = true;
-      slot.accountNo = res.account.no;
-      slot.name = res.account.name;
-    } else {
-      slot.error = res.error || '';
-    }
+    slot.error = String(text || '').trim() ? 'Pilih akun dari daftar hasil pencarian.' : '';
     defs.bulkSlots[key] = slot;
-    input.classList.toggle('is-invalid', !!text.trim() && !res.ok);
-    if (text.trim() && !res.ok) input.setAttribute('aria-invalid', 'true');
-    else input.removeAttribute('aria-invalid');
-    if (slot.error) input.title = slot.error; else input.removeAttribute('title');
-    var wrap = input.closest('.bulk-slot');
-    if (wrap) {
-      var meta = wrap.querySelector('.bulk-slot__account');
-      if (meta) meta.textContent = res.ok ? 'No. Akun ' + res.account.no : 'Belum dipilih';
-      var err = wrap.querySelector('.bulk-slot__error');
-      if (err) { err.textContent = slot.error; err.hidden = !slot.error; }
-    }
+    updateBulkSlotUI(key);
     updateBulkSummary();
+    state.accountPicker.activeIndex = 0;
+    openAccountPicker(input, key);
   }
 
-  function applyBulkSet() {
-    if (state.busy || !state.definitions.applied) return;
-    var defs = state.definitions;
-    var comps = bulkCompositionGroups();
-    var comp = null;
-    for (var i = 0; i < comps.length; i++) if (comps[i].key === defs.bulkKey) { comp = comps[i]; break; }
-    if (!comp) return;
-    for (var s = 0; s < comp.slots.length; s++) {
-      var slot = defs.bulkSlots[comp.slots[s].key];
-      if (!slot || !slot.valid) {
-        showToast('Lengkapi seluruh slot Nama Akun pada Bulk Set terlebih dahulu.');
-        return;
-      }
+  function moveAccountPickerActive(delta) {
+    var picker = state.accountPicker;
+    if (!picker.open || !picker.results.length) return;
+    var len = picker.results.length;
+    picker.activeIndex = (picker.activeIndex + delta + len) % len;
+    renderAccountPickerList();
+  }
+
+  function handleBulkSlotKeydown(event) {
+    var input = event.target;
+    if (!input || !input.matches || !input.matches('.bulk-account-input')) return;
+    var picker = state.accountPicker;
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (!picker.open || picker.input !== input) openAccountPicker(input, input.getAttribute('data-slot-key'));
+      else moveAccountPickerActive(event.key === 'ArrowDown' ? 1 : -1);
+      return;
     }
-    var applied = 0;
-    for (var g = 0; g < comp.groups.length; g++) {
-      var grp = comp.groups[g];
-      for (var r = 0; r < grp.rows.length; r++) {
-        var line = grp.rows[r];
-        var sideKey = line.side + '-' + line.slot;
-        var chosen = defs.bulkSlots[sideKey];
-        if (!chosen) continue;
-        var rowKey = String(line.rowNumber);
-        defs.assignments[rowKey] = { accountNo: chosen.accountNo, name: chosen.name };
-        defs.entryText[rowKey] = chosen.name;
-        line.accountNo = chosen.accountNo;
-        line.accountName = chosen.name;
+    if (event.key === 'Enter') {
+      if (picker.open && picker.input === input && picker.results.length) {
+        event.preventDefault();
+        var chosen = picker.results[picker.activeIndex] || picker.results[0];
+        if (chosen) selectAccountForSlot(input.getAttribute('data-slot-key'), chosen);
       }
-      applied++;
+      return;
     }
-    syncAssignmentsToTargets();
-    if (state.summary) invalidateValidatedForEdit();
-    renderDefinitionGroups();
-    updateDefinitionsUI();
-    updateValidateState();
-    addLog('DEFINISI', 'Bulk Set diterapkan ke ' + Core.formatInteger(applied) + ' transaksi seimbang (' + defs.bulkKey + ').', 'ok');
-    showToast('Bulk Set diterapkan ke ' + Core.formatInteger(applied) + ' transaksi seimbang.');
-    scheduleHistorySnapshot('definition', 'Bulk Set Nama Akun diterapkan');
+    if (event.key === 'Escape') {
+      if (picker.open && picker.input === input) {
+        event.preventDefault();
+        event.stopPropagation();
+        closeAccountPicker();
+      }
+      return;
+    }
+    if (event.key === 'Tab') closeAccountPicker();
   }
 
   function updateDefinitionsUI() {
@@ -3101,7 +3589,9 @@
     }
     var changed = revalidateAssignmentsAgainstCatalog();
     renderDefinitionGroups();
-    state.definitions.bulkKey = '';
+    state.definitions.bulkSlots = {};
+    setBulkCompositionError('');
+    closeAccountPicker();
     renderBulkSet();
     updateDefinitionsUI();
     if (state.summary) invalidateValidatedForEdit();
@@ -3524,13 +4014,14 @@
       dom.newIdentityBtn, dom.identityCode, dom.identityName, dom.identitySaveBtn, dom.identityCancelBtn,
       dom.sourceExcelTab, dom.sourceDirectTab,
       dom.accountSourceSelect, dom.accountUploadBtn, dom.accountBalanceBtn, dom.downloadAccountReportBtn,
-      dom.bulkCompositionSelect];
+      dom.bulkSetOpenBtn, dom.bulkDebitInput, dom.bulkCreditInput, dom.bulkDebitDec, dom.bulkDebitInc,
+      dom.bulkCreditDec, dom.bulkCreditInc];
     controls.forEach(function (el) { if (el && el !== dom.applyDataBtn) el.disabled = busy; });
     if (dom.definitionPrevBtn) dom.definitionPrevBtn.disabled = busy || (Number(state.definitions.page) || 1) <= 1;
     if (dom.definitionNextBtn) dom.definitionNextBtn.disabled = busy || (Number(state.definitions.page) || 1) >= definitionPageCount();
     var directInputs = dom.directTableBody ? dom.directTableBody.querySelectorAll('input, button') : [];
     for (var i = 0; i < directInputs.length; i++) directInputs[i].disabled = busy;
-    var defInputs = document.querySelectorAll('#accountCard .def-name-input, #accountCard .bulk-account-input');
+    var defInputs = document.querySelectorAll('#accountCard .def-name-input, #bulkSetDialog .bulk-account-input');
     for (var di = 0; di < defInputs.length; di++) defInputs[di].disabled = busy;
     if (busy) {
       if (dom.accountSourceSelect) dom.accountSourceSelect.disabled = true;
@@ -9081,13 +9572,96 @@
         renderDefinitionGroups();
       });
     }
-    if (dom.bulkCompositionSelect) {
-      dom.bulkCompositionSelect.addEventListener('change', function () {
-        selectBulkComposition(dom.bulkCompositionSelect.value, true);
+    if (dom.bulkSetOpenBtn) dom.bulkSetOpenBtn.addEventListener('click', openBulkSetDialog);
+    if (dom.bulkSetDialog) {
+      dom.bulkSetDialog.addEventListener('close', function () {
+        closeAccountPicker();
+      });
+      dom.bulkSetDialog.addEventListener('cancel', function (event) {
+        if (state.accountPicker && state.accountPicker.open) {
+          event.preventDefault();
+          closeAccountPicker();
+        }
       });
     }
-    if (dom.bulkSetSlots) dom.bulkSetSlots.addEventListener('input', handleBulkSlotInput);
-    if (dom.bulkApplyBtn) dom.bulkApplyBtn.addEventListener('click', applyBulkSet);
+    if (dom.bulkDebitDec) dom.bulkDebitDec.addEventListener('click', function () { adjustBulkStepper('debit', -1); });
+    if (dom.bulkDebitInc) dom.bulkDebitInc.addEventListener('click', function () { adjustBulkStepper('debit', 1); });
+    if (dom.bulkCreditDec) dom.bulkCreditDec.addEventListener('click', function () { adjustBulkStepper('credit', -1); });
+    if (dom.bulkCreditInc) dom.bulkCreditInc.addEventListener('click', function () { adjustBulkStepper('credit', 1); });
+    if (dom.bulkDebitInput) {
+      dom.bulkDebitInput.addEventListener('input', handleBulkCompositionInput);
+      dom.bulkDebitInput.addEventListener('change', normalizeBulkCompositionInputs);
+    }
+    if (dom.bulkCreditInput) {
+      dom.bulkCreditInput.addEventListener('input', handleBulkCompositionInput);
+      dom.bulkCreditInput.addEventListener('change', normalizeBulkCompositionInputs);
+    }
+    if (dom.bulkSetSlots) {
+      dom.bulkSetSlots.addEventListener('input', handleBulkSlotInput);
+      dom.bulkSetSlots.addEventListener('focusin', function (event) {
+        var input = event.target;
+        if (!input || !input.matches || !input.matches('.bulk-account-input')) return;
+        openAccountPicker(input, input.getAttribute('data-slot-key'));
+      });
+      dom.bulkSetSlots.addEventListener('keydown', handleBulkSlotKeydown);
+      dom.bulkSetSlots.addEventListener('click', function (event) {
+        var clear = event.target.closest ? event.target.closest('[data-clear-slot]') : null;
+        if (!clear) return;
+        event.preventDefault();
+        clearBulkSlot(clear.getAttribute('data-clear-slot'));
+      });
+    }
+    if (dom.accountPickerList) {
+      dom.accountPickerList.addEventListener('pointerdown', function (event) {
+        var opt = event.target.closest ? event.target.closest('.account-picker-option') : null;
+        if (!opt) return;
+        event.preventDefault();
+        var idx = Number(opt.getAttribute('data-picker-index'));
+        var picker = state.accountPicker;
+        if (!picker.open) return;
+        var account = picker.results[idx];
+        if (account) selectAccountForSlot(picker.slotKey, account);
+      });
+      dom.accountPickerList.addEventListener('pointermove', function (event) {
+        var opt = event.target.closest ? event.target.closest('.account-picker-option') : null;
+        if (!opt) return;
+        var idx = Number(opt.getAttribute('data-picker-index'));
+        var picker = state.accountPicker;
+        if (!picker.open || idx === picker.activeIndex) return;
+        picker.activeIndex = idx;
+        var options = dom.accountPickerList.querySelectorAll('.account-picker-option');
+        for (var mi = 0; mi < options.length; mi++) {
+          var active = mi === idx;
+          options[mi].classList.toggle('is-active', active);
+          options[mi].setAttribute('aria-selected', active ? 'true' : 'false');
+        }
+        if (picker.input && options[idx]) picker.input.setAttribute('aria-activedescendant', options[idx].id);
+      });
+    }
+    document.addEventListener('pointerdown', function (event) {
+      var picker = state.accountPicker;
+      if (!picker || !picker.open) return;
+      if (dom.accountPickerList && dom.accountPickerList.contains(event.target)) return;
+      if (picker.input && picker.input === event.target) return;
+      closeAccountPicker();
+    });
+    window.addEventListener('resize', function () {
+      if (state.accountPicker && state.accountPicker.open) positionAccountPicker(state.accountPicker.input);
+    });
+    document.addEventListener('scroll', function () {
+      if (state.accountPicker && state.accountPicker.open) positionAccountPicker(state.accountPicker.input);
+    }, true);
+    if (dom.bulkApplyBtn) dom.bulkApplyBtn.addEventListener('click', openBulkConfirmDialog);
+    if (dom.bulkConfirmCancel) {
+      dom.bulkConfirmCancel.addEventListener('click', function () {
+        if (dom.bulkConfirmDialog && dom.bulkConfirmDialog.open) dom.bulkConfirmDialog.close();
+      });
+    }
+    if (dom.bulkConfirmApply) {
+      dom.bulkConfirmApply.addEventListener('click', function () {
+        applyBulkSet();
+      });
+    }
 
     // Drag & drop over the entire upload card.
     var dragDepth = 0;
