@@ -21,11 +21,14 @@
     branchCode: $('branchCode'), eximId: $('eximId'), startingId: $('startingId'), maxJv: $('maxJv'),
     resetConfigBtn: $('resetConfigBtn'), branchCodeError: $('branchCodeError'), eximIdError: $('eximIdError'),
     startingIdError: $('startingIdError'), rootPreview: $('rootPreview'), copyRootBtn: $('copyRootBtn'),
-    newIdentityBtn: $('newIdentityBtn'), identityForm: $('identityForm'), identityCode: $('identityCode'),
-    identityName: $('identityName'), identitySaveBtn: $('identitySaveBtn'), identityCancelBtn: $('identityCancelBtn'),
-    identityError: $('identityError'), identitySelectedMeta: $('identitySelectedMeta'),
+    identityCode: $('identityCode'), identityName: $('identityName'), identityError: $('identityError'),
+    manualConfigOpenBtn: $('manualConfigOpenBtn'), manualConfigDialog: $('manualConfigDialog'),
+    manualConfigForm: $('manualConfigForm'), manualConfigCancelBtn: $('manualConfigCancelBtn'),
+    manualConfigSaveBtn: $('manualConfigSaveBtn'),
+    configSummaryIdentityName: $('summaryIdentityName'), configSummaryIdentityCode: $('summaryIdentityCode'),
+    configSummaryEximId: $('summaryEximId'), configSummaryStartingId: $('summaryStartingId'),
 
-    xmlImportBtn: $('xmlImportBtn'), xmlFileInput: $('xmlFileInput'),
+    xmlImportPanel: $('xmlImportPanel'), xmlImportBtn: $('xmlImportBtn'), xmlFileInput: $('xmlFileInput'),
     xmlImportFeedback: $('xmlImportFeedback'), xmlImportTitle: $('xmlImportTitle'),
     xmlImportPill: $('xmlImportPill'), xmlImportSummary: $('xmlImportSummary'),
     xmlImportErrorList: $('xmlImportErrorList'), xmlImportWarningList: $('xmlImportWarningList'),
@@ -721,16 +724,24 @@
     if (input) input.setAttribute('aria-invalid', message ? 'true' : 'false');
   }
 
-  function updateIdentityMeta() {
-    if (!dom.identitySelectedMeta) return;
+  function getActiveBranch() {
     var branches = (state.settings && state.settings.branches) || [];
-    var code = dom.branchCode ? dom.branchCode.value.trim() : '';
-    var active = branches.filter(function (b) { return b.code === code; })[0];
-    if (!active) {
-      dom.identitySelectedMeta.textContent = '';
-      return;
+    var code = state.settings ? state.settings.branchCode : '';
+    return branches.filter(function (b) { return b.code === code; })[0] || branches[0] || makeDefaultBranch();
+  }
+
+  function renderConfigSummary() {
+    var active = getActiveBranch();
+    var exim = dom.eximId ? dom.eximId.value.trim() : '';
+    var start = dom.startingId ? dom.startingId.value.trim() : '';
+    if (dom.configSummaryIdentityName) {
+      dom.configSummaryIdentityName.textContent = active.name || 'Tanpa nama';
     }
-    dom.identitySelectedMeta.textContent = active.name ? active.name + ' · ' + active.code : 'Kode cabang ' + active.code;
+    if (dom.configSummaryIdentityCode) {
+      dom.configSummaryIdentityCode.textContent = active.code || '—';
+    }
+    if (dom.configSummaryEximId) dom.configSummaryEximId.textContent = exim || '—';
+    if (dom.configSummaryStartingId) dom.configSummaryStartingId.textContent = start || '—';
   }
 
   function populateBranchSelect(preferredCode) {
@@ -751,7 +762,7 @@
     var active = branches.filter(function (b) { return b.code === current; })[0] || branches[0];
     state.settings.branchCode = active.code;
     state.settings.branchName = active.name || '';
-    updateIdentityMeta();
+    renderConfigSummary();
   }
 
   function validateConfig() {
@@ -776,7 +787,7 @@
 
     state.configValid = Object.keys(errors).length === 0;
     dom.rootPreview.textContent = '<NMEXML EximID="' + (exim || '…') + '" BranchCode="' + (branch || '…') + '" ACCOUNTANTCOPYID="">';
-    updateIdentityMeta();
+    renderConfigSummary();
     return state.configValid;
   }
 
@@ -1027,65 +1038,159 @@
     showToast('Maks. JV/File diterapkan: ' + Core.formatInteger(rec.value) + ' JV/file' + (rec.totalJvs > 0 ? ' (' + rec.batches + ' file XML)' : '') + '.');
   }
 
-  function handleBranchSelectChange() {
-    var code = dom.branchCode.value.trim();
-    var branches = (state.settings && state.settings.branches) || [];
-    var active = branches.filter(function (b) { return b.code === code; })[0];
-    if (active) {
-      state.settings.branchCode = active.code;
-      state.settings.branchName = active.name || '';
-      state.settings.defaultBranchId = active.id;
-      persistSettingsSilently(state.settings);
-    }
-    updateIdentityMeta();
-    onConfigChanged();
-  }
+  var manualConfigSnapshot = null;
 
-  function toggleIdentityForm(show) {
-    if (!dom.identityForm) return;
-    var next = show === undefined ? dom.identityForm.hidden : !!show;
-    dom.identityForm.hidden = !next;
-    if (dom.identityError) dom.identityError.hidden = true;
+  function clearManualConfigErrors() {
+    setFieldError(dom.branchCode, dom.branchCodeError, '');
+    setFieldError(dom.eximId, dom.eximIdError, '');
+    setFieldError(dom.startingId, dom.startingIdError, '');
+    if (dom.identityError) {
+      dom.identityError.hidden = true;
+      dom.identityError.textContent = '';
+    }
     if (dom.identityCode) dom.identityCode.removeAttribute('aria-invalid');
-    if (next && dom.identityCode) dom.identityCode.focus();
+    if (dom.identityName) dom.identityName.removeAttribute('aria-invalid');
   }
 
-  function handleIdentityFormSubmit(event) {
-    if (event) event.preventDefault();
-    var code = dom.identityCode ? dom.identityCode.value.trim() : '';
-    var name = dom.identityName ? dom.identityName.value.trim() : '';
-    function showErr(msg) {
-      if (dom.identityError) {
-        dom.identityError.hidden = !msg;
-        dom.identityError.textContent = msg || '';
-      }
-      if (dom.identityCode) dom.identityCode.setAttribute('aria-invalid', msg ? 'true' : 'false');
-    }
-    if (!code) { showErr('BranchCode wajib diisi.'); if (dom.identityCode) dom.identityCode.focus(); return; }
-    if (code.length > 40) { showErr('BranchCode maksimal 40 karakter.'); return; }
-    if (!/^[A-Za-z0-9._-]+$/.test(code)) { showErr('Gunakan huruf, angka, titik, _ atau -.'); return; }
-    if (name.length > 80) { showErr('Nama perusahaan cabang maksimal 80 karakter.'); return; }
-    var branches = state.settings.branches || [];
-    if (branches.some(function (b) { return b.code.toLowerCase() === code.toLowerCase(); })) {
-      showErr('BranchCode sudah ada dalam daftar identitas.');
-      return;
-    }
-    var id = 'br-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7);
-    branches.push({ id: id, code: code, name: name });
-    state.settings.branches = branches;
-    state.settings.branchCode = code;
-    state.settings.branchName = name;
-    state.settings.defaultBranchId = id;
-    state.savedSettings = cloneSettings(state.settings);
-    persistSettingsSilently(state.settings);
-    populateBranchSelect(code);
-    dom.identityForm.hidden = true;
+  function openManualConfigDialog() {
+    if (!dom.manualConfigDialog || state.busy) return;
+    var branch = getActiveBranch();
+    manualConfigSnapshot = {
+      branchCode: branch.code,
+      eximId: dom.eximId ? dom.eximId.value : Core.DEFAULTS.eximId,
+      startingId: dom.startingId ? dom.startingId.value : String(Core.DEFAULTS.startingId)
+    };
+    populateBranchSelect(branch.code);
+    if (dom.branchCode) dom.branchCode.value = branch.code;
+    if (dom.eximId) dom.eximId.value = manualConfigSnapshot.eximId;
+    if (dom.startingId) dom.startingId.value = manualConfigSnapshot.startingId;
     if (dom.identityCode) dom.identityCode.value = '';
     if (dom.identityName) dom.identityName.value = '';
-    showErr('');
+    clearManualConfigErrors();
+    openDialog(dom.manualConfigDialog);
+    if (dom.manualConfigOpenBtn) dom.manualConfigOpenBtn.setAttribute('aria-expanded', 'true');
+    if (dom.branchCode) {
+      try { dom.branchCode.focus(); } catch (error) { /* ignore */ }
+    }
+  }
+
+  function restoreManualConfigSnapshot() {
+    if (!manualConfigSnapshot) return;
+    var snapshot = manualConfigSnapshot;
+    manualConfigSnapshot = null;
+    var branches = (state.settings && state.settings.branches) || [];
+    if (dom.branchCode && branches.some(function (b) { return b.code === snapshot.branchCode; })) {
+      dom.branchCode.value = snapshot.branchCode;
+    }
+    if (dom.eximId) dom.eximId.value = snapshot.eximId;
+    if (dom.startingId) dom.startingId.value = snapshot.startingId;
+    if (dom.identityCode) dom.identityCode.value = '';
+    if (dom.identityName) dom.identityName.value = '';
+    clearManualConfigErrors();
+    validateConfig();
+  }
+
+  async function handleManualConfigSubmit(event) {
+    if (event) event.preventDefault();
+    if (!dom.manualConfigDialog) return;
+    clearManualConfigErrors();
+    var branches = (state.settings.branches || []).slice();
+    var selectedCode = dom.branchCode ? dom.branchCode.value.trim() : '';
+    var newCode = dom.identityCode ? dom.identityCode.value.trim() : '';
+    var newName = dom.identityName ? dom.identityName.value.trim() : '';
+    var errors = {};
+    if (newCode || newName) {
+      if (!newCode) errors.identity = 'BranchCode wajib diisi untuk menambah identitas baru.';
+      else if (newCode.length > 40) errors.identity = 'BranchCode maksimal 40 karakter.';
+      else if (!/^[A-Za-z0-9._-]+$/.test(newCode)) errors.identity = 'Gunakan huruf, angka, titik, _ atau -.';
+      else if (newName.length > 80) errors.identity = 'Nama perusahaan cabang maksimal 80 karakter.';
+      else if (branches.some(function (b) { return b.code.toLowerCase() === newCode.toLowerCase(); })) {
+        errors.identity = 'BranchCode sudah ada dalam daftar identitas.';
+      }
+    }
+    if (!errors.identity) {
+      if (!selectedCode) errors.branch = 'Pilih atau daftarkan identitas Accurate terlebih dahulu.';
+      else if (selectedCode.length > 40) errors.branch = 'Maksimal 40 karakter.';
+      else if (!/^[A-Za-z0-9._-]+$/.test(selectedCode)) errors.branch = 'Gunakan huruf, angka, titik, _ atau -.';
+      else if (!branches.some(function (b) { return b.code === selectedCode; })) errors.branch = 'Pilih identitas yang tersimpan.';
+    }
+    var exim = dom.eximId ? dom.eximId.value.trim() : '';
+    if (!/^\d{1,6}$/.test(exim)) errors.exim = 'Harus angka bulat, maks. 6 digit.';
+    var startRaw = dom.startingId ? dom.startingId.value.trim() : '';
+    var start = Number(startRaw);
+    if (!startRaw || !/^\d+$/.test(startRaw) || !Number.isSafeInteger(start) || start < 1 || start > 900000000) {
+      errors.start = 'Bilangan bulat 1–900.000.000.';
+    }
+    if (errors.identity) {
+      setFieldError(dom.identityCode, dom.identityError, errors.identity);
+      if (dom.identityName) dom.identityName.setAttribute('aria-invalid', 'true');
+    }
+    setFieldError(dom.branchCode, dom.branchCodeError, errors.branch || '');
+    setFieldError(dom.eximId, dom.eximIdError, errors.exim || '');
+    setFieldError(dom.startingId, dom.startingIdError, errors.start || '');
+    if (Object.keys(errors).length) {
+      var focusEl = errors.identity
+        ? (newCode || !dom.identityName ? dom.identityCode : dom.identityName)
+        : errors.branch ? dom.branchCode : errors.exim ? dom.eximId : dom.startingId;
+      if (focusEl) {
+        try { focusEl.focus(); } catch (error) { /* ignore */ }
+      }
+      return;
+    }
+
+    var active;
+    var createdNew = !!newCode;
+    if (createdNew) {
+      active = {
+        id: 'br-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7),
+        code: newCode,
+        name: newName
+      };
+      branches.push(active);
+    } else {
+      active = branches.filter(function (b) { return b.code === selectedCode; })[0];
+    }
+    state.settings.branches = branches;
+    state.settings.branchCode = active.code;
+    state.settings.branchName = active.name || '';
+    state.settings.defaultBranchId = active.id;
+    dom.eximId.value = exim;
+    dom.startingId.value = String(start);
+    state.savedSettings = cloneSettings(state.settings);
+    populateBranchSelect(active.code);
+
+    var persisted = false;
+    var persistError = '';
+    if (dom.manualConfigSaveBtn) dom.manualConfigSaveBtn.disabled = true;
+    if (Storage && Storage.supported()) {
+      try {
+        await Storage.saveSettings(state.settings);
+        persisted = true;
+        state.storageReady = true;
+        state.storageError = '';
+      } catch (err) {
+        persistError = err && err.message ? err.message : String(err);
+        state.storageError = persistError;
+      }
+    } else {
+      persistError = 'IndexedDB tidak tersedia';
+    }
+    if (dom.manualConfigSaveBtn) dom.manualConfigSaveBtn.disabled = false;
+    manualConfigSnapshot = null;
+    if (dom.manualConfigDialog && dom.manualConfigDialog.open) dom.manualConfigDialog.close();
     onConfigChanged();
-    addLog('IDENTITAS', 'Identitas Accurate baru ditambahkan: [' + code + ', ' + (name || '-') + '].', 'ok', { quiet: true });
-    showToast('Identitas ' + code + ' ditambahkan dan dipilih.');
+    if (createdNew) {
+      addLog('IDENTITAS', 'Identitas Accurate baru ditambahkan manual: [' + active.code + ', ' + (active.name || '-') + '].', persisted ? 'ok' : 'warn', { quiet: true });
+    }
+    addLog('KONFIG', 'Parameter global diterapkan manual: BranchCode ' + active.code + ', EximID ' + exim + ', Starting ID ' + Core.formatInteger(start) + '.', 'info', { quiet: true });
+    if (!persisted) {
+      addLog('KONFIG', 'Pengaturan tidak dapat disimpan ke IndexedDB (' + persistError + '); parameter tetap diterapkan pada sesi ini.', 'warn', { quiet: true });
+    }
+    if (createdNew) {
+      showToast('Identitas ' + active.code + ' ditambahkan' + (persisted ? ' dan disimpan.' : ' untuk sesi ini.'));
+    } else {
+      showToast('Parameter global diterapkan: ' + active.code + ' · EximID ' + exim + ' · Starting ID ' + Core.formatInteger(start) + '.');
+    }
   }
 
   function resetConfig() {
@@ -4212,8 +4317,8 @@
     var controls = [dom.branchCode, dom.eximId, dom.startingId, dom.maxJv, dom.resetConfigBtn,
       dom.downloadTemplateBtn, dom.loadDemoBtn, dom.replaceFileBtn, dom.removeFileBtn, dom.fileInput,
       dom.validateBtn, dom.directAddRowBtn, dom.directSampleBtn, dom.directClearBtn,
-      dom.newIdentityBtn, dom.identityCode, dom.identityName, dom.identitySaveBtn, dom.identityCancelBtn,
-      dom.sourceExcelTab, dom.sourceDirectTab,
+      dom.identityCode, dom.identityName, dom.manualConfigOpenBtn, dom.manualConfigSaveBtn, dom.manualConfigCancelBtn,
+      dom.xmlImportBtn, dom.sourceExcelTab, dom.sourceDirectTab,
       dom.accountSourceSelect, dom.accountUploadBtn, dom.accountBalanceBtn, dom.downloadAccountReportBtn,
       dom.bulkSetOpenBtn, dom.bulkDebitInput, dom.bulkCreditInput, dom.bulkDebitDec, dom.bulkDebitInc,
       dom.bulkCreditDec, dom.bulkCreditInc];
@@ -4234,6 +4339,10 @@
     dom.dropzone.classList.toggle('is-disabled', busy);
     dom.dropzone.setAttribute('aria-disabled', busy ? 'true' : 'false');
     dom.dropzone.tabIndex = busy ? -1 : 0;
+    if (dom.xmlImportPanel) {
+      dom.xmlImportPanel.setAttribute('aria-disabled', busy ? 'true' : 'false');
+      dom.xmlImportPanel.tabIndex = busy ? -1 : 0;
+    }
     if (dom.cancelBtn) {
       dom.cancelBtn.hidden = !busy;
       dom.cancelBtn.disabled = false;
@@ -6395,7 +6504,6 @@
       state.settings.branchCode = currentBranch.code;
       state.settings.branchName = currentBranch.name || '';
       validateConfig();
-      updateIdentityMeta();
       updatePlan();
       updateGenerateState();
     }
@@ -9723,9 +9831,51 @@
       closeResetConfirm();
     });
 
-    // Config inputs + identity form.
-    if (dom.xmlImportBtn && dom.xmlFileInput) {
-      dom.xmlImportBtn.addEventListener('click', function () { dom.xmlFileInput.click(); });
+    // XML import panel: klik, keyboard, dan drag-and-drop.
+    if (dom.xmlImportPanel && dom.xmlImportBtn && dom.xmlFileInput) {
+      dom.xmlImportBtn.addEventListener('click', function (event) {
+        event.stopPropagation();
+        if (!state.busy) dom.xmlFileInput.click();
+      });
+      dom.xmlImportPanel.addEventListener('click', function (event) {
+        if (state.busy) return;
+        if (event.target && event.target.closest && event.target.closest('button, #xmlImportFeedback')) return;
+        dom.xmlFileInput.click();
+      });
+      dom.xmlImportPanel.addEventListener('keydown', function (event) {
+        if (event.target !== dom.xmlImportPanel) return;
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+        if (!state.busy) dom.xmlFileInput.click();
+      });
+      var xmlDragDepth = 0;
+      dom.xmlImportPanel.addEventListener('dragenter', function (event) {
+        if (!hasFiles(event) || state.busy) return;
+        event.preventDefault();
+        xmlDragDepth++;
+        dom.xmlImportPanel.classList.add('is-dragover');
+      });
+      dom.xmlImportPanel.addEventListener('dragover', function (event) {
+        if (!hasFiles(event) || state.busy) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'copy';
+      });
+      dom.xmlImportPanel.addEventListener('dragleave', function (event) {
+        if (!hasFiles(event) || state.busy) return;
+        xmlDragDepth = Math.max(0, xmlDragDepth - 1);
+        if (xmlDragDepth === 0 || !dom.xmlImportPanel.contains(event.relatedTarget)) {
+          xmlDragDepth = 0;
+          dom.xmlImportPanel.classList.remove('is-dragover');
+        }
+      });
+      dom.xmlImportPanel.addEventListener('drop', function (event) {
+        if (!hasFiles(event) || state.busy) return;
+        event.preventDefault();
+        xmlDragDepth = 0;
+        dom.xmlImportPanel.classList.remove('is-dragover');
+        var dropped = event.dataTransfer.files && event.dataTransfer.files[0];
+        if (dropped) handleXmlImportFile(dropped);
+      });
       dom.xmlFileInput.addEventListener('change', function () {
         var file = dom.xmlFileInput.files && dom.xmlFileInput.files[0];
         if (file) handleXmlImportFile(file);
@@ -9733,24 +9883,50 @@
     }
     if (dom.copyRootBtn) dom.copyRootBtn.addEventListener('click', copyRootTag);
     if (dom.maxJvRecommendation) dom.maxJvRecommendation.addEventListener('click', applyMaxJvRecommendation);
-    if (dom.branchCode) dom.branchCode.addEventListener('change', handleBranchSelectChange);
-    [dom.eximId, dom.startingId, dom.maxJv].forEach(function (input) {
-      input.addEventListener('input', onConfigChanged);
-      input.addEventListener('change', onConfigChanged);
+    if (dom.maxJv) {
+      dom.maxJv.addEventListener('input', onConfigChanged);
+      dom.maxJv.addEventListener('change', onConfigChanged);
+    }
+    if (dom.branchCode) {
+      dom.branchCode.addEventListener('change', function () {
+        setFieldError(dom.branchCode, dom.branchCodeError, '');
+      });
+    }
+    [dom.eximId, dom.startingId].forEach(function (input) {
+      if (!input) return;
+      input.addEventListener('input', function () {
+        if (input === dom.eximId) setFieldError(dom.eximId, dom.eximIdError, '');
+        else setFieldError(dom.startingId, dom.startingIdError, '');
+      });
     });
-    dom.resetConfigBtn.addEventListener('click', resetConfig);
-    if (dom.newIdentityBtn) dom.newIdentityBtn.addEventListener('click', function () { toggleIdentityForm(); });
-    if (dom.identityCancelBtn) dom.identityCancelBtn.addEventListener('click', function () { toggleIdentityForm(false); });
-    if (dom.identityForm) dom.identityForm.addEventListener('submit', handleIdentityFormSubmit);
     if (dom.identityCode) {
       dom.identityCode.addEventListener('input', function () {
         dom.identityCode.removeAttribute('aria-invalid');
-        if (dom.identityError) dom.identityError.hidden = true;
+        if (dom.identityError) {
+          dom.identityError.hidden = true;
+          dom.identityError.textContent = '';
+        }
       });
     }
     if (dom.identityName) {
-      dom.identityName.addEventListener('input', function () { if (dom.identityError) dom.identityError.hidden = true; });
+      dom.identityName.addEventListener('input', function () {
+        dom.identityName.removeAttribute('aria-invalid');
+        if (dom.identityError) {
+          dom.identityError.hidden = true;
+          dom.identityError.textContent = '';
+        }
+      });
     }
+    if (dom.manualConfigOpenBtn) dom.manualConfigOpenBtn.addEventListener('click', openManualConfigDialog);
+    if (dom.manualConfigForm) dom.manualConfigForm.addEventListener('submit', handleManualConfigSubmit);
+    if (dom.manualConfigDialog) {
+      dom.manualConfigDialog.addEventListener('close', function () {
+        restoreManualConfigSnapshot();
+        if (dom.manualConfigOpenBtn) dom.manualConfigOpenBtn.setAttribute('aria-expanded', 'false');
+        if (dom.manualConfigSaveBtn) dom.manualConfigSaveBtn.disabled = false;
+      });
+    }
+    dom.resetConfigBtn.addEventListener('click', resetConfig);
 
     // Source tabs.
     if (dom.sourceExcelTab) dom.sourceExcelTab.addEventListener('click', function () { setSource('excel'); });
