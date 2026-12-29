@@ -282,14 +282,14 @@
               </div>
 
               <div class="source-pane" id="sourceExcelPane" role="tabpanel" aria-labelledby="sourceExcelTab">
-                <div class="dropzone" id="dropzone" role="button" tabindex="0" aria-label="Pilih atau tarik file Excel template .xlsx ke area ini">
-                  <input type="file" id="fileInput" accept=".xlsx" hidden>
+                <div class="dropzone" id="dropzone" role="button" tabindex="0" aria-label="Pilih atau tarik satu atau beberapa file Excel template .xlsx ke area ini">
+                  <input type="file" id="fileInput" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" multiple hidden>
                   <div class="dropzone__icon" aria-hidden="true"><svg class="icon"><use href="#i-upload"/></svg></div>
                   <div class="dropzone__copy">
-                    <p class="dropzone__title">Tarik file <strong>.xlsx</strong> di sini, atau <span>pilih file</span></p>
-                    <p class="dropzone__hint">Hanya file Excel hasil template resmi (sheet JURNAL) · data tidak diunggah</p>
+                    <p class="dropzone__title">Tarik satu atau beberapa file <strong>.xlsx</strong> di sini, atau <span>pilih file</span></p>
+                    <p class="dropzone__hint">Bisa menambah file secara bertahap · total unggahan maks. 100 MB (file tertua dipangkas otomatis) · data tidak diunggah</p>
                   </div>
-                  <span class="dropzone__badge">XLSX only</span>
+                  <span class="dropzone__badge">XLSX · Multi</span>
                 </div>
 
                 <div class="template-tips">
@@ -305,9 +305,21 @@
                   </div>
                   <span class="pill pill--muted" id="fileStatus"><span class="spinner" aria-hidden="true"></span>Membaca…</span>
                   <div class="file-card__actions">
-                    <button class="btn btn--secondary btn--sm" id="replaceFileBtn" type="button">Ganti file</button>
+                    <button class="btn btn--secondary btn--sm" id="replaceFileBtn" type="button">Tambah file</button>
                     <button class="icon-btn" id="removeFileBtn" type="button" aria-label="Hapus file dari sesi" title="Hapus file"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
                   </div>
+                </div>
+
+                <div class="file-list-panel" id="fileListPanel" hidden>
+                  <div class="file-list-head">
+                    <div>
+                      <strong>File dalam sesi kerja</strong>
+                      <span id="fileListMeta">Belum ada file</span>
+                    </div>
+                    <span class="pill pill--muted pill--xs" id="uploadLimitPill">0 / 100 MB</span>
+                  </div>
+                  <div class="file-list" id="fileList" role="list" aria-label="Daftar file Excel yang diunggah"></div>
+                  <p class="file-list-hint">Setiap file memiliki definisi akun dan hasil verifikasi sendiri. Menghapus satu file tidak memengaruhi file lain.</p>
                 </div>
 
                 <div class="inline-alert inline-alert--danger" id="fatalAlert" role="alert" hidden>
@@ -364,6 +376,14 @@
                 <p class="direct-foot" id="directFoot">0 baris siap. Tip: tempel data TSV dari Excel langsung ke sel tabel, lalu tekan Pakai Data.</p>
               </div>
 
+              <div class="definition-file-panel" id="definitionFilePanel" hidden>
+                <div class="definition-file-panel__copy">
+                  <label for="definitionFileSelect">File aktif untuk Definisi Nama &amp; Nomor Akun</label>
+                  <span id="definitionFileHint">Pilih file yang ingin didefinisikan. Perubahan tiap file disimpan terpisah.</span>
+                </div>
+                <select class="input input--sm" id="definitionFileSelect" aria-label="Pilih file yang sedang didefinisikan"></select>
+              </div>
+
               <div class="apply-bar" id="applyBar">
                 <div class="apply-bar__info">
                   <span class="pill pill--muted" id="applyStatusPill">Belum ada data</span>
@@ -392,6 +412,11 @@
               </div>
             </div>
             <div class="card__body">
+              <div class="definition-file-inline" id="definitionFileInline" hidden>
+                <label for="definitionFileSelectCard"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-sheet"/></svg><span>File yang sedang didefinisikan</span></label>
+                <select class="input input--sm" id="definitionFileSelectCard" aria-label="Pindah file untuk definisi akun"></select>
+                <span class="pill pill--muted pill--xs" id="definitionFileInlineStatus">—</span>
+              </div>
               <div class="account-toolbar">
                 <div class="account-source">
                   <span class="account-source__icon" aria-hidden="true"><svg class="icon"><use href="#i-book"/></svg></span>
@@ -659,6 +684,27 @@
               </div>
               <code class="export-plan__id" id="exportPlanId" hidden>ID 1 – 7</code>
             </div>
+
+            <fieldset class="export-mode" id="exportModePanel" hidden>
+              <legend>Mode ekspor untuk beberapa file</legend>
+              <div class="export-mode__options">
+                <label class="export-mode__option">
+                  <input type="radio" name="exportMode" value="separate" checked>
+                  <span class="export-mode__card">
+                    <strong>XML Terpisah</strong>
+                    <small>Satu sub ZIP per file sumber, masing-masing berisi file XML batch-nya.</small>
+                  </span>
+                </label>
+                <label class="export-mode__option">
+                  <input type="radio" name="exportMode" value="combined">
+                  <span class="export-mode__card">
+                    <strong>XML Disatukan</strong>
+                    <small>Semua file XML diletakkan langsung di dalam satu folder ZIP utama.</small>
+                  </span>
+                </label>
+              </div>
+              <p class="export-mode__hint" id="exportModeHint">Mode terpisah: ZIP utama berisi sub ZIP bernama sesuai file sumber yang dinormalisasi.</p>
+            </fieldset>
 
             <div class="export-actions">
               <button class="btn btn--primary btn--lg btn--progress" id="generateBtn" type="button" disabled>
@@ -1186,7 +1232,7 @@
       </div>
       <div class="table-scroll error-table-wrap">
         <table class="data-table error-table">
-          <thead><tr><th>Baris</th><th>Voucher No.</th><th>Kolom</th><th>Sel</th><th>Masalah</th></tr></thead>
+          <thead><tr><th>File</th><th>Lokasi</th><th>Voucher No.</th><th>Kolom</th><th>Masalah &amp; saran</th></tr></thead>
           <tbody id="errorTableBody"></tbody>
         </table>
       </div>
@@ -1448,6 +1494,22 @@
       <button class="icon-btn" type="button" data-close-dialog aria-label="Tutup bulk set" title="Tutup bulk set"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
     </div>
     <div class="modal__body bulk-set-dialog__body" id="bulkSetBody">
+      <div class="bulk-scope" id="bulkScopePanel">
+        <div class="bulk-scope__head">
+          <div>
+            <strong>Cakupan file Bulk Insert</strong>
+            <span>Pilih file yang akan terdampak. Default hanya file aktif agar file lain tidak berubah tanpa disengaja.</span>
+          </div>
+          <span class="pill pill--muted pill--xs" id="bulkScopeModePill">File spesifik</span>
+        </div>
+        <div class="segmented bulk-scope__modes" role="radiogroup" aria-label="Cakupan file Bulk Insert">
+          <label><input type="radio" name="bulkScopeMode" value="specific" checked><span>File spesifik</span></label>
+          <label><input type="radio" name="bulkScopeMode" value="selected"><span>Beberapa file</span></label>
+          <label><input type="radio" name="bulkScopeMode" value="all"><span>Semua file</span></label>
+        </div>
+        <div class="bulk-scope__files" id="bulkScopeFileList" hidden></div>
+        <div class="bulk-scope__summary" id="bulkScopeSummary" role="status" aria-live="polite">Target: —</div>
+      </div>
       <div class="bulk-composition">
         <div class="bulk-composition__intro">
           <strong>Komposisi baris transaksi</strong>
@@ -1528,10 +1590,11 @@
     </div>
     <div class="modal__body bulk-confirm">
       <p class="bulk-confirm__lead">Komposisi <strong id="bulkConfirmComposition">—</strong> akan diterapkan ke <strong id="bulkConfirmCount">0</strong> transaksi seimbang (<span id="bulkConfirmRows">0</span> baris akun). Periksa kembali pemetaan akun berikut:</p>
+      <div class="bulk-confirm__files" id="bulkConfirmFiles"></div>
       <dl class="bulk-confirm__mapping" id="bulkConfirmMapping"></dl>
       <div class="bulk-confirm__warning">
         <svg class="icon icon--sm" aria-hidden="true"><use href="#i-alert-triangle"/></svg>
-        <span>Nama Akun pada seluruh transaksi dengan komposisi dan pola baris identik akan ditimpa secara atomik.</span>
+        <span>Nama Akun pada seluruh transaksi dengan komposisi dan pola baris identik dalam cakupan file terpilih akan ditimpa secara atomik.</span>
       </div>
     </div>
     <div class="modal__foot">

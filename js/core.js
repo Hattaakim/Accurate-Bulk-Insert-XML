@@ -483,6 +483,25 @@
     };
   }
 
+  function errorSuggestion(field, message) {
+    var text = String(message || '');
+    if (field === 'JV_NUMBER') return 'Isi Voucher No. di sel kolom A dan pastikan panjangnya maksimal 200 karakter tanpa karakter kontrol.';
+    if (field === 'TRANS_DATE') {
+      if (/berbeda/i.test(text)) return 'Samakan Date untuk semua baris dengan Voucher No. yang sama.';
+      return 'Gunakan format tanggal YYYY-MM-DD (contoh 2026-12-31) atau serial date Excel yang valid.';
+    }
+    if (field === 'TRANS_DESCRIPTION') return 'Isi Description di kolom C dan samakan untuk semua baris dengan Voucher No. yang sama.';
+    if (field === 'GL_ACCOUNT') return 'Pilih Nama Akun yang terdaftar pada daftar akun aktif di tabel Definisi Nama & Nomor Akun.';
+    if (field === 'DEBIT' || field === 'CREDIT' || field === 'DEBIT/CREDIT') return 'Isi tepat satu sisi (DEBIT atau CREDIT) dengan angka lebih dari 0 dan maksimal 2 desimal.';
+    if (field === 'VENDOR_NO') return 'Periksa VENDOR_NO: maksimal 100 karakter tanpa karakter kontrol XML.';
+    if (field === 'CUSTOMER_NO') return 'Periksa CUSTOMER_NO: maksimal 100 karakter tanpa karakter kontrol XML.';
+    if (field === 'LINE_DESCRIPTION') return 'Periksa Memo: maksimal 500 karakter tanpa karakter kontrol XML.';
+    if (field === 'CURRENCY') return 'Gunakan kode mata uang 3 huruf kapital (contoh IDR atau USD) atau kosongkan sel.';
+    if (field === 'RATE') return 'Isi Nilai Tukar dengan angka positif, atau kosongkan bila kurs 1.';
+    if (field === 'JV') return 'Lengkapi minimal 1 baris debit dan 1 baris kredit dengan total yang seimbang untuk Voucher No. ini.';
+    return 'Periksa kembali baris dan kolom terkait, lalu verifikasi ulang.';
+  }
+
   function recordError(ds, group, row, jv, field, message, rows) {
     ds.errorCount++;
     if (ds.errors.length < ds.errorLimit) {
@@ -496,7 +515,8 @@
         field: field,
         columns: columns.slice(),
         cell: cell,
-        message: message
+        message: message,
+        hint: errorSuggestion(field, message)
       });
     }
     if (group) group.err = true;
@@ -2323,6 +2343,70 @@
     return { accounts: out, groups: grouped, totals: totals, unmatched: unmatched };
   }
 
+  /**
+   * Normalize a source workbook filename into a safe ZIP base name.
+   * Rules: strip extension, replace unsafe filename characters, trim
+   * surrounding spaces/dots/underscores. Internal underscores and hyphens are
+   * preserved (template2_one.xlsx -> template2_one, tplt1_.xlsx -> tplt1).
+   */
+  function sanitizeOutputBaseName(name, fallback) {
+    var raw = String(name == null ? '' : name).trim();
+    raw = raw.replace(/\.(xlsx|xlsm|xls|csv|tsv|txt)$/i, '');
+    raw = raw.replace(/[\\/:*?"<>|\u0000-\u001F]+/g, '_');
+    raw = raw.replace(/\s+/g, ' ').replace(/^[\s._-]+|[\s._-]+$/g, '');
+    if (!raw) raw = String(fallback || 'file');
+    if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(raw)) raw = '_' + raw;
+    return raw.slice(0, 120) || 'file';
+  }
+
+  /**
+   * Build collision-free output base names for a list of workbooks. Duplicate
+   * names (including names that collide after normalization) receive _2, _3…
+   */
+  function buildUniqueOutputBaseNames(names, fallback) {
+    var used = {};
+    var out = [];
+    for (var i = 0; i < (names || []).length; i++) {
+      var base = sanitizeOutputBaseName(names[i], fallback);
+      var candidate = base;
+      var n = 2;
+      while (used[candidate.toLowerCase()]) {
+        candidate = base + '_' + n;
+        n++;
+      }
+      used[candidate.toLowerCase()] = true;
+      out.push(candidate);
+    }
+    return out;
+  }
+
+  /** Combine per-file verification summaries into one aggregate summary. */
+  function combineVerificationSummaries(list) {
+    var out = {
+      totalRows: 0, skippedRows: 0, totalJvs: 0, validJvs: 0, invalidJvs: 0,
+      errorCount: 0, errorStored: 0, errorsTruncated: false,
+      totalDebit: 0, totalCredit: 0, totalDiff: 0, fileCount: 0
+    };
+    var items = Array.isArray(list) ? list : [];
+    for (var i = 0; i < items.length; i++) {
+      var s = items[i];
+      if (!s) continue;
+      out.fileCount++;
+      out.totalRows += Number(s.totalRows) || 0;
+      out.skippedRows += Number(s.skippedRows) || 0;
+      out.totalJvs += Number(s.totalJvs) || 0;
+      out.validJvs += Number(s.validJvs) || 0;
+      out.invalidJvs += Number(s.invalidJvs) || 0;
+      out.errorCount += Number(s.errorCount) || 0;
+      out.errorStored += Number(s.errorStored) || 0;
+      out.errorsTruncated = out.errorsTruncated || !!s.errorsTruncated;
+      out.totalDebit += Number(s.totalDebit) || 0;
+      out.totalCredit += Number(s.totalCredit) || 0;
+    }
+    out.totalDiff = out.totalDebit - out.totalCredit;
+    return out;
+  }
+
   return {
     COLUMNS: COLUMNS,
     TEMPLATE_COLUMNS: TEMPLATE_COLUMNS,
@@ -2385,6 +2469,10 @@
     computeDefinitionTotals: computeDefinitionTotals,
     resolveAccountLevel: resolveAccountLevel,
     computeAccountBalances: computeAccountBalances,
-    formatSignedMoneyIdr: formatSignedMoneyIdr
+    formatSignedMoneyIdr: formatSignedMoneyIdr,
+    errorSuggestion: errorSuggestion,
+    sanitizeOutputBaseName: sanitizeOutputBaseName,
+    buildUniqueOutputBaseNames: buildUniqueOutputBaseNames,
+    combineVerificationSummaries: combineVerificationSummaries
   };
 });

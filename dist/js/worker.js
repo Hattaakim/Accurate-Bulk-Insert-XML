@@ -11,10 +11,15 @@ importScripts('../vendor/xlsx.full.min.js', './core.js');
 
 var Core = self.AccurateCore;
 var encoder = new TextEncoder();
-var dataset = null;
-var pendingFile = null;
-var sourceMeta = null;
+var datasets = {};
+var pendingFiles = {};
+var lastDatasetKey = null;
 var cancelRequested = false;
+
+function fileKeyOf(msg, fallback) {
+  if (msg && msg.fileId !== undefined && msg.fileId !== null && String(msg.fileId) !== '') return String(msg.fileId);
+  return fallback || '__legacy__';
+}
 
 function cancelledError() {
   var error = new Error('Proses dibatalkan oleh pengguna.');
@@ -73,10 +78,11 @@ function progress(stage, percent, label, log) {
   post(msg);
 }
 
-function validationProgress(runId, percent, label) {
+function validationProgress(runId, percent, label, fileId) {
   post({
     type: 'validationProgress',
     runId: runId,
+    fileId: fileId || null,
     percent: Math.max(0, Math.min(100, percent)),
     label: label || 'Memverifikasi data…'
   });
@@ -319,14 +325,12 @@ async function parseTemplateWorkbook(bytes, meta) {
 
 async function handleParseFile(msg) {
   cancelRequested = false;
-  dataset = null;
-  pendingFile = null;
-  sourceMeta = null;
+  var key = fileKeyOf(msg);
   var file = msg.file;
   if (!file) throw templateError('File tidak ditemukan.', { stage: 'read-file' });
   var name = file.name || 'data.xlsx';
   var size = file.size;
-  if (size === 0) throw templateError('File kosong (0 byte).', { fileName: name, size: size, stage: 'read-file' });
+  if (size === 0) throw templateError('File kosong (0 byte). Pastikan file berisi data jurnal lalu unggah kembali.', { fileName: name, size: size, stage: 'read-file' });
 
   if (!/\.xlsx$/i.test(name)) {
     throw templateError('Hanya file Excel template (.xlsx) yang dapat diunggah. Unduh template AkuratXML, isi sheet JURNAL, lalu unggah kembali file .xlsx tersebut.', {
@@ -334,9 +338,9 @@ async function handleParseFile(msg) {
     });
   }
 
-  progress('read', 0, 'Membaca file...', log('BACA', 'Membaca "' + name + '" (' + formatBytes(size) + ')...', 'info'));
+  progress('read', 0, 'Membaca ' + name + '...', log('BACA', 'Membaca "' + name + '" (' + formatBytes(size) + ')...', 'info'));
   var bytes = await readFileBytes(file, function (fraction) {
-    progress('read', Math.max(0.5, fraction * 11), 'Membaca file ' + Math.round(fraction * 100) + '%...');
+    progress('read', Math.max(0.5, fraction * 11), 'Membaca ' + name + ' ' + Math.round(fraction * 100) + '%...');
   });
   if (cancelRequested) throw cancelledError();
   if (bytes.length < 4 || bytes[0] !== 0x50 || bytes[1] !== 0x4B) {
@@ -344,7 +348,7 @@ async function handleParseFile(msg) {
       fileName: name, size: size, stage: 'check-signature', signature: Array.prototype.slice.call(bytes.slice(0, 4))
     });
   }
-  progress('read', 12, 'File selesai dibaca.', log('BACA', 'File selesai dibaca (' + formatBytes(size) + ').', 'info'));
+  progress('read', 12, 'File selesai dibaca.', log('BACA', 'File "' + name + '" selesai dibaca (' + formatBytes(size) + ').', 'info'));
 
   var meta = { name: name, size: size, type: 'excel', sheetName: 'JURNAL' };
   var staged;
@@ -357,25 +361,24 @@ async function handleParseFile(msg) {
     throw error;
   }
   if (cancelRequested) throw cancelledError();
-  pendingFile = staged;
-  sourceMeta = meta;
+  pendingFiles[key] = staged;
+  delete datasets[key];
   post({
     type: 'staged',
+    fileId: key,
     meta: meta,
     rowCount: staged.rows.length,
     skippedRows: staged.skippedRows
   });
 }
 
-async function handleLoadDemo() {
+async function handleLoadDemo(msg) {
   cancelRequested = false;
-  dataset = null;
-  pendingFile = null;
-  sourceMeta = null;
+  var key = fileKeyOf(msg, '__demo__');
   var meta = { name: 'Contoh data AkuratXML', size: 0, type: 'demo', sheetName: 'Contoh' };
   var rowNumbers = [];
   for (var i = 0; i < DEMO_ROWS.length; i++) rowNumbers.push(i + 2);
-  pendingFile = {
+  pendingFiles[key] = {
     rows: DEMO_ROWS.map(function (row) { return row.slice(); }),
     rowNumbers: rowNumbers,
     skippedRows: 0,
@@ -383,18 +386,21 @@ async function handleLoadDemo() {
     sheetName: 'Contoh',
     meta: meta
   };
-  sourceMeta = meta;
+  delete datasets[key];
   progress('parse', 30, 'Data contoh siap diverifikasi.', log('DEMO', 'Data contoh dimuat: 7 JV / 15 baris. Tekan "Verifikasi Data" untuk memeriksa.', 'info'));
-  post({ type: 'staged', meta: meta, rowCount: DEMO_ROWS.length, skippedRows: 0 });
+  post({ type: 'staged', fileId: key, meta: meta, rowCount: DEMO_ROWS.length, skippedRows: 0 });
 }
 
 function handleGetStagedRows(msg) {
+  var key = fileKeyOf(msg);
+  var pendingFile = pendingFiles[key] || null;
   var payload = {
     type: 'stagedRows',
     reqId: msg.reqId,
+    fileId: msg.fileId || null,
     rows: null,
     rowNumbers: [],
-    meta: sourceMeta || (pendingFile && pendingFile.meta) || null,
+    meta: (pendingFile && pendingFile.meta) || null,
     date1904: false,
     skippedRows: 0,
     sheetName: ''
@@ -405,12 +411,14 @@ function handleGetStagedRows(msg) {
     payload.date1904 = !!pendingFile.date1904;
     payload.skippedRows = pendingFile.skippedRows || 0;
     payload.sheetName = pendingFile.sheetName || '';
-    payload.meta = pendingFile.meta || sourceMeta || null;
+    payload.meta = pendingFile.meta || null;
   }
   post(payload);
 }
 
 function handleApplyStagedAccounts(msg) {
+  var key = fileKeyOf(msg);
+  var pendingFile = pendingFiles[key];
   if (!pendingFile || !pendingFile.rows) return;
   var mapping = Array.isArray(msg.mapping) ? msg.mapping : [];
   var byRow = {};
@@ -430,11 +438,11 @@ function handleApplyStagedAccounts(msg) {
 /* ------------------------------------------------------------------ */
 /* Validation (runs only after the user presses "Verifikasi Data")       */
 /* ------------------------------------------------------------------ */
-async function validateRows(rows, rowNumbers, meta, date1904, runId, accounts) {
+async function validateRows(rows, rowNumbers, meta, date1904, runId, accounts, fileKey) {
   cancelRequested = false;
   if (!rows || !rows.length) throw new Error('Belum ada data untuk diverifikasi.');
   var startedAt = Date.now();
-  validationProgress(runId, 4, 'Menyiapkan pemeriksaan...');
+  validationProgress(runId, 4, 'Menyiapkan pemeriksaan...', fileKey);
   var ds = Core.createDataset({ date1904: !!date1904, accounts: accounts });
   var span = rows.length;
   var step = Math.max(1, Math.floor(span / 80));
@@ -445,7 +453,7 @@ async function validateRows(rows, rowNumbers, meta, date1904, runId, accounts) {
     Core.addRow(ds, rows[i], rowNumbers && rowNumbers[i] ? rowNumbers[i] : i + 1);
     var processed = i + 1;
     if (processed % step === 0 || processed === span) {
-      validationProgress(runId, 4 + (processed / span) * 88, 'Memeriksa baris ' + Core.formatInteger(processed) + ' / ' + Core.formatInteger(span) + '...');
+      validationProgress(runId, 4 + (processed / span) * 88, 'Memeriksa ' + (meta && meta.name ? meta.name + ' · ' : '') + 'baris ' + Core.formatInteger(processed) + ' / ' + Core.formatInteger(span) + '...', fileKey);
     }
     if (processed % 4000 === 0 && Date.now() - lastYield > 30) {
       await yieldToEventLoop();
@@ -456,14 +464,14 @@ async function validateRows(rows, rowNumbers, meta, date1904, runId, accounts) {
 
   if (ds.totalRows === 0) throw new Error('Tidak ada baris berisi data yang dapat diverifikasi. Isi minimal satu baris jurnal.');
 
-  validationProgress(runId, 96, 'Memeriksa keseimbangan debit–kredit...');
+  validationProgress(runId, 96, 'Memeriksa keseimbangan debit–kredit...', fileKey);
   var summary = Core.finalizeDataset(ds);
   summary.source = meta || { name: 'Input langsung', type: 'direct', size: 0, sheetName: '' };
   summary.date1904 = ds.date1904;
   summary.previewTotal = ds.allRows.length;
 
-  dataset = ds;
-  sourceMeta = summary.source;
+  datasets[fileKey] = ds;
+  lastDatasetKey = fileKey;
 
   var elapsed = ((Date.now() - startedAt) / 1000).toFixed(2).replace('.', ',');
   var tone = summary.errorCount === 0 ? 'ok' : (summary.validJvs > 0 ? 'warn' : 'error');
@@ -471,27 +479,41 @@ async function validateRows(rows, rowNumbers, meta, date1904, runId, accounts) {
     (summary.errorCount === 0
       ? 'semua JV seimbang dan valid.'
       : Core.formatInteger(summary.errorCount) + ' error ditemukan' + (summary.validJvs > 0 ? ' (' + Core.formatInteger(summary.validJvs) + ' JV tetap valid).' : '.'));
-  validationProgress(runId, 100, 'Verifikasi selesai.');
+  validationProgress(runId, 100, 'Verifikasi selesai.', fileKey);
   post({
     type: 'validated',
     runId: runId,
+    fileId: fileKey,
     summary: summary,
     previewRows: ds.sampleRows,
     errors: ds.errors,
-    log: log('VERIFIKASI', message + ' (' + elapsed + ' dtk)', tone)
+    log: log('VERIFIKASI', (meta && meta.name ? '"' + meta.name + '" · ' : '') + message + ' (' + elapsed + ' dtk)', tone)
   });
 }
 
 async function handleValidateFile(msg) {
+  var key = fileKeyOf(msg);
+  var pendingFile = pendingFiles[key];
   if (!pendingFile) throw new Error('File belum siap diverifikasi. Unggah ulang file template.');
-  return validateRows(pendingFile.rows, pendingFile.rowNumbers, pendingFile.meta, pendingFile.date1904, msg.runId, msg.accounts);
+  return validateRows(pendingFile.rows, pendingFile.rowNumbers, pendingFile.meta, pendingFile.date1904, msg.runId, msg.accounts, key);
 }
 
 async function handleValidateDirect(msg) {
   var rows = msg.rows || [];
   var rowNumbers = msg.rowNumbers || [];
   var meta = msg.meta || { name: 'Input langsung', type: 'direct', size: 0, sheetName: '' };
-  return validateRows(rows, rowNumbers, meta, false, msg.runId, msg.accounts);
+  var key = msg.fileId || '__direct__';
+  return validateRows(rows, rowNumbers, meta, false, msg.runId, msg.accounts, key);
+}
+
+function pickDataset(msg, fallbackKey) {
+  if (msg && msg.fileId !== undefined && msg.fileId !== null && String(msg.fileId) !== '') {
+    return datasets[String(msg.fileId)] || null;
+  }
+  if (datasets[fallbackKey]) return datasets[fallbackKey];
+  if (lastDatasetKey && datasets[lastDatasetKey]) return datasets[lastDatasetKey];
+  var keys = Object.keys(datasets);
+  return keys.length ? datasets[keys[keys.length - 1]] : null;
 }
 
 function handlePreview(msg) {
@@ -500,9 +522,10 @@ function handlePreview(msg) {
   var jvs = [];
   var total = 0;
   var offset = Number(msg.offset) || 0;
-  if (dataset) {
+  var ds = pickDataset(msg, '__direct__');
+  if (ds) {
     try {
-      var slice = Core.buildPreviewXmlSlice(dataset, msg.config, offset, msg.limit);
+      var slice = Core.buildPreviewXmlSlice(ds, msg.config, offset, msg.limit);
       header = slice.header;
       footer = slice.footer;
       jvs = slice.jvs;
@@ -518,6 +541,7 @@ function handlePreview(msg) {
   post({
     type: 'preview',
     reqId: msg.reqId,
+    fileId: msg.fileId || null,
     offset: offset,
     total: total,
     header: header,
@@ -527,9 +551,10 @@ function handlePreview(msg) {
 }
 
 function handlePreviewRows(msg) {
-  var total = dataset && dataset.allRows ? dataset.allRows.length : 0;
-  var rows = dataset ? Core.previewRowsSlice(dataset, msg.offset, msg.limit) : [];
-  post({ type: 'previewRows', reqId: msg.reqId, offset: Number(msg.offset) || 0, rows: rows, total: total });
+  var ds = pickDataset(msg, '__direct__');
+  var total = ds && ds.allRows ? ds.allRows.length : 0;
+  var rows = ds ? Core.previewRowsSlice(ds, msg.offset, msg.limit) : [];
+  post({ type: 'previewRows', reqId: msg.reqId, fileId: msg.fileId || null, offset: Number(msg.offset) || 0, rows: rows, total: total });
 }
 
 /* ------------------------------------------------------------------ */
@@ -623,80 +648,36 @@ function timestampName(date) {
   return date.getFullYear() + p(date.getMonth() + 1) + p(date.getDate()) + '_' + p(date.getHours()) + p(date.getMinutes()) + p(date.getSeconds());
 }
 
-async function handleGenerate(msg) {
-  cancelRequested = false;
-  if (!dataset) throw new Error('Belum ada data yang dimuat.');
-  var startedAt = Date.now();
-  var cfg = Core.sanitizeConfig(msg.config);
-
-  if (dataset.errorCount > 0) {
-    throw new Error('Masih ada ' + Core.formatInteger(dataset.errorCount) + ' error. Perbaiki seluruh data bermasalah lalu verifikasi ulang sebelum ekspor.');
+function concatParts(parts, totalSize) {
+  var out = new Uint8Array(totalSize);
+  var at = 0;
+  for (var i = 0; i < parts.length; i++) {
+    out.set(parts[i], at);
+    at += parts[i].byteLength;
   }
-  var valid = Core.getValidGroups(dataset);
-  if (!valid.length) throw new Error('Tidak ada JV valid yang dapat diekspor.');
-  var batchCount = Math.ceil(valid.length / cfg.maxJv);
-  if (batchCount > 65535) {
-    throw new Error('Jumlah file XML (' + Core.formatInteger(batchCount) + ' batch) melebihi batas arsip ZIP. Naikkan "Maksimal JV per File".');
-  }
-  var width = Math.max(3, String(batchCount).length);
-  var now = new Date();
-  var stamp = dosDateTime(now);
-  var headerXml = Core.buildXmlHeader(cfg);
+  return out;
+}
 
-  progress('xml', 1, 'Menyiapkan batch XML...', log('MULAI', 'Mengekspor ' + Core.formatInteger(valid.length) + ' JV ke ' + Core.formatInteger(batchCount) + ' file XML.', 'info'));
-
+async function buildZipArchive(entries, stamp) {
+  if (!entries.length) throw new Error('Arsip ZIP tidak memiliki file untuk dikemas.');
+  if (entries.length > 65535) throw new Error('Jumlah entri ZIP melebihi batas 65.535 file.');
   var zipParts = [];
   var centralParts = [];
   var offset = 0;
-  var totalXmlBytes = 0;
-  var totalArchiveBytes = 0;
-  var lastTick = 0;
-  var xmlExcerpt = '';
-  var xmlExcerptLimit = 180000;
-
-  for (var b = 0; b < batchCount; b++) {
-    // Yield between batches so a "cancel" message can be handled promptly.
+  var compressedPayloadBytes = 0;
+  for (var i = 0; i < entries.length; i++) {
     await yieldToEventLoop();
     if (cancelRequested) throw cancelledError();
-
-    var start = b * cfg.maxJv;
-    var end = Math.min(valid.length, start + cfg.maxJv);
-    var batchSize = end - start;
-    var xmlChunks = [headerXml];
-
-    for (var j = start; j < end; j++) {
-      xmlChunks.push(Core.buildJvXml(valid[j], cfg.startingId + j));
-      var doneInBatch = j - start + 1;
-      if (doneInBatch % 512 === 0) {
-        await yieldToEventLoop();
-        if (cancelRequested) throw cancelledError();
-      }
-      var current = Date.now();
-      if (current - lastTick >= 90 || doneInBatch === batchSize) {
-        lastTick = current;
-        var frac = doneInBatch / batchSize;
-        var pct = 1 + 92 * ((b + frac * 0.86) / batchCount);
-        progress('xml', pct, 'Menyusun XML batch ' + (b + 1) + '/' + batchCount + ' · ' + Core.formatInteger(doneInBatch) + '/' + Core.formatInteger(batchSize) + ' JV');
-      }
-    }
-    xmlChunks.push(Core.XML_FOOTER);
-    var xmlName = 'batch_' + String(b + 1).padStart(width, '0') + '.xml';
-    var xmlText = xmlChunks.join('');
-    if (b === 0) xmlExcerpt = xmlText.slice(0, xmlExcerptLimit);
-    var bytes = encoder.encode(xmlText);
-    xmlText = null;
-    xmlChunks = null;
-
-    progress('archive', 1 + 92 * ((b + 0.9) / batchCount), 'Mengompresi ' + xmlName + '...');
-    var compressed = await compressBytes(bytes);
+    var entry = entries[i];
+    var bytes = entry.bytes instanceof Uint8Array ? entry.bytes : encoder.encode(String(entry.bytes == null ? '' : entry.bytes));
+    var compressed = entry.store ? { data: bytes, method: 0 } : await compressBytes(bytes);
     if (cancelRequested) throw cancelledError();
     var checksum = crc32(bytes);
-
-    if (offset + 30 + xmlName.length * 3 + compressed.data.byteLength > 0xFFFFFFFF) {
+    var nameBytes = encoder.encode(String(entry.name));
+    if (nameBytes.length > 65535) throw new Error('Nama file di dalam ZIP terlalu panjang.');
+    if (offset + 30 + nameBytes.length + compressed.data.byteLength > 0xFFFFFFFF) {
       throw new Error('Arsip ZIP melebihi batas 4 GB. Kurangi jumlah data atau perkecil "Maksimal JV per File".');
     }
-
-    var nameBytes = encoder.encode(xmlName);
     zipParts.push(
       zipLocalHeader(nameBytes, compressed.method, stamp.time, stamp.date, checksum, compressed.data.byteLength, bytes.byteLength),
       compressed.data
@@ -705,22 +686,8 @@ async function handleGenerate(msg) {
       zipCentralHeader(nameBytes, compressed.method, stamp.time, stamp.date, checksum, compressed.data.byteLength, bytes.byteLength, offset)
     );
     offset += 30 + nameBytes.length + compressed.data.byteLength;
-    totalXmlBytes += bytes.byteLength;
-    totalArchiveBytes += compressed.data.byteLength;
-
-    progress(
-      'archive',
-      1 + 92 * ((b + 1) / batchCount),
-      'Batch ' + (b + 1) + ' dari ' + batchCount + ' selesai',
-      log('BATCH', xmlName + ' · ' + Core.formatInteger(batchSize) + ' JV · ' + formatBytes(bytes.byteLength) + ' → ' + formatBytes(compressed.data.byteLength) + (compressed.method === 8 ? ' (deflate)' : ' (store)'), 'info')
-    );
-
-    bytes = null;
-    compressed = null;
+    compressedPayloadBytes += compressed.data.byteLength;
   }
-
-  progress('finalize', 95, 'Menyusun direktori & arsip ZIP...', log('ZIP', 'Menyusun central directory untuk ' + batchCount + ' file XML...', 'info'));
-
   var centralSize = 0;
   for (var c = 0; c < centralParts.length; c++) centralSize += centralParts[c].byteLength;
   if (offset + centralSize + 22 > 0xFFFFFFFF) {
@@ -731,33 +698,179 @@ async function handleGenerate(msg) {
   ev.setUint32(0, 0x06054B50, true);
   ev.setUint16(4, 0, true);
   ev.setUint16(6, 0, true);
-  ev.setUint16(8, batchCount, true);
-  ev.setUint16(10, batchCount, true);
+  ev.setUint16(8, entries.length, true);
+  ev.setUint16(10, entries.length, true);
   ev.setUint32(12, centralSize, true);
   ev.setUint32(16, offset, true);
   ev.setUint16(20, 0, true);
+  var parts = zipParts.concat(centralParts, [eocd]);
+  return {
+    parts: parts,
+    size: offset + centralSize + 22,
+    compressedPayloadBytes: compressedPayloadBytes,
+    entryCount: entries.length
+  };
+}
 
-  var allParts = zipParts.concat(centralParts, [eocd]);
-  var blob = new Blob(allParts, { type: 'application/zip' });
+async function handleGenerate(msg) {
+  cancelRequested = false;
+  var startedAt = Date.now();
+  var cfg = Core.sanitizeConfig(msg.config);
+  var mode = msg.mode === 'separate' ? 'separate' : 'combined';
+  var requested = Array.isArray(msg.files) && msg.files.length
+    ? msg.files.slice()
+    : [{ fileId: fileKeyOf(msg, '__legacy__'), name: msg.fileName || 'data.xlsx' }];
+  if (requested.length === 1 && !requested[0].fileId && msg.fileId) requested[0].fileId = msg.fileId;
+
+  var baseNames = Core.buildUniqueOutputBaseNames(requested.map(function (item) {
+    if (item.baseName) return item.baseName;
+    var key = fileKeyOf(item, '__legacy__');
+    var dsMeta = datasets[key] && datasets[key].source;
+    return (dsMeta && dsMeta.name) || item.name || 'data.xlsx';
+  }));
+  var prepared = [];
+  var totalJvs = 0;
+  var totalBatches = 0;
+  for (var p = 0; p < requested.length; p++) {
+    var item = requested[p] || {};
+    var key = item.fileId !== undefined && item.fileId !== null ? String(item.fileId) : (p === 0 ? '__legacy__' : 'file-' + p);
+    var ds = datasets[key];
+    var name = (ds && ds.source && ds.source.name) || item.name || baseNames[p] + '.xlsx';
+    if (!ds) throw new Error('Data "' + name + '" belum berhasil diverifikasi. Jalankan Verifikasi Data terlebih dahulu.');
+    if (ds.errorCount > 0) {
+      throw new Error('File "' + name + '" masih memiliki ' + Core.formatInteger(ds.errorCount) + ' error. Perbaiki seluruh data bermasalah lalu verifikasi ulang sebelum ekspor.');
+    }
+    var valid = Core.getValidGroups(ds);
+    if (!valid.length) throw new Error('File "' + name + '" tidak memiliki JV valid yang dapat diekspor.');
+    var batchCount = Math.ceil(valid.length / cfg.maxJv);
+    if (batchCount > 65535) {
+      throw new Error('Jumlah file XML untuk "' + name + '" (' + Core.formatInteger(batchCount) + ' batch) melebihi batas arsip ZIP. Naikkan "Maksimal JV per File".');
+    }
+    prepared.push({
+      fileId: key,
+      name: name,
+      baseName: baseNames[p],
+      valid: valid,
+      jvCount: valid.length,
+      batchCount: batchCount
+    });
+    totalJvs += valid.length;
+    totalBatches += batchCount;
+  }
+  if (!prepared.length || !totalJvs) throw new Error('Tidak ada JV valid yang dapat diekspor.');
+  if (totalBatches > 65535) {
+    throw new Error('Jumlah file XML (' + Core.formatInteger(totalBatches) + ' batch) melebihi batas arsip ZIP. Naikkan "Maksimal JV per File".');
+  }
+
+  var now = new Date();
+  var stamp = dosDateTime(now);
+  var headerXml = Core.buildXmlHeader(cfg);
+  var multiFile = prepared.length > 1;
+  var effectiveMode = (mode === 'separate' && multiFile) ? 'separate' : 'combined';
+  progress('xml', 1, 'Menyiapkan ' + Core.formatInteger(totalBatches) + ' batch XML dari ' + Core.formatInteger(prepared.length) + ' file...',
+    log('MULAI', 'Mengekspor ' + Core.formatInteger(totalJvs) + ' JV dari ' + Core.formatInteger(prepared.length) + ' file ke ' +
+      Core.formatInteger(totalBatches) + ' XML (mode ' + (effectiveMode === 'separate' ? 'terpisah' : 'disatukan') + ').', 'info'));
+
+  var rootEntries = [];
+  var fileResults = [];
+  var completedBatches = 0;
+  var globalJvOffset = 0;
+  var totalXmlBytes = 0;
+  var xmlExcerpt = '';
+  var xmlExcerptLimit = 180000;
+
+  for (var pi = 0; pi < prepared.length; pi++) {
+    var filePlan = prepared[pi];
+    var width = Math.max(3, String(filePlan.batchCount).length);
+    var targetEntries = [];
+    var xmlNames = [];
+    var startIdBase = effectiveMode === 'combined' ? cfg.startingId + globalJvOffset : cfg.startingId;
+    var fileStartId = startIdBase;
+    for (var b = 0; b < filePlan.batchCount; b++) {
+      if (cancelRequested) throw cancelledError();
+      var start = b * cfg.maxJv;
+      var end = Math.min(filePlan.valid.length, start + cfg.maxJv);
+      var batchSize = end - start;
+      var xmlChunks = [headerXml];
+      for (var j = start; j < end; j++) {
+        xmlChunks.push(Core.buildJvXml(filePlan.valid[j], startIdBase + j));
+        var doneInBatch = j - start + 1;
+        if (doneInBatch % 512 === 0) {
+          await yieldToEventLoop();
+          if (cancelRequested) throw cancelledError();
+        }
+      }
+      xmlChunks.push(Core.XML_FOOTER);
+      var xmlName;
+      if (effectiveMode === 'combined' && multiFile) {
+        xmlName = filePlan.baseName + '_batch_' + String(b + 1).padStart(width, '0') + '.xml';
+      } else {
+        xmlName = 'batch_' + String(b + 1).padStart(width, '0') + '.xml';
+      }
+      var xmlText = xmlChunks.join('');
+      if (!xmlExcerpt && pi === 0 && b === 0) xmlExcerpt = xmlText.slice(0, xmlExcerptLimit);
+      var bytes = encoder.encode(xmlText);
+      totalXmlBytes += bytes.byteLength;
+      xmlText = null;
+      xmlChunks = null;
+      targetEntries.push({ name: xmlName, bytes: bytes, store: false });
+      xmlNames.push(xmlName);
+      completedBatches++;
+      var pct = 1 + 91 * (completedBatches / totalBatches) * 0.88;
+      progress('xml', pct, 'Menyusun XML ' + completedBatches + '/' + totalBatches + ' · ' + filePlan.name + ' · batch ' + (b + 1) + '/' + filePlan.batchCount);
+      progress('archive', pct, 'Batch ' + completedBatches + '/' + totalBatches + ' siap', log('BATCH',
+        (multiFile ? filePlan.name + ' · ' : '') + xmlName + ' · ' + Core.formatInteger(batchSize) + ' JV · ' + formatBytes(bytes.byteLength), 'info'));
+    }
+    var fileResult = {
+      fileId: filePlan.fileId,
+      name: filePlan.name,
+      baseName: filePlan.baseName,
+      jvCount: filePlan.jvCount,
+      batchCount: filePlan.batchCount,
+      startingId: fileStartId,
+      endingId: fileStartId + filePlan.jvCount - 1,
+      xmlNames: xmlNames,
+      zipName: ''
+    };
+    if (effectiveMode === 'separate') {
+      progress('archive', 1 + 91 * (completedBatches / totalBatches), 'Mengompresi sub ZIP ' + filePlan.baseName + '.zip...');
+      var nested = await buildZipArchive(targetEntries, stamp);
+      var nestedBytes = concatParts(nested.parts, nested.size);
+      fileResult.zipName = filePlan.baseName + '.zip';
+      fileResult.zipBytes = nested.size;
+      rootEntries.push({ name: fileResult.zipName, bytes: nestedBytes, store: true });
+    } else {
+      for (var te = 0; te < targetEntries.length; te++) rootEntries.push(targetEntries[te]);
+    }
+    fileResults.push(fileResult);
+    globalJvOffset += filePlan.jvCount;
+  }
+
+  progress('finalize', 94, 'Menyusun direktori & arsip ZIP...', log('ZIP', 'Mengompresi ' + Core.formatInteger(rootEntries.length) + ' entri arsip utama...', 'info'));
+  var root = await buildZipArchive(rootEntries, stamp);
+  if (cancelRequested) throw cancelledError();
+  var blob = new Blob(root.parts, { type: 'application/zip' });
   var elapsedMs = Date.now() - startedAt;
-  var filename = Core.validateZipFileName('Accurate5_JV_{tanggal}_{waktu}', { now: now, jvCount: valid.length, batchCount: batchCount }).filename;
+  var filename = Core.validateZipFileName('Accurate5_JV_{tanggal}_{waktu}', { now: now, jvCount: totalJvs, batchCount: totalBatches }).filename;
 
-  progress('finalize', 100, 'Arsip ZIP siap diunduh.', log('SELESAI', 'Arsip ' + filename + ' siap · ' + formatBytes(blob.size) + ' (' + batchCount + ' XML, ' + Core.formatInteger(valid.length) + ' JV) dalam ' + (elapsedMs / 1000).toFixed(2).replace('.', ',') + ' dtk.', 'ok'));
+  progress('finalize', 100, 'Arsip ZIP siap diunduh.', log('SELESAI', 'Arsip ' + filename + ' siap · ' + formatBytes(blob.size) + ' (' + totalBatches + ' XML, ' +
+    Core.formatInteger(totalJvs) + ' JV dari ' + prepared.length + ' file) dalam ' + (elapsedMs / 1000).toFixed(2).replace('.', ',') + ' dtk.', 'ok'));
 
-  // Let the final log/progress message reach the main thread before the Blob.
   await new Promise(function (resolve) { setTimeout(resolve, 0); });
-
   post({
     type: 'generated',
     blob: blob,
     filename: filename,
     zipBytes: blob.size,
     xmlBytes: totalXmlBytes,
-    compressedPayloadBytes: totalArchiveBytes,
-    batchCount: batchCount,
-    jvCount: valid.length,
+    compressedPayloadBytes: root.compressedPayloadBytes,
+    batchCount: totalBatches,
+    jvCount: totalJvs,
+    fileCount: prepared.length,
+    exportMode: effectiveMode,
+    files: fileResults,
     startingId: cfg.startingId,
-    endingId: cfg.startingId + valid.length - 1,
+    endingId: cfg.startingId + totalJvs - 1,
     elapsedMs: elapsedMs,
     generatedAt: now.getTime(),
     xmlExcerpt: xmlExcerpt,
@@ -767,16 +880,18 @@ async function handleGenerate(msg) {
 
 function handleSnapshotSource(msg) {
   var reqId = msg.reqId;
-  var payload = { type: 'snapshotSource', reqId: reqId, rows: null, rowNumbers: null, meta: null, date1904: false, sheetName: '' };
+  var key = fileKeyOf(msg);
+  var pendingFile = pendingFiles[key] || null;
+  var payload = { type: 'snapshotSource', reqId: reqId, fileId: msg.fileId || null, rows: null, rowNumbers: null, meta: null, date1904: false, sheetName: '' };
   if (pendingFile && pendingFile.rows) {
     payload.rows = pendingFile.rows;
     payload.rowNumbers = pendingFile.rowNumbers || [];
-    payload.meta = pendingFile.meta || sourceMeta || null;
+    payload.meta = pendingFile.meta || null;
     payload.date1904 = !!pendingFile.date1904;
     payload.sheetName = pendingFile.sheetName || '';
-  } else if (dataset) {
+  } else if (datasets[key]) {
     payload.rows = [];
-    payload.meta = sourceMeta || null;
+    payload.meta = datasets[key].source || null;
   }
   post(payload);
 }
@@ -792,38 +907,45 @@ self.onmessage = function (event) {
   }
   if (msg.type === 'clear') {
     cancelRequested = false;
-    dataset = null;
-    pendingFile = null;
-    sourceMeta = null;
+    datasets = {};
+    pendingFiles = {};
+    lastDatasetKey = null;
+    return;
+  }
+  if (msg.type === 'removeFile') {
+    var key = fileKeyOf(msg);
+    delete pendingFiles[key];
+    delete datasets[key];
+    if (lastDatasetKey === key) lastDatasetKey = null;
     return;
   }
   if (msg.type === 'parseFile') {
     handleParseFile(msg).catch(function (error) {
       if (error && error.code === 'CANCELLED') {
-        post({ type: 'cancelled', phase: 'parse' });
+        post({ type: 'cancelled', phase: 'parse', fileId: msg.fileId || null });
       } else {
-        pendingFile = null;
-        post({ type: 'error', phase: 'parse', message: error && error.message ? error.message : String(error), debug: error && error.debug ? error.debug : null });
+        delete pendingFiles[fileKeyOf(msg)];
+        post({ type: 'error', phase: 'parse', fileId: msg.fileId || null, message: error && error.message ? error.message : String(error), debug: error && error.debug ? error.debug : null });
       }
     });
   } else if (msg.type === 'loadDemo') {
-    handleLoadDemo().catch(function (error) {
-      post({ type: 'error', phase: 'parse', message: error && error.message ? error.message : String(error), debug: error && error.debug ? error.debug : null });
+    handleLoadDemo(msg).catch(function (error) {
+      post({ type: 'error', phase: 'parse', fileId: msg.fileId || null, message: error && error.message ? error.message : String(error), debug: error && error.debug ? error.debug : null });
     });
   } else if (msg.type === 'validateFile') {
     handleValidateFile(msg).catch(function (error) {
       if (error && error.code === 'CANCELLED') {
-        post({ type: 'cancelled', phase: 'validate', runId: msg.runId });
+        post({ type: 'cancelled', phase: 'validate', runId: msg.runId, fileId: msg.fileId || null });
       } else {
-        post({ type: 'error', phase: 'validate', runId: msg.runId, message: error && error.message ? error.message : String(error), debug: error && error.debug ? error.debug : null });
+        post({ type: 'error', phase: 'validate', runId: msg.runId, fileId: msg.fileId || null, message: error && error.message ? error.message : String(error), debug: error && error.debug ? error.debug : null });
       }
     });
   } else if (msg.type === 'validateDirect') {
     handleValidateDirect(msg).catch(function (error) {
       if (error && error.code === 'CANCELLED') {
-        post({ type: 'cancelled', phase: 'validate', runId: msg.runId });
+        post({ type: 'cancelled', phase: 'validate', runId: msg.runId, fileId: msg.fileId || null });
       } else {
-        post({ type: 'error', phase: 'validate', runId: msg.runId, message: error && error.message ? error.message : String(error), debug: error && error.debug ? error.debug : null });
+        post({ type: 'error', phase: 'validate', runId: msg.runId, fileId: msg.fileId || null, message: error && error.message ? error.message : String(error), debug: error && error.debug ? error.debug : null });
       }
     });
   } else if (msg.type === 'preview') {
