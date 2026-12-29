@@ -40,6 +40,11 @@
     downloadTemplateBtn: $('downloadTemplateBtn'), fileCard: $('fileCard'), fileTypeIcon: $('fileTypeIcon'),
     fileName: $('fileName'), fileMeta: $('fileMeta'), fileStatus: $('fileStatus'),
     replaceFileBtn: $('replaceFileBtn'), removeFileBtn: $('removeFileBtn'),
+    fileListPanel: $('fileListPanel'), fileListMeta: $('fileListMeta'), fileList: $('fileList'),
+    uploadLimitPill: $('uploadLimitPill'),
+    definitionFilePanel: $('definitionFilePanel'), definitionFileSelect: $('definitionFileSelect'),
+    definitionFileHint: $('definitionFileHint'), definitionFileInline: $('definitionFileInline'),
+    definitionFileSelectCard: $('definitionFileSelectCard'), definitionFileInlineStatus: $('definitionFileInlineStatus'),
     fatalAlert: $('fatalAlert'), fatalTitle: $('fatalTitle'), fatalMessage: $('fatalMessage'),
     fatalDebug: $('fatalDebug'), fatalDebugBody: $('fatalDebugBody'),
     uploadFoot: $('uploadFoot'), loadDemoBtn: $('loadDemoBtn'),
@@ -91,7 +96,10 @@
     bulkConfirmDialog: $('bulkConfirmDialog'), bulkConfirmComposition: $('bulkConfirmComposition'),
     bulkConfirmCount: $('bulkConfirmCount'), bulkConfirmRows: $('bulkConfirmRows'),
     bulkConfirmMapping: $('bulkConfirmMapping'), bulkConfirmCancel: $('bulkConfirmCancel'),
-    bulkConfirmApply: $('bulkConfirmApply'),
+    bulkConfirmApply: $('bulkConfirmApply'), bulkConfirmFiles: $('bulkConfirmFiles'),
+    bulkScopePanel: $('bulkScopePanel'), bulkScopeModePill: $('bulkScopeModePill'),
+    bulkScopeFileList: $('bulkScopeFileList'), bulkScopeSummary: $('bulkScopeSummary'),
+    bulkScopeModeRadios: document.querySelectorAll('input[name="bulkScopeMode"]'),
     definitionGroupsMeta: $('definitionGroupsMeta'), definitionGroups: $('definitionGroups'),
     definitionEmpty: $('definitionEmpty'), definitionPager: $('definitionPager'),
     definitionPageInfo: $('definitionPageInfo'), definitionPagerNav: $('definitionPagerNav'),
@@ -124,7 +132,9 @@
     prettyPrintToggle: $('prettyPrintToggle'), previewNote: $('previewNote'),
 
     outputPlanPill: $('outputPlanPill'), exportPlanTitle: $('exportPlanTitle'), exportPlanDesc: $('exportPlanDesc'),
-    exportPlanId: $('exportPlanId'), generateBtn: $('generateBtn'), generateBtnLabel: $('generateBtnLabel'),
+    exportPlanId: $('exportPlanId'), exportModePanel: $('exportModePanel'), exportModeHint: $('exportModeHint'),
+    exportModeRadios: document.querySelectorAll('input[name="exportMode"]'),
+    generateBtn: $('generateBtn'), generateBtnLabel: $('generateBtnLabel'),
     generateBtnFill: $('generateBtnFill'),
     cancelBtn: $('cancelBtn'), exportHint: $('exportHint'), progressWrap: $('progressWrap'),
     progressLabel: $('progressLabel'), progressPercent: $('progressPercent'), progressTrack: $('progressTrack'),
@@ -325,7 +335,23 @@
 
     source: 'excel',
     stagedFile: null,
+    files: [],
+    activeFileId: null,
+    fileSeq: 0,
+    parseQueue: [],
+    parsingFileId: null,
+    uploadMaxBytes: 100 * 1024 * 1024,
+    exportMode: 'separate',
+    bulkScopeMode: 'specific',
+    bulkScopeSpecificId: null,
+    bulkScopeSelected: {},
+    bulkScopeOpen: false,
     validationRunId: 0,
+    validationQueue: [],
+    validationTotal: 0,
+    validationDone: 0,
+    validationCurrentId: null,
+    validationResults: {},
     pendingStagedRequests: {},
     stagedRowsReqId: 0,
     accountReportBusy: false,
@@ -680,7 +706,16 @@
     } else if (msg.type === 'staged') {
       handleStaged(msg);
     } else if (msg.type === 'validationProgress') {
-      if (msg.runId === state.validationRunId) updateValidationProgress(msg.percent, msg.label);
+      if (msg.runId === state.validationRunId) {
+        var denom = Math.max(1, state.validationTotal || 1);
+        var overall = ((state.validationDone || 0) * 100 + (Number(msg.percent) || 0)) / denom;
+        var progressLabel = msg.label;
+        if (denom > 1) {
+          var curIndex = Math.min(denom, (state.validationDone || 0) + 1);
+          progressLabel = 'File ' + curIndex + '/' + denom + ' · ' + (msg.label || 'Memverifikasi data…');
+        }
+        updateValidationProgress(overall, progressLabel);
+      }
     } else if (msg.type === 'validated') {
       handleValidated(msg);
     } else if (msg.type === 'preview') {
@@ -708,7 +743,7 @@
     } else if (phase === 'validating') {
       handleValidationError({ runId: state.validationRunId, message: 'Terjadi kesalahan pada worker saat verifikasi: ' + message });
     } else if (phase === 'parsing') {
-      applyParseFailure('Terjadi kesalahan pada worker: ' + message + ' Muat ulang file untuk melanjutkan.');
+      handleParseQueueFailure('Terjadi kesalahan pada worker: ' + message + ' Muat ulang file untuk melanjutkan.');
     } else {
       showToast('Terjadi kesalahan pada worker. Coba muat ulang halaman.');
     }
@@ -1339,14 +1374,18 @@
         ? 'Tidak ada JV valid yang dapat diekspor. Perbaiki data lalu verifikasi ulang.'
         : 'Perbaiki seluruh data bermasalah lalu verifikasi ulang. Ekspor tetap terkunci sampai tidak ada error.';
       dom.errorPreview.innerHTML = '';
-      var previewErrors = state.errors.slice(0, 2);
+      var previewErrors = state.errors.slice(0, 3);
       previewErrors.forEach(function (err) {
         var li = document.createElement('li');
         var meta = document.createElement('span');
         meta.className = 'err-meta';
-        meta.textContent = 'Baris ' + err.row + (err.jv ? ' · ' + err.jv : '') + (err.cell ? ' · ' + err.cell : '');
+        var filePrefix = err.fileName ? err.fileName + ' · ' : '';
+        var locText = err.location && err.location !== '—'
+          ? err.location
+          : ('Baris ' + (err.row != null ? err.row : '—'));
+        meta.textContent = filePrefix + locText + (err.jv ? ' · ' + err.jv : '') + (err.cell ? ' · ' + err.cell : '');
         li.appendChild(meta);
-        li.appendChild(document.createTextNode(' — ' + err.message));
+        li.appendChild(document.createTextNode(' — ' + err.message + (err.hint ? ' Saran: ' + err.hint : '')));
         dom.errorPreview.appendChild(li);
       });
       if (s.errorCount > previewErrors.length) {
@@ -1360,6 +1399,35 @@
     }
 
     updateSummaryStatus();
+  }
+
+  function effectiveExportMode() {
+    if (state.source !== 'excel' || state.files.length <= 1) return 'combined';
+    return state.exportMode === 'separate' ? 'separate' : 'combined';
+  }
+
+  function updateExportModeUI() {
+    var multi = state.source === 'excel' && state.files.length > 1;
+    if (dom.exportModePanel) dom.exportModePanel.hidden = !multi;
+    for (var i = 0; i < dom.exportModeRadios.length; i++) {
+      dom.exportModeRadios[i].checked = dom.exportModeRadios[i].value === state.exportMode;
+    }
+    if (dom.exportModeHint) {
+      var mode = effectiveExportMode();
+      dom.exportModeHint.textContent = mode === 'separate'
+        ? 'Mode terpisah: ZIP utama berisi satu sub ZIP per file sumber. Nama sub ZIP dinormalisasi dari nama file; bentrok nama mendapat akhiran _2, _3, dst. Penomoran ID dimulai ulang dari Starting ID untuk tiap file.'
+        : 'Mode disatukan: seluruh XML diletakkan langsung di root ZIP utama dengan nama batch diawali nama file sumber yang dinormalisasi. Penomoran ID berlanjut lintas file.';
+    }
+  }
+
+  function allSourceDefinitionsComplete() {
+    if (state.source === 'direct') return !!(state.definitions.applied && definitionsComplete(state.definitions));
+    if (!state.files.length) return false;
+    for (var i = 0; i < state.files.length; i++) {
+      var rec = state.files[i];
+      if (rec.parseState !== 'ready' || !rec.definitions || !rec.definitions.applied || !definitionsComplete(rec.definitions)) return false;
+    }
+    return true;
   }
 
   function updatePlan() {
@@ -1396,11 +1464,45 @@
       return;
     }
 
+    var multi = state.source === 'excel' && state.files.length > 1 && state.files.some(function (r) { return !!r.summary; });
     var batches = Math.ceil(include / maxJv);
     var width = Math.max(3, String(batches).length);
     var lastBatch = 'batch_' + String(batches).padStart(width, '0') + '.xml';
     var startId = Number(dom.startingId.value);
     var validStart = state.configValid && Number.isInteger(startId) && startId >= 1;
+    var mode = effectiveExportMode();
+
+    if (multi) {
+      var validatedRecords = state.files.filter(function (r) { return !!r.summary; });
+      var totalBatches = 0;
+      var sourceFiles = 0;
+      var names = [];
+      for (var pi = 0; pi < validatedRecords.length; pi++) {
+        var recPlan = validatedRecords[pi];
+        var jvN = (recPlan.summary && recPlan.summary.validJvs) || 0;
+        if (!jvN) continue;
+        sourceFiles++;
+        totalBatches += Math.ceil(jvN / maxJv);
+        names.push((recPlan.meta && recPlan.meta.name) || 'File');
+      }
+      pill.className = 'pill pill--teal';
+      pill.textContent = Core.formatInteger(totalBatches) + ' file XML · ' + Core.formatInteger(sourceFiles) + ' sumber';
+      dom.exportPlanTitle.textContent = mode === 'separate'
+        ? Core.formatInteger(totalBatches) + ' XML dalam ' + Core.formatInteger(sourceFiles) + ' sub ZIP terpisah'
+        : Core.formatInteger(totalBatches) + ' XML disatukan dalam 1 arsip ZIP';
+      dom.exportPlanDesc.textContent = Core.formatInteger(include) + ' JV · maks. ' + Core.formatInteger(maxJv) + ' JV per XML · ' +
+        (mode === 'separate'
+          ? 'tiap sub ZIP mulai ID ' + (validStart ? Core.formatInteger(startId) : '—')
+          : (validStart ? 'ID ' + Core.formatInteger(startId) + '–' + Core.formatInteger(startId + include - 1) : 'ID mengikuti Starting ID'));
+      if (validStart) {
+        dom.exportPlanId.hidden = false;
+        dom.exportPlanId.textContent = sourceFiles + ' file';
+      } else {
+        dom.exportPlanId.hidden = true;
+      }
+      updateExportModeUI();
+      return;
+    }
 
     pill.className = 'pill pill--teal';
     pill.textContent = batches === 1 ? '1 file XML' : Core.formatInteger(batches) + ' file XML';
@@ -1418,6 +1520,7 @@
     } else {
       dom.exportPlanId.hidden = true;
     }
+    updateExportModeUI();
   }
 
   function updateGenerateState() {
@@ -1431,8 +1534,10 @@
     } else if (!state.configValid) {
       hint = 'Perbaiki konfigurasi yang ditandai sebelum mengekspor.';
       tone = 'warn';
-    } else if (!state.definitions.applied || !definitionsComplete()) {
-      hint = 'Lengkapi Definisi Nama & Nomor Akun untuk seluruh transaksi sebelum memproses XML.';
+    } else if (!allSourceDefinitionsComplete()) {
+      hint = state.source === 'excel' && state.files.length > 1
+        ? 'Lengkapi Definisi Nama & Nomor Akun untuk seluruh file sebelum memproses XML.'
+        : 'Lengkapi Definisi Nama & Nomor Akun untuk seluruh transaksi sebelum memproses XML.';
       tone = 'warn';
     } else if (state.phase === 'generating') {
       hint = 'Menyusun XML dan mengompresi arsip di background worker…';
@@ -1444,10 +1549,25 @@
     } else if (s.validJvs === 0) {
       hint = 'Tidak ada JV valid. Perbaiki error pada data lalu verifikasi ulang.';
       tone = 'warn';
+    } else if (state.source === 'excel' && state.files.some(function (r) { return !r.summary; })) {
+      var pendingCount = state.files.filter(function (r) { return !r.summary; }).length;
+      hint = 'Masih ada ' + Core.formatInteger(pendingCount) + ' file yang belum diverifikasi. Jalankan Verifikasi Data untuk seluruh file sebelum ekspor.';
+      tone = 'warn';
     } else {
       can = true;
-      var batches = Math.ceil(s.validJvs / (Number(dom.maxJv.value) || 1000));
-      hint = 'Siap. ' + Core.formatInteger(s.validJvs) + ' JV valid akan dipecah menjadi ' + Core.formatInteger(batches) + ' file XML dan dikemas ke 1 arsip ZIP.';
+      var maxJvNow = Number(dom.maxJv.value) || 1000;
+      var batches = state.source === 'excel'
+        ? state.files.reduce(function (sum, r) { return sum + Math.ceil(((r.summary && r.summary.validJvs) || 0) / maxJvNow); }, 0)
+        : Math.ceil(s.validJvs / maxJvNow);
+      if (state.source === 'excel' && state.files.length > 1) {
+        var modeNow = effectiveExportMode();
+        var sourceCount = state.files.filter(function (r) { return r.summary && r.summary.validJvs > 0; }).length;
+        hint = 'Siap. ' + Core.formatInteger(s.validJvs) + ' JV valid dari ' + Core.formatInteger(sourceCount) +
+          ' file akan dipecah menjadi ' + Core.formatInteger(batches) + ' file XML dan dikemas ' +
+          (modeNow === 'separate' ? 'ke sub ZIP terpisah di dalam 1 arsip ZIP utama.' : 'langsung ke dalam 1 arsip ZIP utama.');
+      } else {
+        hint = 'Siap. ' + Core.formatInteger(s.validJvs) + ' JV valid akan dipecah menjadi ' + Core.formatInteger(batches) + ' file XML dan dikemas ke 1 arsip ZIP.';
+      }
       tone = 'ok';
     }
 
@@ -1464,6 +1584,7 @@
       dom.downloadZipBtn.classList.toggle('is-ready', zipReady);
     }
     syncGenerateProgress();
+    updateExportModeUI();
     dom.exportHint.textContent = hint;
     dom.exportHint.className = 'export-hint' + (tone ? ' is-' + tone : '');
   }
@@ -1797,12 +1918,13 @@
     return Core.resolveAccountReference(value, activeAccounts());
   }
 
-  function applyAssignmentFromText(line, text) {
+  function applyAssignmentFromText(line, text, defsArg) {
+    var defs = defsArg || state.definitions;
     var rowKey = String(line.rowNumber);
     var res = resolveAccountReference(text);
     if (res.ok) {
-      state.definitions.assignments[rowKey] = { accountNo: res.accountNo, name: res.account.name };
-      state.definitions.entryText[rowKey] = res.account.name;
+      defs.assignments[rowKey] = { accountNo: res.accountNo, name: res.account.name };
+      defs.entryText[rowKey] = res.account.name;
       line.accountNo = res.accountNo;
       line.accountName = res.account.name;
       return {
@@ -1810,45 +1932,61 @@
         original: res.original || String(text == null ? '' : text).trim(), error: ''
       };
     }
-    delete state.definitions.assignments[rowKey];
-    if (String(text == null ? '' : text).trim()) state.definitions.entryText[rowKey] = String(text);
-    else delete state.definitions.entryText[rowKey];
+    delete defs.assignments[rowKey];
+    if (String(text == null ? '' : text).trim()) defs.entryText[rowKey] = String(text);
+    else delete defs.entryText[rowKey];
     line.accountNo = '';
     line.accountName = '';
     return { ok: false, error: res.error || '', empty: !!res.empty };
   }
 
-  function revalidateAssignmentsAgainstCatalog() {
-    if (!state.definitions.applied || !state.definitions.data) return false;
+  function revalidateDefinitionsAssignments(defs) {
+    if (!defs || !defs.applied || !defs.data) return false;
     var changed = false;
-    var groups = state.definitions.data.groups || [];
+    var groups = defs.data.groups || [];
     for (var g = 0; g < groups.length; g++) {
       for (var i = 0; i < groups[g].rows.length; i++) {
         var line = groups[g].rows[i];
         var rowKey = String(line.rowNumber);
-        var text = state.definitions.entryText[rowKey];
+        var text = defs.entryText[rowKey];
         if (text === undefined) text = '';
-        var prev = state.definitions.assignments[rowKey];
-        var res = applyAssignmentFromText(line, text);
-        var next = state.definitions.assignments[rowKey];
+        var prev = defs.assignments[rowKey];
+        var res = applyAssignmentFromText(line, text, defs);
+        var next = defs.assignments[rowKey];
         if ((prev && prev.accountNo) !== (next && next.accountNo) || (prev && prev.name) !== (next && next.name)) changed = true;
         if (!res.ok && text) changed = true;
       }
     }
-    syncAssignmentsToTargets();
     return changed;
   }
 
-  function syncAssignmentsToTargets() {
-    if (!state.definitions.applied || !state.definitions.data) return;
-    var groups = state.definitions.data.groups || [];
+  function revalidateAssignmentsAgainstCatalog() {
+    var changed = false;
     if (state.source === 'direct') {
+      changed = revalidateDefinitionsAssignments(state.definitions);
+      syncAssignmentsToTargetsFor(state.definitions, null);
+      return changed;
+    }
+    for (var i = 0; i < state.files.length; i++) {
+      var rec = state.files[i];
+      if (!rec.definitions || !rec.definitions.applied) continue;
+      if (revalidateDefinitionsAssignments(rec.definitions)) changed = true;
+      syncAssignmentsToTargetsFor(rec.definitions, rec);
+    }
+    return changed;
+  }
+
+  function syncAssignmentsToTargetsFor(defs, rec) {
+    if (!defs || !defs.applied || !defs.data) return;
+    var groups = defs.data.groups || [];
+    var isDirect = !rec && state.source === 'direct';
+    if (isDirect) {
       for (var g = 0; g < groups.length; g++) {
         for (var i = 0; i < groups[g].rows.length; i++) {
           var line = groups[g].rows[i];
           var row = state.directRows[line.rowIndex];
           if (!row) continue;
-          var assignment = state.definitions.assignments[String(line.rowNumber)];
+          var assignment = defs.assignments[String(line.rowNumber)];
           row[3] = assignment ? assignment.accountNo : '';
         }
       }
@@ -1858,16 +1996,29 @@
     for (var gg = 0; gg < groups.length; gg++) {
       for (var li = 0; li < groups[gg].rows.length; li++) {
         var ln = groups[gg].rows[li];
-        var asg = state.definitions.assignments[String(ln.rowNumber)];
+        var asg = defs.assignments[String(ln.rowNumber)];
         mapping.push({ rowNumber: ln.rowNumber, accountNo: asg ? asg.accountNo : '' });
       }
     }
-    postToWorker({ type: 'applyStagedAccounts', mapping: mapping });
+    postToWorker({
+      type: 'applyStagedAccounts',
+      fileId: (rec && rec.id) || state.activeFileId,
+      mapping: mapping
+    });
   }
 
-  function getDefinitionStats() {
-    var defs = state.definitions;
-    if (!defs.applied || !defs.data) {
+  function syncAssignmentsToTargets() {
+    if (!state.definitions.applied || !state.definitions.data) return;
+    if (state.source === 'direct') {
+      syncAssignmentsToTargetsFor(state.definitions, null);
+      return;
+    }
+    syncAssignmentsToTargetsFor(state.definitions, activeFileRecord());
+  }
+
+  function getDefinitionStats(defsArg) {
+    var defs = defsArg || state.definitions;
+    if (!defs || !defs.applied || !defs.data) {
       return { applied: false, total: 0, assigned: 0, missing: 0, invalid: 0, complete: false,
         groupCount: 0, balancedCount: 0, unbalancedCount: 0, errors: [] };
     }
@@ -1924,13 +2075,14 @@
     };
   }
 
-  function definitionsComplete() {
-    return getDefinitionStats().complete;
+  function definitionsComplete(defsArg) {
+    return getDefinitionStats(defsArg).complete;
   }
 
   function updateApplyState() {
     if (!dom.applyDataBtn) return;
-    var hasData = state.source === 'direct' ? hasDirectData() : !!state.stagedFile;
+    var rec = state.source === 'excel' ? activeFileRecord() : null;
+    var hasData = state.source === 'direct' ? hasDirectData() : !!(rec && rec.parseState === 'ready');
     var busy = state.busy || state.phase === 'parsing' || state.phase === 'validating' || state.phase === 'generating' || !!state.applyingData;
     var pill = dom.applyStatusPill;
     var text = dom.applyStatusText;
@@ -1950,14 +2102,21 @@
       return;
     }
     if (hasData) {
-      var n = state.source === 'direct' ? countDirectRows() : (state.stagedFile.rowCount || 0);
+      var n = state.source === 'direct' ? countDirectRows() : (rec.rowCount || 0);
       if (pill) { pill.className = 'pill pill--teal'; pill.textContent = Core.formatInteger(n) + ' baris siap'; }
       if (text) text.textContent = 'Tekan Pakai Data untuk menampilkan tabel Definisi Nama & Nomor Akun.';
       dom.applyDataBtn.disabled = busy;
       if (label) label.textContent = 'Pakai Data';
       return;
     }
-    if (pill) { pill.className = 'pill pill--muted'; pill.textContent = state.phase === 'parsing' ? 'Membaca…' : 'Belum ada data'; }
+    if (state.source === 'excel' && rec && rec.parseState === 'error') {
+      if (pill) { pill.className = 'pill pill--danger'; pill.textContent = 'File gagal diproses'; }
+      if (text) text.textContent = rec.parseError || 'Hapus file bermasalah atau unggah ulang file template yang benar.';
+      dom.applyDataBtn.disabled = true;
+      if (label) label.textContent = 'Pakai Data';
+      return;
+    }
+    if (pill) { pill.className = 'pill pill--muted'; pill.textContent = (state.phase === 'parsing' || state.files.some(function (f) { return f.parseState === 'parsing'; })) ? 'Membaca…' : 'Belum ada data'; }
     if (text) text.textContent = state.phase === 'parsing'
       ? 'Membaca file Excel…'
       : 'Unggah file Excel template atau isi input langsung, lalu tekan Pakai Data.';
@@ -2006,7 +2165,7 @@
       state.pendingStagedRequests[reqId] = finish;
       setTimeout(function () { finish(null); }, 5000);
       try {
-        state.worker.postMessage({ type: 'getStagedRows', reqId: reqId });
+        state.worker.postMessage({ type: 'getStagedRows', reqId: reqId, fileId: state.activeFileId || '__direct__' });
       } catch (error) {
         finish(null);
       }
@@ -2017,6 +2176,7 @@
     var pending = state.pendingStagedRequests[msg.reqId];
     if (!pending) return;
     pending({
+      fileId: msg.fileId || null,
       rows: msg.rows || null,
       rowNumbers: msg.rowNumbers || [],
       meta: msg.meta || null,
@@ -2028,7 +2188,9 @@
 
   async function applyDataToDefinitions() {
     if (state.busy || state.applyingData || state.definitions.applied) return;
-    var hasData = state.source === 'direct' ? hasDirectData() : !!state.stagedFile;
+    var activeRec = state.source === 'excel' ? activeFileRecord() : null;
+    var activeKey = activeRec ? activeRec.id : '__direct__';
+    var hasData = state.source === 'direct' ? hasDirectData() : !!(activeRec && activeRec.parseState === 'ready');
     if (!hasData) {
       showToast('Unggah file Excel template atau isi input langsung terlebih dahulu.');
       return;
@@ -2048,6 +2210,7 @@
         meta = { name: 'Input langsung', type: 'direct', size: 0, sheetName: '' };
       } else {
         var staged = await requestStagedRows();
+        if (state.source !== 'excel' || state.activeFileId !== activeKey) return;
         if (!staged || !Array.isArray(staged.rows) || !staged.rows.length) {
           throw new Error('Baris file belum tersedia. Unggah ulang file template lalu coba lagi.');
         }
@@ -2070,7 +2233,11 @@
           line.accountName = '';
         }
       }
-      if (state.summary) invalidateValidatedForEdit();
+      if (state.source === 'excel' && activeRec) {
+        activeRec.definitions = state.definitions;
+        activeRec.meta = meta || activeRec.meta;
+      }
+      if (state.summary || state.files.some(function (f) { return !!f.summary; })) invalidateValidatedForEdit();
       if (dom.accountCard) dom.accountCard.hidden = false;
       if (dom.accountFeedback) { dom.accountFeedback.hidden = true; dom.accountFeedback.textContent = ''; }
       refreshAccountCatalogUI();
@@ -2078,8 +2245,12 @@
       renderBulkSet();
       updateDefinitionsUI();
       syncAssignmentsToTargets();
+      renderFileList();
+      renderFileSelectors();
+      renderActiveFileCard();
       updateValidateState();
-      addLog('DEFINISI', 'Data diterapkan: ' + Core.formatInteger(data.groups.length) + ' transaksi / ' +
+      addLog('DEFINISI', 'Data diterapkan' + (state.source === 'excel' && activeRec && activeRec.meta ? ' untuk "' + activeRec.meta.name + '"' : '') + ': ' +
+        Core.formatInteger(data.groups.length) + ' transaksi / ' +
         Core.formatInteger(data.rowCount) + ' baris siap didefinisikan Nama Akunnya.', 'info');
       showToast('Data diterapkan. Lengkapi Definisi Nama & Nomor Akun.');
       var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -2117,9 +2288,120 @@
     return defs.bulkComposition;
   }
 
+  function bulkRecordLabel(rec) {
+    if (!rec) return 'Input langsung';
+    return (rec.meta && rec.meta.type === 'demo') ? 'Contoh data AkuratXML' : ((rec.meta && rec.meta.name) || 'File');
+  }
+
+  function bulkRawTargetRecords() {
+    if (state.source !== 'excel' || !state.files.length) return [];
+    if (state.bulkScopeMode === 'all') return state.files.slice();
+    if (state.bulkScopeMode === 'selected') {
+      return state.files.filter(function (rec) { return !!state.bulkScopeSelected[rec.id]; });
+    }
+    var specific = findFileRecord(state.bulkScopeSpecificId) || activeFileRecord();
+    return specific ? [specific] : [];
+  }
+
+  function bulkTargetEntries() {
+    if (state.source === 'direct') {
+      return state.definitions.applied && state.definitions.data
+        ? [{ rec: null, defs: state.definitions }]
+        : [];
+    }
+    return bulkRawTargetRecords()
+      .filter(function (rec) { return rec.parseState === 'ready' && rec.definitions && rec.definitions.applied && rec.definitions.data; })
+      .map(function (rec) { return { rec: rec, defs: rec.definitions }; });
+  }
+
+  function bulkTargetRecords() {
+    return bulkTargetEntries().map(function (entry) { return entry.rec; }).filter(Boolean);
+  }
+
+  function bulkGroupsForEntries(entries, debit, credit) {
+    var out = [];
+    var multi = entries.length > 1;
+    for (var i = 0; i < entries.length; i++) {
+      var entry = entries[i];
+      var defs = entry.defs;
+      var groups = defs && defs.applied && defs.data
+        ? Core.findCompositionGroups(defs.data.groups || [], debit, credit)
+        : [];
+      for (var g = 0; g < groups.length; g++) {
+        if (multi) groups[g].__sourceFile = bulkRecordLabel(entry.rec);
+        out.push(groups[g]);
+      }
+    }
+    return out;
+  }
+
   function bulkMatchingGroups(debit, credit) {
-    var groups = state.definitions.data ? (state.definitions.data.groups || []) : [];
-    return Core.findCompositionGroups(groups, debit, credit);
+    return bulkGroupsForEntries(bulkTargetEntries(), debit, credit);
+  }
+
+  function updateBulkScopeUI() {
+    var multi = state.source === 'excel' && state.files.length > 1;
+    var raw = state.source === 'excel' ? bulkRawTargetRecords() : [];
+    var entries = bulkTargetEntries();
+    var readyCount = entries.length;
+    for (var r = 0; r < dom.bulkScopeModeRadios.length; r++) {
+      dom.bulkScopeModeRadios[r].checked = dom.bulkScopeModeRadios[r].value === state.bulkScopeMode;
+    }
+    var mode = state.bulkScopeMode;
+    var pillLabel = mode === 'all' ? 'Semua file' : (mode === 'selected' ? 'Beberapa file' : 'File spesifik');
+    if (dom.bulkScopeModePill) dom.bulkScopeModePill.textContent = pillLabel;
+    if (dom.bulkScopeFileList) {
+      dom.bulkScopeFileList.hidden = !multi || mode === 'all';
+      dom.bulkScopeFileList.innerHTML = '';
+      if (multi && mode !== 'all') {
+        var specificId = state.bulkScopeSpecificId || state.activeFileId;
+        for (var i = 0; i < state.files.length; i++) {
+          var rec = state.files[i];
+          var label = document.createElement('label');
+          label.className = 'bulk-scope__file';
+          var input = document.createElement('input');
+          if (mode === 'selected') {
+            input.type = 'checkbox';
+            input.setAttribute('data-bulk-scope-file', rec.id);
+            input.checked = !!state.bulkScopeSelected[rec.id];
+          } else {
+            input.type = 'radio';
+            input.name = 'bulkScopeSpecificFile';
+            input.setAttribute('data-bulk-scope-file', rec.id);
+            input.checked = rec.id === specificId;
+          }
+          var name = document.createElement('span');
+          name.className = 'bulk-scope__file-name';
+          name.textContent = bulkRecordLabel(rec);
+          var statePill = document.createElement('span');
+          var ready = !!(rec.definitions && rec.definitions.applied && rec.definitions.data && rec.parseState === 'ready');
+          statePill.className = 'pill pill--xs pill--' + (ready ? 'teal' : 'muted');
+          statePill.textContent = ready ? 'Siap' : 'Belum diterapkan';
+          label.appendChild(input);
+          label.appendChild(name);
+          label.appendChild(statePill);
+          dom.bulkScopeFileList.appendChild(label);
+        }
+      }
+    }
+    if (dom.bulkScopeSummary) {
+      if (state.source === 'direct') {
+        dom.bulkScopeSummary.textContent = 'Target: Input langsung (file aktif).';
+      } else if (!readyCount) {
+        dom.bulkScopeSummary.textContent = raw.length
+          ? 'Target: ' + raw.length + ' file dipilih, tetapi belum ada file yang menerapkan definisi.'
+          : 'Target: belum ada file dipilih.';
+      } else {
+        var names = entries.map(function (e) { return bulkRecordLabel(e.rec); });
+        var composition = getBulkComposition();
+        var groups = bulkGroupsForEntries(entries, composition.debit, composition.credit);
+        var skipped = raw.length - readyCount;
+        dom.bulkScopeSummary.textContent = 'Target: ' + Core.formatInteger(readyCount) + ' file (' +
+          names.slice(0, 3).join(', ') + (names.length > 3 ? ', +' + (names.length - 3) + ' lainnya' : '') + ') · ' +
+          Core.formatInteger(groups.length) + ' transaksi cocok' +
+          (skipped > 0 ? ' · ' + skipped + ' file belum menerapkan definisi akan dilewati' : '') + '.';
+      }
+    }
   }
 
   function setBulkCompositionError(message) {
@@ -2530,8 +2812,9 @@
     }
     if (!hasGroups) return;
 
+    var hasFileColumn = groups.some(function (grp) { return !!grp.__sourceFile; });
     var headRow = document.createElement('tr');
-    ['Voucher No.', 'Tanggal', 'Deskripsi'].forEach(function (title) {
+    (hasFileColumn ? ['File', 'Voucher No.', 'Tanggal', 'Deskripsi'] : ['Voucher No.', 'Tanggal', 'Deskripsi']).forEach(function (title) {
       var th = document.createElement('th');
       th.textContent = title;
       headRow.appendChild(th);
@@ -2548,6 +2831,11 @@
     for (var g = 0; g < limit; g++) {
       var grp = groups[g];
       var tr = document.createElement('tr');
+      if (hasFileColumn) {
+        var tdFile = document.createElement('td');
+        tdFile.textContent = grp.__sourceFile || '—';
+        tr.appendChild(tdFile);
+      }
       var tdVoucher = document.createElement('td');
       tdVoucher.className = 'mono';
       tdVoucher.textContent = grp.voucher || '(tanpa Voucher No.)';
@@ -2616,6 +2904,7 @@
     var groups = bulkMatchingGroups(composition.debit, composition.credit);
     renderBulkPreview(composition, groups, slots);
     renderBulkSlots(slots);
+    updateBulkScopeUI();
     updateBulkSummary();
   }
 
@@ -2693,10 +2982,12 @@
       if (label) label.textContent = 'Terapkan Bulk Set';
       return;
     }
+    var entriesNow = bulkTargetEntries();
+    var fileSuffix = state.source === 'excel' && entriesNow.length > 1 ? ' pada ' + Core.formatInteger(entriesNow.length) + ' file' : '';
     dom.bulkSetSummary.textContent = filled + ' / ' + slots.length + ' slot terisi · ' +
       (groups.length
-        ? 'akan diterapkan ke ' + Core.formatInteger(groups.length) + ' transaksi seimbang (' + Core.formatInteger(groups.length * slots.length) + ' baris).'
-        : 'belum ada transaksi seimbang yang cocok dengan komposisi ini.');
+        ? 'akan diterapkan ke ' + Core.formatInteger(groups.length) + ' transaksi seimbang (' + Core.formatInteger(groups.length * slots.length) + ' baris)' + fileSuffix + '.'
+        : 'belum ada transaksi seimbang yang cocok dengan komposisi ini' + fileSuffix + '.');
     dom.bulkApplyBtn.disabled = state.busy || !ready;
     if (label) label.textContent = groups.length ? 'Terapkan ke ' + Core.formatInteger(groups.length) + ' Transaksi' : 'Terapkan Bulk Set';
   }
@@ -2709,8 +3000,18 @@
         composition.debit < BULK_MIN_SLOTS || composition.debit > BULK_MAX_SLOTS ||
         composition.credit < BULK_MIN_SLOTS || composition.credit > BULK_MAX_SLOTS) return null;
     var slots = Core.buildBulkSlotKeys(composition.debit, composition.credit);
-    var groups = bulkMatchingGroups(composition.debit, composition.credit);
-    if (!groups.length) return null;
+    var entries = bulkTargetEntries();
+    if (!entries.length) return null;
+    var targets = [];
+    var allGroups = [];
+    for (var t = 0; t < entries.length; t++) {
+      var entry = entries[t];
+      var tGroups = Core.findCompositionGroups(entry.defs.data.groups || [], composition.debit, composition.credit);
+      if (!tGroups.length) continue;
+      targets.push({ rec: entry.rec, defs: entry.defs, groups: tGroups });
+      allGroups = allGroups.concat(tGroups);
+    }
+    if (!allGroups.length) return null;
     var slotsData = {};
     for (var s = 0; s < slots.length; s++) {
       var key = slots[s].key;
@@ -2722,7 +3023,8 @@
       composition: { debit: composition.debit, credit: composition.credit },
       slots: slots,
       slotsData: slotsData,
-      groups: groups
+      groups: allGroups,
+      targets: targets
     };
   }
 
@@ -2732,11 +3034,18 @@
       return;
     }
     if (!dom.bulkSetDialog) return;
+    if (state.source === 'excel') {
+      if (state.bulkScopeMode === 'specific' || !findFileRecord(state.bulkScopeSpecificId)) {
+        state.bulkScopeSpecificId = state.activeFileId;
+      }
+    }
     var composition = getBulkComposition();
     if (dom.bulkDebitInput) dom.bulkDebitInput.value = String(composition.debit);
     if (dom.bulkCreditInput) dom.bulkCreditInput.value = String(composition.credit);
     setBulkCompositionError('');
     closeAccountPicker();
+    state.bulkScopeOpen = true;
+    updateBulkScopeUI();
     renderBulkSet();
     openDialog(dom.bulkSetDialog);
     setTimeout(function () {
@@ -2763,6 +3072,17 @@
     }
     if (dom.bulkConfirmCount) dom.bulkConfirmCount.textContent = Core.formatInteger(plan.groups.length);
     if (dom.bulkConfirmRows) dom.bulkConfirmRows.textContent = Core.formatInteger(plan.groups.length * plan.slots.length);
+    if (dom.bulkConfirmFiles) {
+      dom.bulkConfirmFiles.innerHTML = '';
+      if (plan.targets.length > 1) {
+        plan.targets.forEach(function (target) {
+          var chip = document.createElement('span');
+          chip.className = 'bulk-confirm__file';
+          chip.textContent = bulkRecordLabel(target.rec) + ' · ' + Core.formatInteger(target.groups.length) + ' transaksi';
+          dom.bulkConfirmFiles.appendChild(chip);
+        });
+      }
+    }
     if (dom.bulkConfirmMapping) {
       dom.bulkConfirmMapping.innerHTML = '';
       plan.slots.forEach(function (slot) {
@@ -2786,39 +3106,57 @@
     }
     var defs = state.definitions;
     var updates = [];
-    for (var g = 0; g < plan.groups.length; g++) {
-      var grp = plan.groups[g];
-      for (var r = 0; r < grp.rows.length; r++) {
-        var line = grp.rows[r];
-        var key = line.side + '-' + line.slot;
-        var chosen = plan.slotsData[key];
-        if (!chosen) continue;
-        updates.push({ line: line, rowKey: String(line.rowNumber), chosen: chosen });
+    for (var t = 0; t < plan.targets.length; t++) {
+      var target = plan.targets[t];
+      for (var g = 0; g < target.groups.length; g++) {
+        var grp = target.groups[g];
+        for (var r = 0; r < grp.rows.length; r++) {
+          var line = grp.rows[r];
+          var key = line.side + '-' + line.slot;
+          var chosen = plan.slotsData[key];
+          if (!chosen) continue;
+          updates.push({ target: target, line: line, rowKey: String(line.rowNumber), chosen: chosen });
+        }
       }
     }
-    var prevAssignments = Object.assign({}, defs.assignments);
-    var prevEntryText = Object.assign({}, defs.entryText);
+    var snapshots = plan.targets.map(function (entry) {
+      return {
+        defs: entry.defs,
+        prevAssignments: Object.assign({}, entry.defs.assignments),
+        prevEntryText: Object.assign({}, entry.defs.entryText)
+      };
+    });
     var prevLines = updates.map(function (u) {
       return { line: u.line, accountNo: u.line.accountNo, accountName: u.line.accountName };
     });
     try {
       for (var i = 0; i < updates.length; i++) {
         var u = updates[i];
-        defs.assignments[u.rowKey] = { accountNo: u.chosen.accountNo, name: u.chosen.name };
-        defs.entryText[u.rowKey] = u.chosen.name;
+        u.target.defs.assignments[u.rowKey] = { accountNo: u.chosen.accountNo, name: u.chosen.name };
+        u.target.defs.entryText[u.rowKey] = u.chosen.name;
         u.line.accountNo = u.chosen.accountNo;
         u.line.accountName = u.chosen.name;
       }
-      syncAssignmentsToTargets();
-      if (state.summary) invalidateValidatedForEdit();
+      for (var ts = 0; ts < plan.targets.length; ts++) {
+        var targetEntry = plan.targets[ts];
+        if (state.source === 'direct') syncAssignmentsToTargetsFor(targetEntry.defs, null);
+        else syncAssignmentsToTargetsFor(targetEntry.defs, targetEntry.rec);
+      }
     } catch (error) {
-      defs.assignments = prevAssignments;
-      defs.entryText = prevEntryText;
+      snapshots.forEach(function (snap) {
+        snap.defs.assignments = snap.prevAssignments;
+        snap.defs.entryText = snap.prevEntryText;
+      });
       prevLines.forEach(function (item) {
         item.line.accountNo = item.accountNo;
         item.line.accountName = item.accountName;
       });
-      try { syncAssignmentsToTargets(); } catch (syncErr) { /* ignore rollback sync failure */ }
+      try {
+        plan.targets.forEach(function (targetEntry) {
+          if (state.source === 'direct') syncAssignmentsToTargetsFor(targetEntry.defs, null);
+          else syncAssignmentsToTargetsFor(targetEntry.defs, targetEntry.rec);
+        });
+      } catch (syncErr) { /* ignore rollback sync failure */ }
       addLog('ERROR', 'Bulk Set gagal diterapkan, perubahan dibatalkan: ' + (error && error.message ? error.message : String(error)), 'error');
       showToast('Bulk Set gagal diterapkan. Tidak ada perubahan yang disimpan.');
       return false;
@@ -2826,12 +3164,49 @@
 
     if (dom.bulkConfirmDialog && dom.bulkConfirmDialog.open) dom.bulkConfirmDialog.close();
     if (dom.bulkSetDialog && dom.bulkSetDialog.open) dom.bulkSetDialog.close();
+    state.bulkScopeOpen = false;
     closeAccountPicker();
+    defs = state.definitions;
     defs.bulkSlots = {};
     defs.bulkComposition = { debit: 1, credit: 1 };
     setBulkCompositionError('');
     if (dom.bulkDebitInput) dom.bulkDebitInput.value = '1';
     if (dom.bulkCreditInput) dom.bulkCreditInput.value = '1';
+
+    var affectedSummaries = state.source === 'direct'
+      ? !!state.summary
+      : plan.targets.some(function (targetEntry) { return !!(targetEntry.rec && targetEntry.rec.summary); });
+    if (affectedSummaries) {
+      if (state.source === 'direct') {
+        invalidateValidatedForEdit();
+      } else {
+        clearTimeout(state.previewTimer);
+        plan.targets.forEach(function (targetEntry) {
+          if (targetEntry.rec) clearRecordValidation(targetEntry.rec);
+        });
+        clearResult();
+        rebuildAggregateFromFiles();
+        persistActiveFileRecord();
+        renderActiveFileCard();
+        renderFileList();
+        renderFileSelectors();
+        if (state.summary) renderSummary(false);
+        else resetSummaryUI();
+        var active = activeFileRecord();
+        if (active && active.summary) renderActivePreviewFromRecord();
+        else {
+          hidePreviewCard();
+          resetPreviewIdle();
+        }
+        resetValidationPanel();
+        updatePhaseFromState();
+        updatePlan();
+        updateGenerateState();
+        updateMaxJvRecommendation();
+        updateStepper();
+        updateValidateState();
+      }
+    }
     renderBulkSet();
     renderDefinitionGroups();
     updateDefinitionsUI();
@@ -2839,9 +3214,12 @@
 
     var transactionCount = plan.groups.length;
     var rowCount = updates.length;
+    var fileCount = plan.targets.length;
     addLog('DEFINISI', 'Bulk Set diterapkan ke ' + Core.formatInteger(transactionCount) + ' transaksi seimbang / ' +
-      Core.formatInteger(rowCount) + ' baris (' + plan.composition.debit + 'D/' + plan.composition.credit + 'K).', 'ok');
-    showToast('Bulk Set diterapkan ke ' + Core.formatInteger(transactionCount) + ' transaksi seimbang.');
+      Core.formatInteger(rowCount) + ' baris (' + plan.composition.debit + 'D/' + plan.composition.credit + 'K)' +
+      (state.source === 'excel' && fileCount > 1 ? ' pada ' + Core.formatInteger(fileCount) + ' file' : '') + '.', 'ok');
+    showToast('Bulk Set diterapkan ke ' + Core.formatInteger(transactionCount) + ' transaksi seimbang' +
+      (state.source === 'excel' && fileCount > 1 ? ' pada ' + Core.formatInteger(fileCount) + ' file' : '') + '.');
     scheduleHistorySnapshot('definition', 'Bulk Set Nama Akun diterapkan (' + plan.composition.debit + 'D/' + plan.composition.credit + 'K)');
     return true;
   }
@@ -3889,18 +4267,34 @@
   function handleCatalogChanged(opts) {
     opts = opts || {};
     refreshAccountCatalogUI();
-    if (!state.definitions.applied) {
+    var anyApplied = state.source === 'direct'
+      ? !!state.definitions.applied
+      : state.files.some(function (rec) { return !!(rec.definitions && rec.definitions.applied); });
+    if (!anyApplied) {
       if (!opts.silent) updateValidateState();
       return;
     }
-    var changed = revalidateAssignmentsAgainstCatalog();
+    revalidateAssignmentsAgainstCatalog();
     renderDefinitionGroups();
     state.definitions.bulkSlots = {};
     setBulkCompositionError('');
     closeAccountPicker();
     renderBulkSet();
     updateDefinitionsUI();
-    if (state.summary) invalidateValidatedForEdit();
+    if (state.source === 'excel') {
+      var validated = state.files.filter(function (rec) { return !!rec.summary; });
+      if (validated.length) {
+        validated.forEach(clearRecordValidation);
+        invalidateValidatedForFile(activeFileRecord() || validated[0]);
+      } else {
+        renderFileList();
+        renderFileSelectors();
+        renderActiveFileCard();
+        updateValidateState();
+      }
+    } else if (state.summary) {
+      invalidateValidatedForEdit();
+    }
     if (!opts.silent) {
       updateValidateState();
       scheduleHistorySnapshot('definition', 'Sumber daftar akun diubah');
@@ -4085,34 +4479,477 @@
     updateValidateState();
   }
 
+  function activeFileRecord() {
+    for (var i = 0; i < state.files.length; i++) {
+      if (state.files[i].id === state.activeFileId) return state.files[i];
+    }
+    return null;
+  }
+
+  function findFileRecord(id) {
+    if (id === undefined || id === null) return null;
+    var key = String(id);
+    for (var i = 0; i < state.files.length; i++) {
+      if (state.files[i].id === key) return state.files[i];
+    }
+    return null;
+  }
+
+  function makeFileRecord(meta) {
+    state.fileSeq++;
+    return {
+      id: 'f' + Date.now().toString(36) + '_' + state.fileSeq,
+      meta: meta || { name: 'File', size: 0, type: 'excel', sheetName: 'JURNAL' },
+      rowCount: 0,
+      skippedRows: 0,
+      parseState: 'queued',
+      parseError: '',
+      debug: null,
+      definitions: makeEmptyDefinitions(),
+      summary: null,
+      errors: [],
+      previewRows: [],
+      addedAt: Date.now()
+    };
+  }
+
+  function persistActiveFileRecord() {
+    if (state.source !== 'excel') return;
+    var rec = activeFileRecord();
+    if (!rec) return;
+    rec.definitions = state.definitions;
+    if (state.meta) rec.meta = state.meta;
+    if (state.stagedFile) {
+      rec.rowCount = state.stagedFile.rowCount || 0;
+      rec.skippedRows = state.stagedFile.skippedRows || 0;
+    }
+  }
+
+  function currentFileKey() {
+    if (state.source === 'direct') return '__direct__';
+    return state.activeFileId || '__legacy__';
+  }
+
+  function totalUploadBytes() {
+    var total = 0;
+    for (var i = 0; i < state.files.length; i++) {
+      var rec = state.files[i];
+      total += Number(rec.meta && rec.meta.size) || 0;
+    }
+    return total;
+  }
+
+  function errorLocationLabel(err, meta) {
+    var bits = [];
+    if (meta && meta.type === 'excel' && meta.sheetName) bits.push('Sheet "' + meta.sheetName + '"');
+    var rows = (err.rows && err.rows.length > 1) ? err.rows.join(', ') : err.row;
+    if (rows !== undefined && rows !== null && rows !== '') bits.push('Baris ' + rows);
+    if (err.cell) bits.push('Sel ' + err.cell);
+    if (!bits.length && meta && meta.type === 'demo') bits.push('Data contoh');
+    return bits.join(' · ') || '—';
+  }
+
+  function decorateErrorWithFile(err, record) {
+    var copy = Object.assign({}, err || {});
+    var meta = (record && record.meta) || { name: 'Input langsung', type: 'direct', sheetName: '' };
+    copy.fileId = (record && record.id) || '__direct__';
+    copy.fileName = meta.name || 'File';
+    copy.fileType = meta.type || 'excel';
+    copy.sheetName = meta.sheetName || '';
+    copy.location = errorLocationLabel(copy, meta);
+    if (!copy.hint) copy.hint = Core.errorSuggestion ? Core.errorSuggestion(copy.field, copy.message) : '';
+    return copy;
+  }
+
+  function describeRecordStatus(rec) {
+    if (!rec) return { label: 'Menunggu file', tone: 'muted', busy: false };
+    if (rec.parseState === 'queued') return { label: 'Antre', tone: 'muted', busy: false };
+    if (rec.parseState === 'parsing') return { label: 'Membaca…', tone: 'muted', busy: true };
+    if (rec.parseState === 'error') return { label: 'Gagal diproses', tone: 'danger', busy: false };
+    if (rec.summary) {
+      if (rec.summary.errorCount === 0) return { label: 'Valid', tone: 'ok', busy: false };
+      if (rec.summary.validJvs > 0) return { label: Core.formatInteger(rec.summary.errorCount) + ' error', tone: 'warn', busy: false };
+      return { label: 'Tidak valid', tone: 'danger', busy: false };
+    }
+    if (rec.definitions && rec.definitions.applied) {
+      var stats = getDefinitionStats(rec.definitions);
+      if (stats.complete) {
+        if (stats.unbalancedCount > 0 || stats.errors.length) return { label: 'Perlu pemeriksaan', tone: 'warn', busy: false };
+        return { label: 'Siap diverifikasi', tone: 'teal', busy: false };
+      }
+      if (stats.invalid > 0) return { label: 'Nama Akun tidak valid', tone: 'danger', busy: false };
+      return { label: 'Lengkapi Nama Akun', tone: 'warn', busy: false };
+    }
+    return { label: 'Belum didefinisikan', tone: 'teal', busy: false };
+  }
+
+  function describeRecordMeta(rec) {
+    if (!rec) return '—';
+    if (rec.parseState === 'error') return rec.parseError || 'File gagal diproses.';
+    if (rec.parseState === 'queued') return 'Menunggu antrean baca…';
+    if (rec.parseState === 'parsing') {
+      return (rec.meta && rec.meta.size > 0 ? formatBytes(rec.meta.size) + ' · ' : '') + 'membaca template…';
+    }
+    var meta = rec.meta || {};
+    var parts = [];
+    if (meta.type === 'demo') parts.push('Data contoh');
+    else {
+      if (meta.sheetName) parts.push('Sheet "' + meta.sheetName + '"');
+      if (meta.size > 0) parts.push(formatBytes(meta.size));
+    }
+    parts.push(Core.formatInteger(rec.rowCount || 0) + ' baris');
+    if (rec.skippedRows > 0) parts.push(Core.formatInteger(rec.skippedRows) + ' baris kosong dilewati');
+    if (rec.summary) {
+      parts.push(Core.formatInteger(rec.summary.totalJvs) + ' JV');
+      if (rec.summary.errorCount > 0) parts.push(Core.formatInteger(rec.summary.errorCount) + ' error');
+    } else if (rec.definitions && rec.definitions.applied) {
+      var stats = getDefinitionStats(rec.definitions);
+      parts.push(stats.assigned + ' / ' + stats.total + ' baris didefinisikan');
+    }
+    return parts.join(' · ');
+  }
+
+  function rebuildAggregateFromFiles() {
+    var validated = [];
+    for (var i = 0; i < state.files.length; i++) {
+      if (state.files[i].summary) validated.push(state.files[i]);
+    }
+    if (!validated.length) {
+      state.summary = null;
+      state.errors = [];
+      var act = activeFileRecord();
+      state.meta = act ? act.meta : null;
+      return;
+    }
+    var combined = Core.combineVerificationSummaries(validated.map(function (r) { return r.summary; }));
+    combined.source = {
+      name: validated.length === 1
+        ? ((validated[0].meta && validated[0].meta.name) || 'File')
+        : validated.length + ' file Excel',
+      type: 'excel',
+      sheetName: validated.length === 1 ? ((validated[0].meta && validated[0].meta.sheetName) || '') : '',
+      fileCount: state.files.length
+    };
+    combined.fileCount = validated.length;
+    combined.totalFileCount = state.files.length;
+    combined.errorsTruncated = combined.errorsTruncated || false;
+    var allErrors = [];
+    for (var v = 0; v < validated.length; v++) {
+      var rec = validated[v];
+      var list = rec.errors || [];
+      for (var e = 0; e < list.length; e++) allErrors.push(decorateErrorWithFile(list[e], rec));
+    }
+    state.summary = combined;
+    state.errors = allErrors;
+    var active = activeFileRecord();
+    state.meta = active && active.meta ? active.meta : combined.source;
+  }
+
+  function allFilesValidatedClean() {
+    if (!state.files.length) return false;
+    for (var i = 0; i < state.files.length; i++) {
+      var rec = state.files[i];
+      if (!rec.summary || rec.parseState === 'error' || rec.summary.errorCount > 0) return false;
+    }
+    return true;
+  }
+
+  function updatePhaseFromState() {
+    if (state.busy) return;
+    if (state.source === 'direct') {
+      state.phase = state.summary ? 'ready' : (hasDirectData() ? 'staged' : 'idle');
+      return;
+    }
+    if (!state.files.length) {
+      state.phase = 'idle';
+      return;
+    }
+    state.phase = allFilesValidatedClean() ? 'ready' : 'staged';
+  }
+
+  function renderActiveFileCard() {
+    if (state.source !== 'excel') return;
+    var rec = activeFileRecord();
+    if (!rec) {
+      showUploadIdle();
+      return;
+    }
+    dom.dropzone.hidden = true;
+    dom.fileCard.hidden = false;
+    dom.uploadFoot.hidden = true;
+    var meta = rec.meta || {};
+    dom.fileTypeIcon.textContent = meta.type === 'demo' ? 'DEMO' : fileKind(meta.name);
+    dom.fileName.textContent = meta.type === 'demo' ? 'Contoh data AkuratXML' : (meta.name || 'File');
+    dom.fileMeta.textContent = describeRecordMeta(rec);
+    var status = describeRecordStatus(rec);
+    dom.fileStatus.className = 'pill pill--' + status.tone;
+    if (status.busy) {
+      dom.fileStatus.innerHTML = '<span class="spinner" aria-hidden="true"></span>' + escapeHtml(status.label);
+    } else {
+      dom.fileStatus.textContent = status.label;
+    }
+    if (rec.parseState === 'error') {
+      showFatalError('File Excel tidak dapat diproses', rec.parseError || 'File gagal diproses.', rec.debug || null);
+    } else {
+      dom.fatalAlert.hidden = true;
+      dom.fatalDebug.hidden = true;
+    }
+  }
+
+  function renderFileList() {
+    var count = state.files.length;
+    var totalBytes = totalUploadBytes();
+    if (dom.uploadLimitPill) {
+      dom.uploadLimitPill.textContent = formatBytes(totalBytes) + ' / 100 MB';
+      var ratio = state.uploadMaxBytes ? totalBytes / state.uploadMaxBytes : 0;
+      dom.uploadLimitPill.className = 'pill pill--xs ' + (ratio >= 0.9 ? 'pill--warn' : 'pill--muted');
+    }
+    if (dom.fileListMeta) {
+      dom.fileListMeta.textContent = count
+        ? Core.formatInteger(count) + ' file · total ' + formatBytes(totalBytes)
+        : 'Belum ada file';
+    }
+    if (dom.fileListPanel) dom.fileListPanel.hidden = count <= 1;
+    if (!dom.fileList) return;
+    dom.fileList.innerHTML = '';
+    if (count <= 1) return;
+    var frag = document.createDocumentFragment();
+    for (var i = 0; i < count; i++) {
+      var rec = state.files[i];
+      var item = document.createElement('div');
+      item.className = 'file-item' + (rec.id === state.activeFileId ? ' is-active' : '') + (rec.parseState === 'error' ? ' is-error' : '');
+      item.setAttribute('role', 'listitem');
+      item.setAttribute('data-file-id', rec.id);
+
+      var selectBtn = document.createElement('button');
+      selectBtn.type = 'button';
+      selectBtn.className = 'file-item__select';
+      selectBtn.setAttribute('data-file-select', rec.id);
+      selectBtn.setAttribute('aria-pressed', rec.id === state.activeFileId ? 'true' : 'false');
+      selectBtn.setAttribute('aria-label', 'Jadikan file aktif: ' + ((rec.meta && rec.meta.name) || 'File'));
+      var icon = document.createElement('span');
+      icon.className = 'file-item__icon';
+      icon.setAttribute('aria-hidden', 'true');
+      icon.textContent = rec.meta && rec.meta.type === 'demo' ? 'DEMO' : fileKind(rec.meta && rec.meta.name);
+      var body = document.createElement('span');
+      body.className = 'file-item__body';
+      var nameEl = document.createElement('span');
+      nameEl.className = 'file-item__name';
+      nameEl.textContent = (rec.meta && rec.meta.type === 'demo') ? 'Contoh data AkuratXML' : ((rec.meta && rec.meta.name) || 'File');
+      var metaEl = document.createElement('span');
+      metaEl.className = 'file-item__meta';
+      metaEl.textContent = describeRecordMeta(rec);
+      body.appendChild(nameEl);
+      body.appendChild(metaEl);
+      selectBtn.appendChild(icon);
+      selectBtn.appendChild(body);
+
+      var status = describeRecordStatus(rec);
+      var pill = document.createElement('span');
+      pill.className = 'pill pill--xs pill--' + status.tone;
+      if (status.busy) {
+        pill.innerHTML = '<span class="spinner" aria-hidden="true"></span>' + escapeHtml(status.label);
+      } else {
+        pill.textContent = status.label;
+      }
+
+      var removeBtn = document.createElement('button');
+      removeBtn.type = 'button';
+      removeBtn.className = 'icon-btn file-item__remove';
+      removeBtn.setAttribute('data-file-remove', rec.id);
+      removeBtn.setAttribute('aria-label', 'Hapus file ' + nameEl.textContent + ' dari sesi');
+      removeBtn.title = 'Hapus file dari sesi';
+      removeBtn.innerHTML = '<svg class="icon icon--sm" aria-hidden="true"><use href="#i-x"/></svg>';
+
+      item.appendChild(selectBtn);
+      item.appendChild(pill);
+      item.appendChild(removeBtn);
+      frag.appendChild(item);
+    }
+    dom.fileList.appendChild(frag);
+  }
+
+  function renderFileSelectors() {
+    var multi = state.files.length > 1;
+    if (dom.definitionFilePanel) dom.definitionFilePanel.hidden = !multi;
+    if (dom.definitionFileInline) dom.definitionFileInline.hidden = !multi;
+    var selects = [dom.definitionFileSelect, dom.definitionFileSelectCard];
+    selects.forEach(function (select) {
+      if (!select) return;
+      select.innerHTML = '';
+      if (!state.files.length) return;
+      state.files.forEach(function (rec) {
+        var opt = document.createElement('option');
+        opt.value = rec.id;
+        var status = describeRecordStatus(rec);
+        var label = (rec.meta && rec.meta.type === 'demo') ? 'Contoh data AkuratXML' : ((rec.meta && rec.meta.name) || 'File');
+        opt.textContent = label + ' · ' + status.label;
+        select.appendChild(opt);
+      });
+      if (state.activeFileId && findFileRecord(state.activeFileId)) select.value = state.activeFileId;
+    });
+    if (dom.definitionFileHint) {
+      dom.definitionFileHint.textContent = multi
+        ? Core.formatInteger(state.files.length) + ' file dalam sesi. Definisi akun, verifikasi, dan hasil tiap file disimpan terpisah.'
+        : 'Pilih file yang ingin didefinisikan. Perubahan tiap file disimpan terpisah.';
+    }
+    if (dom.definitionFileInlineStatus) {
+      var rec = activeFileRecord();
+      var status = describeRecordStatus(rec);
+      dom.definitionFileInlineStatus.className = 'pill pill--xs pill--' + status.tone;
+      dom.definitionFileInlineStatus.textContent = status.label;
+    }
+  }
+
+  function renderActiveDefinitionsUI() {
+    if (state.source !== 'excel') return;
+    if (!state.definitions || !state.definitions.applied) {
+      if (dom.accountCard) dom.accountCard.hidden = true;
+      if (dom.definitionGroups) dom.definitionGroups.innerHTML = '';
+      if (dom.definitionEmpty) dom.definitionEmpty.hidden = true;
+      if (dom.definitionPager) dom.definitionPager.hidden = true;
+      if (dom.definitionErrors) { dom.definitionErrors.hidden = true; dom.definitionErrors.innerHTML = ''; }
+      updateDefinitionTotals();
+      if (dom.accountLiveBody) dom.accountLiveBody.innerHTML = '';
+      if (dom.accountLiveDialog && dom.accountLiveDialog.open) dom.accountLiveDialog.close();
+      if (dom.accountReportDialog && dom.accountReportDialog.open) dom.accountReportDialog.close();
+      if (dom.bulkSetSlots) dom.bulkSetSlots.innerHTML = '';
+      if (dom.bulkConfirmDialog && dom.bulkConfirmDialog.open) dom.bulkConfirmDialog.close();
+      if (dom.bulkSetDialog && dom.bulkSetDialog.open) dom.bulkSetDialog.close();
+      closeAccountPicker();
+      updateBulkSummary();
+      updateApplyState();
+      return;
+    }
+    if (dom.accountCard) dom.accountCard.hidden = false;
+    if (dom.accountFeedback) { dom.accountFeedback.hidden = true; dom.accountFeedback.textContent = ''; }
+    refreshAccountCatalogUI();
+    renderDefinitionGroups();
+    renderBulkSet();
+    updateDefinitionsUI();
+    updateApplyState();
+  }
+
+  function renderActivePreviewFromRecord() {
+    clearTimeout(state.previewTimer);
+    if (state.source !== 'excel') return;
+    var rec = activeFileRecord();
+    state.previewXmlReqId++;
+    state.previewXmlJvs = [];
+    state.previewXmlHeader = '';
+    state.previewXmlFooter = '';
+    state.previewXmlLoaded = 0;
+    state.previewXmlLoading = false;
+    state.previewXmlTotal = rec && rec.summary ? (rec.summary.validJvs || 0) : 0;
+    state.previewRowsReqId++;
+    state.previewRows = rec && rec.summary ? (rec.previewRows || []).slice() : [];
+    state.previewTotal = rec && rec.summary ? (rec.summary.previewTotal || rec.summary.totalRows || state.previewRows.length) : 0;
+    state.previewLoaded = state.previewRows.length;
+    state.previewLoading = false;
+    if (!rec || !rec.summary) {
+      hidePreviewCard();
+      resetPreviewIdle();
+      return;
+    }
+    resetPreviewXml();
+    state.previewXmlTotal = rec.summary.validJvs || 0;
+    renderPreviewData();
+    showPreviewCard();
+    renderXmlPreview();
+    updateXmlPager();
+    updatePreviewNote();
+    requestPreviewXml(false);
+  }
+
+  function loadActiveRecordContext(opts) {
+    opts = opts || {};
+    if (state.source !== 'excel') return;
+    var rec = activeFileRecord();
+    if (!rec) {
+      state.definitions = makeEmptyDefinitions();
+      state.stagedFile = null;
+      state.meta = null;
+      state.activeFileId = null;
+    } else {
+      state.activeFileId = rec.id;
+      state.definitions = rec.definitions || (rec.definitions = makeEmptyDefinitions());
+      rec.definitions = state.definitions;
+      state.meta = rec.meta || null;
+      state.stagedFile = rec.meta ? { meta: rec.meta, rowCount: rec.rowCount || 0, skippedRows: rec.skippedRows || 0 } : null;
+    }
+    rebuildAggregateFromFiles();
+    renderActiveDefinitionsUI();
+    renderActiveFileCard();
+    renderFileList();
+    renderFileSelectors();
+    renderActivePreviewFromRecord();
+    if (state.summary) renderSummary(false);
+    else {
+      resetSummaryUI();
+      hidePreviewCard();
+      resetPreviewIdle();
+    }
+    resetValidationPanel();
+    updatePhaseFromState();
+    updatePlan();
+    updateGenerateState();
+    updateStepper();
+    updateValidateState();
+  }
+
+  function switchActiveFile(id) {
+    if ((state.busy && state.phase === 'validating') || state.applyingData) return;
+    if (!id || id === state.activeFileId) return;
+    var rec = findFileRecord(id);
+    if (!rec) return;
+    if (state.source !== 'excel') {
+      setSource('excel');
+      var target = findFileRecord(id);
+      if (!target) return;
+      state.activeFileId = target.id;
+    } else {
+      persistActiveFileRecord();
+      state.activeFileId = rec.id;
+    }
+    clearResult();
+    if (state.phase === 'done') state.phase = 'ready';
+    loadActiveRecordContext();
+    addLog('FILE', 'File aktif diubah ke "' + describeRecordMeta(rec) + '".', 'info', { quiet: true });
+  }
+
   function updateSourceStatus() {
     var pill = dom.sourceStatusPill;
     var text = dom.sourceStatusText;
     if (!pill || !text) return;
     var s = state.summary;
+    var multiPrefix = '';
+    if (state.source === 'excel' && state.files.length > 1) {
+      multiPrefix = Core.formatInteger(state.files.length) + ' file · ';
+    }
     if (s) {
       if (s.errorCount === 0) {
         pill.className = 'pill pill--ok';
         pill.textContent = 'Valid';
-        text.textContent = Core.formatInteger(s.validJvs) + ' JV valid · siap diekspor.';
+        text.textContent = multiPrefix + Core.formatInteger(s.validJvs) + ' JV valid · siap diekspor.';
       } else if (s.validJvs > 0) {
         pill.className = 'pill pill--warn';
         pill.textContent = Core.formatInteger(s.errorCount) + ' error';
-        text.textContent = Core.formatInteger(s.validJvs) + ' JV valid · ' + Core.formatInteger(s.invalidJvs) + ' JV bermasalah.';
+        text.textContent = multiPrefix + Core.formatInteger(s.validJvs) + ' JV valid · ' + Core.formatInteger(s.invalidJvs) + ' JV bermasalah.';
       } else {
         pill.className = 'pill pill--danger';
         pill.textContent = 'Tidak valid';
-        text.textContent = Core.formatInteger(s.errorCount) + ' error · tidak ada JV valid.';
+        text.textContent = multiPrefix + Core.formatInteger(s.errorCount) + ' error · tidak ada JV valid.';
       }
       return;
     }
-    var hasData = state.source === 'direct' ? hasDirectData() : !!state.stagedFile;
+    var rec = state.source === 'excel' ? activeFileRecord() : null;
+    var hasData = state.source === 'direct' ? hasDirectData() : !!(rec && rec.parseState === 'ready');
     if (state.definitions.applied) {
       var stats = getDefinitionStats();
       if (stats.complete && stats.unbalancedCount === 0 && !stats.errors.length) {
         pill.className = 'pill pill--ok';
         pill.textContent = 'Definisi lengkap';
-        text.textContent = Core.formatInteger(stats.assigned) + ' / ' + Core.formatInteger(stats.total) + ' baris memiliki Nama Akun. Tekan Verifikasi Data.';
+        text.textContent = multiPrefix + Core.formatInteger(stats.assigned) + ' / ' + Core.formatInteger(stats.total) + ' baris memiliki Nama Akun. Tekan Verifikasi Data.';
       } else if (stats.complete) {
         pill.className = 'pill pill--warn';
         pill.textContent = 'Perlu pemeriksaan';
@@ -4124,19 +4961,25 @@
       } else {
         pill.className = 'pill pill--warn';
         pill.textContent = 'Lengkapi Nama Akun';
-        text.textContent = Core.formatInteger(stats.missing) + ' baris belum memiliki Nama Akun.';
+        text.textContent = multiPrefix + Core.formatInteger(stats.missing) + ' baris belum memiliki Nama Akun.';
       }
       return;
     }
+    if (rec && rec.parseState === 'error') {
+      pill.className = 'pill pill--danger';
+      pill.textContent = 'File gagal diproses';
+      text.textContent = rec.parseError || 'Hapus file bermasalah atau unggah ulang file template yang benar.';
+      return;
+    }
     if (hasData) {
-      var count = state.source === 'direct' ? countDirectRows() : (state.stagedFile.rowCount || 0);
+      var count = state.source === 'direct' ? countDirectRows() : (rec.rowCount || 0);
       pill.className = 'pill pill--teal';
       pill.textContent = 'Belum didefinisikan';
-      text.textContent = Core.formatInteger(count) + ' baris siap. Tekan Pakai Data lalu lengkapi Definisi Nama & Nomor Akun.';
+      text.textContent = multiPrefix + Core.formatInteger(count) + ' baris siap. Tekan Pakai Data lalu lengkapi Definisi Nama & Nomor Akun.';
       return;
     }
     pill.className = 'pill pill--muted';
-    pill.textContent = 'Belum ada data';
+    pill.textContent = state.files.length ? 'Menunggu file' : 'Belum ada data';
     text.textContent = 'Unggah file Excel template atau isi input langsung.';
   }
 
@@ -4144,21 +4987,39 @@
     updateApplyState();
     if (!dom.validateBtn) return;
     var busy = state.busy || state.phase === 'parsing' || state.phase === 'validating' || state.phase === 'generating' || !!state.applyingData;
-    var hasData = state.source === 'direct' ? hasDirectData() : !!state.stagedFile;
-    var defsApplied = state.definitions.applied;
-    var defsComplete = defsApplied && definitionsComplete();
-    var ready = hasData && defsApplied && defsComplete;
+    var ready = false;
+    var reason = '';
+    if (state.source === 'direct') {
+      var hasDirect = hasDirectData();
+      var defsAppliedD = state.definitions.applied;
+      var defsCompleteD = defsAppliedD && definitionsComplete();
+      ready = hasDirect && defsAppliedD && defsCompleteD;
+      if (!ready) reason = !hasDirect
+        ? 'Unggah file Excel atau isi input langsung terlebih dahulu.'
+        : (!defsAppliedD ? 'Tekan Pakai Data untuk menampilkan Definisi Nama & Nomor Akun.' : 'Lengkapi Nama Akun untuk semua transaksi sebelum verifikasi.');
+    } else if (!state.files.length) {
+      reason = 'Unggah file Excel template terlebih dahulu.';
+    } else {
+      var parsing = state.files.some(function (r) { return r.parseState === 'queued' || r.parseState === 'parsing'; });
+      var failed = state.files.filter(function (r) { return r.parseState === 'error'; })[0];
+      var notApplied = state.files.filter(function (r) { return !r.definitions || !r.definitions.applied; })[0];
+      var incomplete = state.files.filter(function (r) { return r.definitions && r.definitions.applied && !definitionsComplete(r.definitions); })[0];
+      if (parsing) reason = 'Selesaikan pembacaan seluruh file terlebih dahulu.';
+      else if (failed) reason = 'File "' + ((failed.meta && failed.meta.name) || '') + '" gagal diproses. Hapus file tersebut atau unggah ulang file yang benar.';
+      else if (notApplied) reason = 'Tekan Pakai Data untuk file "' + ((notApplied.meta && notApplied.meta.name) || '') + '" terlebih dahulu.';
+      else if (incomplete) reason = 'Lengkapi Nama Akun untuk semua transaksi pada file "' + ((incomplete.meta && incomplete.meta.name) || '') + '" sebelum verifikasi.';
+      else ready = true;
+    }
     dom.validateBtn.disabled = busy || !ready;
     dom.validateBtn.setAttribute('aria-busy', state.phase === 'validating' ? 'true' : 'false');
-    if (!ready && !busy) {
-      dom.validateBtn.title = !hasData
-        ? 'Unggah file Excel atau isi input langsung terlebih dahulu.'
-        : (!defsApplied ? 'Tekan Pakai Data untuk menampilkan Definisi Nama & Nomor Akun.' : 'Lengkapi Nama Akun untuk semua transaksi sebelum verifikasi.');
-    } else {
-      dom.validateBtn.removeAttribute('title');
-    }
+    if (!ready && !busy) dom.validateBtn.title = reason;
+    else dom.validateBtn.removeAttribute('title');
     var label = dom.validateBtn.querySelector('span');
-    if (label) label.textContent = state.phase === 'validating' ? 'Memverifikasi…' : 'Verifikasi Data';
+    if (label) {
+      label.textContent = state.phase === 'validating'
+        ? (state.validationTotal > 1 ? 'Memverifikasi ' + Math.min(state.validationDone + 1, state.validationTotal) + '/' + state.validationTotal + '…' : 'Memverifikasi…')
+        : 'Verifikasi Data';
+    }
     updateSourceStatus();
   }
 
@@ -4166,6 +5027,7 @@
     var next = source === 'direct' ? 'direct' : 'excel';
     if (state.busy && !silent) return;
     var changed = state.source !== next;
+    var previous = state.source;
     state.source = next;
     var isExcel = next === 'excel';
     if (dom.sourceExcelTab) {
@@ -4180,12 +5042,35 @@
     }
     if (dom.sourceExcelPane) dom.sourceExcelPane.hidden = !isExcel;
     if (dom.sourceDirectPane) dom.sourceDirectPane.hidden = isExcel;
-    if (changed && !silent && state.summary) {
-      invalidateValidatedForEdit();
-    }
     if (changed && !silent) {
-      clearDirectMarks();
-      clearDefinitionState();
+      closeAccountPicker();
+      if (dom.bulkSetDialog && dom.bulkSetDialog.open) dom.bulkSetDialog.close();
+      if (dom.bulkConfirmDialog && dom.bulkConfirmDialog.open) dom.bulkConfirmDialog.close();
+      if (previous === 'excel' && next === 'direct') {
+        persistActiveFileRecord();
+        clearResult();
+        state.definitions = makeEmptyDefinitions();
+        clearDefinitionState();
+        state.stagedFile = null;
+        state.meta = null;
+        resetSummaryState();
+        resetValidationPanel();
+        clearDirectMarks();
+        updatePhaseFromState();
+        updatePlan();
+        updateGenerateState();
+        updateStepper();
+        updateValidateState();
+        renderFileList();
+      } else if (previous === 'direct' && next === 'excel') {
+        clearDirectMarks();
+        clearResult();
+        state.definitions = makeEmptyDefinitions();
+        clearDefinitionState();
+        resetSummaryState();
+        resetValidationPanel();
+        loadActiveRecordContext();
+      }
     }
     updateValidateState();
   }
@@ -4212,56 +5097,15 @@
   }
 
   function showFileStaged(msg) {
-    var meta = msg.meta || {};
-    dom.dropzone.hidden = true;
-    dom.fileCard.hidden = false;
-    dom.uploadFoot.hidden = true;
-    dom.fatalAlert.hidden = true;
-    dom.fatalDebug.hidden = true;
-    dom.fileTypeIcon.textContent = meta.type === 'demo' ? 'DEMO' : fileKind(meta.name);
-    dom.fileName.textContent = meta.type === 'demo' ? 'Contoh data AkuratXML' : (meta.name || 'File');
-    var parts = [];
-    if (meta.type === 'demo') parts.push('Data contoh');
-    else {
-      if (meta.sheetName) parts.push('Sheet "' + meta.sheetName + '"');
-      if (meta.size > 0) parts.push(formatBytes(meta.size));
-    }
-    parts.push(Core.formatInteger(msg.rowCount || 0) + ' baris');
-    if (msg.skippedRows > 0) parts.push(Core.formatInteger(msg.skippedRows) + ' baris kosong dilewati');
-    dom.fileMeta.textContent = parts.join(' · ');
-    dom.fileStatus.className = 'pill pill--teal';
-    dom.fileStatus.textContent = 'Siap diverifikasi';
+    renderActiveFileCard();
+    renderFileList();
+    renderFileSelectors();
   }
 
   function showFileReady() {
-    var s = state.summary;
-    var src = (s && s.source) || {};
-    dom.dropzone.hidden = true;
-    dom.fileCard.hidden = false;
-    dom.uploadFoot.hidden = true;
-    dom.fatalAlert.hidden = true;
-    dom.fileTypeIcon.textContent = src.type === 'demo' ? 'DEMO' : fileKind(src.name);
-    dom.fileName.textContent = src.type === 'demo' ? 'Contoh data AkuratXML' : (src.name || 'File');
-    var parts = [];
-    if (src.type === 'demo') parts.push('Data contoh');
-    else {
-      if (src.type === 'excel' && src.sheetName) parts.push('Sheet "' + src.sheetName + '"');
-      if (src.size > 0) parts.push(formatBytes(src.size));
-    }
-    parts.push(Core.formatInteger(s.totalRows) + ' baris');
-    parts.push(Core.formatInteger(s.totalJvs) + ' JV');
-    dom.fileMeta.textContent = parts.join(' · ');
-
-    if (s.errorCount === 0) {
-      dom.fileStatus.className = 'pill pill--ok';
-      dom.fileStatus.textContent = 'Valid';
-    } else if (s.validJvs > 0) {
-      dom.fileStatus.className = 'pill pill--warn';
-      dom.fileStatus.textContent = Core.formatInteger(s.errorCount) + ' error';
-    } else {
-      dom.fileStatus.className = 'pill pill--danger';
-      dom.fileStatus.textContent = 'Tidak valid';
-    }
+    renderActiveFileCard();
+    renderFileList();
+    renderFileSelectors();
   }
 
   function showUploadIdle() {
@@ -4273,6 +5117,8 @@
     dom.fileStatus.className = 'pill pill--muted';
     dom.fileStatus.textContent = 'Menunggu file';
     dom.fileInput.value = '';
+    renderFileList();
+    renderFileSelectors();
   }
 
   function showFatalError(title, message, debug) {
@@ -4623,7 +5469,7 @@
     var reqId = ++state.previewRowsReqId;
     updatePreviewPager();
     updatePreviewNote();
-    var sent = postToWorker({ type: 'previewRows', reqId: reqId, offset: state.previewLoaded, limit: limit });
+    var sent = postToWorker({ type: 'previewRows', reqId: reqId, fileId: currentFileKey(), offset: state.previewLoaded, limit: limit });
     if (!sent) {
       state.previewLoading = false;
       updatePreviewPager();
@@ -4633,6 +5479,7 @@
 
   function handlePreviewRows(msg) {
     if (msg.reqId !== state.previewRowsReqId || !state.previewLoading) return;
+    if (msg.fileId !== undefined && msg.fileId !== null && String(msg.fileId) !== String(currentFileKey())) return;
     var rows = msg.rows || [];
     state.previewLoading = false;
     if (state.summary && typeof msg.total === 'number' && msg.total >= 0) {
@@ -4714,6 +5561,7 @@
     var sent = postToWorker({
       type: 'preview',
       reqId: reqId,
+      fileId: currentFileKey(),
       config: previewConfig(),
       offset: state.previewXmlLoaded,
       limit: limit
@@ -4728,6 +5576,7 @@
 
   function handlePreviewXml(msg) {
     if (msg.reqId !== state.previewXmlReqId || !state.previewXmlLoading) return;
+    if (msg.fileId !== undefined && msg.fileId !== null && String(msg.fileId) !== String(currentFileKey())) return;
     var jvs = Array.isArray(msg.jvs) ? msg.jvs : [];
     var offset = Number(msg.offset) || 0;
     state.previewXmlLoading = false;
@@ -5008,23 +5857,73 @@
     hidePreviewCard();
   }
 
+  function clearRecordValidation(rec) {
+    if (!rec) return;
+    rec.summary = null;
+    rec.errors = [];
+    rec.previewRows = [];
+  }
+
+  function invalidateValidatedForFile(rec) {
+    if (!rec) return;
+    clearTimeout(state.previewTimer);
+    clearRecordValidation(rec);
+    clearResult();
+    rebuildAggregateFromFiles();
+    if (state.source === 'excel') {
+      var active = activeFileRecord();
+      if (active) {
+        state.definitions = active.definitions || (active.definitions = makeEmptyDefinitions());
+        state.meta = active.meta || null;
+        state.stagedFile = active.meta ? { meta: active.meta, rowCount: active.rowCount || 0, skippedRows: active.skippedRows || 0 } : null;
+      }
+      renderActiveFileCard();
+      renderFileList();
+      renderFileSelectors();
+      renderActivePreviewFromRecord();
+      resetValidationPanel();
+    }
+    if (state.summary) {
+      renderSummary(false);
+    } else {
+      resetSummaryUI();
+      hidePreviewCard();
+      resetPreviewIdle();
+    }
+    updatePhaseFromState();
+    updatePlan();
+    updateGenerateState();
+    updateMaxJvRecommendation();
+    updateStepper();
+    updateValidateState();
+  }
+
   function invalidateValidatedForEdit() {
+    if (state.source === 'excel') {
+      var activeRec = activeFileRecord();
+      if (!activeRec) return;
+      persistActiveFileRecord();
+      if (activeRec.summary) {
+        invalidateValidatedForFile(activeRec);
+        return;
+      }
+      clearResult();
+      updatePhaseFromState();
+      updatePlan();
+      updateGenerateState();
+      updateStepper();
+      updateValidateState();
+      return;
+    }
     if (!state.summary) return;
     clearTimeout(state.previewTimer);
     clearResult();
     resetSummaryState();
     resetValidationPanel();
     if (state.phase === 'ready' || state.phase === 'done') {
-      state.phase = (state.source === 'direct' ? hasDirectData() : !!state.stagedFile) ? 'staged' : 'idle';
+      state.phase = hasDirectData() ? 'staged' : 'idle';
     }
-    if (state.source === 'excel' && state.stagedFile) {
-      showFileStaged({
-        meta: state.stagedFile.meta,
-        rowCount: state.stagedFile.rowCount,
-        skippedRows: state.stagedFile.skippedRows
-      });
-    }
-    if (state.source === 'direct') clearDirectMarks();
+    clearDirectMarks();
     updatePlan();
     updateGenerateState();
     updateStepper();
@@ -5040,6 +5939,20 @@
     }
     state.phase = 'idle';
     state.stagedFile = null;
+    state.files = [];
+    state.activeFileId = null;
+    state.parseQueue = [];
+    state.parsingFileId = null;
+    state.validationQueue = [];
+    state.validationTotal = 0;
+    state.validationDone = 0;
+    state.validationCurrentId = null;
+    state.validationResults = {};
+    state.exportMode = 'separate';
+    state.bulkScopeMode = 'specific';
+    state.bulkScopeSpecificId = null;
+    state.bulkScopeSelected = {};
+    state.bulkScopeOpen = false;
     clearDefinitionState();
     if (dom.accountFeedback) { dom.accountFeedback.hidden = true; dom.accountFeedback.textContent = ''; }
     resetSummaryState();
@@ -5059,58 +5972,257 @@
     if (opts.message) addLog('SESI', opts.message, 'info');
   }
 
+  function canAddFiles() {
+    return state.phase !== 'validating' && state.phase !== 'generating' && !state.applyingData && !state.busy;
+  }
+
+  function pruneUploadOverLimit() {
+    var removed = [];
+    var total = totalUploadBytes();
+    while (total > state.uploadMaxBytes && state.files.length > 1) {
+      var victim = null;
+      for (var i = 0; i < state.files.length; i++) {
+        var candidate = state.files[i];
+        if (candidate.id === state.parsingFileId) continue;
+        victim = candidate;
+        break;
+      }
+      if (!victim) break;
+      total -= Number(victim.meta && victim.meta.size) || 0;
+      removed.push(victim);
+      removeFileRecord(victim, { quiet: true, fromPrune: true });
+    }
+    if (removed.length) {
+      addLog('UNGGAH', 'Batas total 100 MB terlampaui. ' + removed.length + ' file tertua dipangkas otomatis: ' +
+        removed.map(function (r) { return '"' + ((r.meta && r.meta.name) || 'File') + '"'; }).join(', ') + '.', 'warn');
+    }
+    return removed;
+  }
+
+  function removeFileRecord(rec, opts) {
+    opts = opts || {};
+    if (!rec) return false;
+    var idx = state.files.indexOf(rec);
+    if (idx < 0) return false;
+    var wasActive = state.activeFileId === rec.id;
+    state.files.splice(idx, 1);
+    for (var qi = state.parseQueue.length - 1; qi >= 0; qi--) {
+      if (state.parseQueue[qi] === rec.id) state.parseQueue.splice(qi, 1);
+    }
+    if (state.validationQueue && state.validationQueue.length) {
+      state.validationQueue = state.validationQueue.filter(function (id) { return id !== rec.id; });
+    }
+    delete state.bulkScopeSelected[rec.id];
+    if (state.bulkScopeSpecificId === rec.id) state.bulkScopeSpecificId = null;
+    if (state.parsingFileId === rec.id) state.parsingFileId = null;
+    try { postToWorker({ type: 'removeFile', fileId: rec.id }); } catch (error) { /* ignore */ }
+    clearResult();
+    rebuildAggregateFromFiles();
+    if (state.source === 'excel') {
+      if (wasActive) {
+        if (state.files.length) {
+          state.activeFileId = state.files[Math.min(idx, state.files.length - 1)].id;
+          loadActiveRecordContext();
+        } else {
+          state.activeFileId = null;
+          state.definitions = makeEmptyDefinitions();
+          state.meta = null;
+          state.stagedFile = null;
+          renderActiveDefinitionsUI();
+          renderActivePreviewFromRecord();
+          resetSummaryUI();
+          resetValidationPanel();
+          showUploadIdle();
+          updatePhaseFromState();
+          updatePlan();
+          updateGenerateState();
+          updateStepper();
+          updateValidateState();
+        }
+      } else {
+        renderFileList();
+        renderFileSelectors();
+        renderActiveFileCard();
+        if (state.summary) renderSummary(false);
+        else resetSummaryUI();
+        updatePhaseFromState();
+        updatePlan();
+        updateGenerateState();
+        updateStepper();
+        updateValidateState();
+      }
+    }
+    if (!opts.quiet) {
+      addLog('FILE', 'File "' + ((rec.meta && rec.meta.name) || 'File') + '" dihapus dari sesi kerja.', 'info', { quiet: true });
+    }
+    return true;
+  }
+
   function removeFile() {
     if (state.busy) return;
+    if (state.source !== 'excel') return;
+    var rec = activeFileRecord();
+    if (!rec) return;
     var wasUneditedSample = state.excelIsSample && !state.excelSampleEdited;
-    resetSession({ message: 'File dihapus dari sesi. Data di memori worker sudah dibersihkan.' });
+    var name = (rec.meta && rec.meta.name) || 'File';
+    removeFileRecord(rec, { quiet: false });
     state.excelIsSample = false;
     state.excelSampleEdited = false;
     if (!wasUneditedSample) scheduleHistorySnapshot('source', 'Sumber data dihapus dari sesi');
-    showToast('File dihapus. Sesi siap untuk data baru.');
+    if (state.files.length) {
+      showToast('File "' + name + '" dihapus. ' + state.files.length + ' file tersisa di sesi.');
+    } else {
+      showToast('File dihapus. Sesi siap untuk data baru.');
+    }
   }
 
-  function handleFiles(fileList) {
-    if (state.busy) return;
-    var file = fileList && fileList[0];
-    if (!file) return;
-    state.excelIsSample = false;
-    state.excelSampleEdited = false;
-
-    clearTimeout(state.previewTimer);
-    clearResult();
-    state.stagedFile = null;
-    clearDefinitionState();
-    resetSummaryState();
-    resetValidationPanel();
-
+  function processParseQueue() {
+    if (state.parsingFileId) return;
+    var next = null;
+    while (state.parseQueue.length) {
+      var nextId = state.parseQueue.shift();
+      var candidate = findFileRecord(nextId);
+      if (candidate && candidate.parseState === 'queued') { next = candidate; break; }
+    }
+    if (!next) {
+      state.parsingFileId = null;
+      if (state.source === 'excel' && state.files.length) {
+        state.phase = state.summary ? 'ready' : 'staged';
+        setBusy(false);
+        loadActiveRecordContext();
+        scheduleHistorySnapshot('source', 'Sumber data dimuat');
+        showToast(state.files.length > 1
+          ? Core.formatInteger(state.files.length) + ' file siap di sesi. Pilih file aktif lalu tekan Pakai Data.'
+          : 'File diterima. Tekan Pakai Data untuk menampilkan definisi Nama Akun.');
+        announce(state.files.length > 1
+          ? Core.formatInteger(state.files.length) + ' file siap didefinisikan.'
+          : 'File diterima. Tekan tombol Pakai Data untuk menampilkan Definisi Nama dan Nomor Akun.');
+      } else {
+        state.phase = 'idle';
+        setBusy(false);
+        showUploadIdle();
+        updatePlan();
+        updateGenerateState();
+        updateStepper();
+        updateValidateState();
+      }
+      return;
+    }
+    next.parseState = 'parsing';
+    state.parsingFileId = next.id;
     state.phase = 'parsing';
-    showFilePending(file.name, file.size, fileKind(file.name));
     setBusy(true);
-    addLog('SESI', 'Mulai membaca file template "' + file.name + '".', 'info');
+    addLog('SESI', 'Mulai membaca file template "' + ((next.meta && next.meta.name) || 'File') + '".', 'info');
     resetProgress(0, 'Membaca file…', 'busy');
+    renderFileList();
+    renderFileSelectors();
     updatePlan();
     updateGenerateState();
     updateStepper();
     updateValidateState();
-    dom.fileInput.value = '';
+    if (state.activeFileId === next.id) renderActiveFileCard();
+    var sent = postToWorker({ type: 'parseFile', fileId: next.id, file: next._file });
+    if (!sent) handleParseError({ fileId: next.id, message: 'Worker tidak tersedia.' });
+  }
 
-    var sent = postToWorker({ type: 'parseFile', file: file });
-    if (!sent) applyParseFailure('Worker tidak tersedia.', null);
+  function handleFiles(fileList) {
+    if (!canAddFiles()) return;
+    var incoming = [];
+    var rejected = [];
+    if (fileList) {
+      for (var i = 0; i < fileList.length; i++) {
+        if (!fileList[i]) continue;
+        if ((Number(fileList[i].size) || 0) > state.uploadMaxBytes) rejected.push(fileList[i]);
+        else incoming.push(fileList[i]);
+      }
+    }
+    if (rejected.length) {
+      var rejection = 'File melebihi batas total unggahan 100 MB dan dilewati: ' +
+        rejected.map(function (f) { return '"' + (f.name || 'File') + '" (' + formatBytes(Number(f.size) || 0) + ')'; }).join(', ') + '.';
+      addLog('UNGGAH', rejection, 'warn');
+      showToast(rejection);
+    }
+    if (!incoming.length) {
+      dom.fileInput.value = '';
+      return;
+    }
+    persistActiveFileRecord();
+    clearTimeout(state.previewTimer);
+    clearResult();
+    resetValidationPanel();
+    state.excelIsSample = false;
+    state.excelSampleEdited = false;
+    var newRecords = [];
+    for (var n = 0; n < incoming.length; n++) {
+      var file = incoming[n];
+      var rec = makeFileRecord({
+        name: file.name || 'File',
+        size: Number(file.size) || 0,
+        type: 'excel',
+        sheetName: 'JURNAL'
+      });
+      rec._file = file;
+      state.files.push(rec);
+      state.parseQueue.push(rec.id);
+      newRecords.push(rec);
+    }
+    addLog('UNGGAH', 'Menambahkan ' + Core.formatInteger(incoming.length) + ' file: ' +
+      incoming.map(function (f) { return '"' + (f.name || 'File') + '"'; }).join(', ') + '.', 'info');
+    pruneUploadOverLimit();
+    if (!newRecords.length || state.files.indexOf(newRecords[0]) < 0) {
+      state.activeFileId = state.files.length ? state.files[state.files.length - 1].id : null;
+    } else {
+      state.activeFileId = newRecords[0].id;
+    }
+    var active = activeFileRecord();
+    if (active) {
+      state.definitions = active.definitions || (active.definitions = makeEmptyDefinitions());
+      state.meta = active.meta || null;
+      state.stagedFile = active.meta ? { meta: active.meta, rowCount: active.rowCount || 0, skippedRows: active.skippedRows || 0 } : null;
+    }
+    dom.fileInput.value = '';
+    rebuildAggregateFromFiles();
+    renderActiveDefinitionsUI();
+    renderActiveFileCard();
+    renderFileList();
+    renderFileSelectors();
+    renderActivePreviewFromRecord();
+    if (state.files.some(function (r) { return r.parseState === 'queued' || r.parseState === 'parsing'; })) state.phase = 'parsing';
+    updatePlan();
+    updateGenerateState();
+    updateStepper();
+    updateValidateState();
+    processParseQueue();
   }
 
   function loadDemo() {
-    if (state.busy) return;
-    state.excelIsSample = true;
-    state.excelSampleEdited = false;
+    if (!canAddFiles()) return;
+    persistActiveFileRecord();
     clearTimeout(state.previewTimer);
     clearResult();
-    state.stagedFile = null;
-    clearDefinitionState();
-    resetSummaryState();
     resetValidationPanel();
-
+    state.excelIsSample = true;
+    state.excelSampleEdited = false;
+    var rec = makeFileRecord({
+      name: 'Contoh data AkuratXML',
+      size: 0,
+      type: 'demo',
+      sheetName: 'Contoh'
+    });
+    rec.parseState = 'parsing';
+    state.files.push(rec);
+    state.activeFileId = rec.id;
+    state.parsingFileId = rec.id;
+    state.definitions = rec.definitions;
+    state.meta = rec.meta;
+    state.stagedFile = { meta: rec.meta, rowCount: 0, skippedRows: 0 };
     state.phase = 'parsing';
-    showFilePending('Contoh data AkuratXML', 0, 'DEMO');
+    rebuildAggregateFromFiles();
+    renderActiveDefinitionsUI();
+    renderActiveFileCard();
+    renderFileList();
+    renderFileSelectors();
+    renderActivePreviewFromRecord();
     setBusy(true);
     addLog('SESI', 'Memuat data contoh jurnal (7 JV / 15 baris akun).', 'info');
     resetProgress(0, 'Menyiapkan data contoh…', 'busy');
@@ -5118,27 +6230,104 @@
     updateGenerateState();
     updateStepper();
     updateValidateState();
-
-    var sent = postToWorker({ type: 'loadDemo' });
-    if (!sent) applyParseFailure('Worker tidak tersedia.', null);
+    var sent = postToWorker({ type: 'loadDemo', fileId: rec.id });
+    if (!sent) handleParseError({ fileId: rec.id, message: 'Worker tidak tersedia.' });
   }
 
   function handleStaged(msg) {
-    state.stagedFile = {
-      meta: msg.meta || {},
-      rowCount: msg.rowCount || 0,
-      skippedRows: msg.skippedRows || 0
-    };
-    state.phase = 'staged';
-    setBusy(false);
-    showFileStaged(msg);
+    var rec = findFileRecord(msg.fileId) || (state.parsingFileId ? findFileRecord(state.parsingFileId) : null);
+    if (!rec) return;
+    delete rec._file;
+    rec.meta = msg.meta || rec.meta;
+    rec.rowCount = msg.rowCount || 0;
+    rec.skippedRows = msg.skippedRows || 0;
+    rec.parseState = 'ready';
+    rec.parseError = '';
+    rec.debug = null;
+    if (state.parsingFileId === rec.id) state.parsingFileId = null;
+    if (!state.activeFileId || !findFileRecord(state.activeFileId)) state.activeFileId = rec.id;
+    if (state.activeFileId === rec.id) {
+      state.meta = rec.meta;
+      state.stagedFile = { meta: rec.meta, rowCount: rec.rowCount, skippedRows: rec.skippedRows };
+    }
+    state.phase = state.parseQueue.length ? 'parsing' : 'staged';
+    addLog('BACA', 'File "' + ((rec.meta && rec.meta.name) || 'File') + '" siap: ' +
+      Core.formatInteger(rec.rowCount) + ' baris' + (rec.skippedRows ? ' · ' + Core.formatInteger(rec.skippedRows) + ' baris kosong dilewati' : '') + '.',
+      'ok', { quiet: true });
+    renderActiveFileCard();
+    renderFileList();
+    renderFileSelectors();
     updatePlan();
     updateGenerateState();
     updateStepper();
     updateValidateState();
-    scheduleHistorySnapshot('source', 'Sumber data dimuat: ' + ((msg.meta && msg.meta.name) || 'file'));
-    showToast('File diterima. Tekan Pakai Data untuk menampilkan definisi Nama Akun.');
-    announce('File diterima. Tekan tombol Pakai Data untuk menampilkan Definisi Nama dan Nomor Akun.');
+    if (state.parseQueue.length) processParseQueue();
+    else processParseQueue();
+  }
+
+  function handleParseError(msg) {
+    var rec = findFileRecord(msg.fileId) || (state.parsingFileId ? findFileRecord(state.parsingFileId) : null);
+    if (!rec) {
+      applyParseFailure(msg.message || 'File gagal diproses.', msg.debug || null);
+      return;
+    }
+    delete rec._file;
+    rec.parseState = 'error';
+    rec.parseError = msg.message || 'File gagal diproses.';
+    rec.debug = msg.debug || null;
+    rec.rowCount = 0;
+    rec.skippedRows = 0;
+    if (state.parsingFileId === rec.id) state.parsingFileId = null;
+    addLog('ERROR', '"' + ((rec.meta && rec.meta.name) || 'File') + '": ' + rec.parseError, 'error');
+    setProgress(state.lastPercent, 'Gagal memproses file', 'error');
+    if (state.parseQueue.length) {
+      renderActiveFileCard();
+      renderFileList();
+      renderFileSelectors();
+      updateValidateState();
+      processParseQueue();
+    } else {
+      state.phase = state.files.length ? 'staged' : 'idle';
+      setBusy(false);
+      if (state.activeFileId === rec.id) {
+        renderActiveFileCard();
+      } else {
+        renderFileList();
+        renderFileSelectors();
+      }
+      updatePlan();
+      updateGenerateState();
+      updateStepper();
+      updateValidateState();
+      showToast('File "' + ((rec.meta && rec.meta.name) || 'File') + '" gagal diproses. Periksa daftar file.');
+    }
+  }
+
+  function handleParseQueueFailure(message) {
+    var error = message || 'Terjadi kesalahan pada worker.';
+    for (var i = 0; i < state.files.length; i++) {
+      var rec = state.files[i];
+      if (rec.parseState === 'parsing' || rec.parseState === 'queued') {
+        delete rec._file;
+        rec.parseState = 'error';
+        rec.parseError = error;
+        rec.debug = null;
+      }
+    }
+    state.parseQueue = [];
+    state.parsingFileId = null;
+    state.phase = state.files.length ? 'staged' : 'idle';
+    setBusy(false);
+    renderActiveFileCard();
+    renderFileList();
+    renderFileSelectors();
+    addLog('ERROR', error, 'error');
+    setProgress(state.lastPercent, 'Gagal memproses file', 'error');
+    updatePlan();
+    updateGenerateState();
+    updateStepper();
+    updateValidateState();
+    showToast('File gagal diproses. Periksa pesan error.');
   }
 
   function startValidation() {
@@ -5148,105 +6337,281 @@
       scrollToSection(1);
       return;
     }
-    if (!state.definitions.applied) {
-      showToast('Tekan Pakai Data terlebih dahulu untuk menampilkan Definisi Nama & Nomor Akun.');
-      if (dom.applyDataBtn) dom.applyDataBtn.focus();
-      return;
-    }
-    if (!definitionsComplete()) {
-      showToast('Lengkapi Nama Akun untuk seluruh transaksi sebelum verifikasi.');
-      if (dom.accountCard) {
-        var topErr = dom.accountCard.getBoundingClientRect().top + window.scrollY - sectionOffset();
-        window.scrollTo({ top: Math.max(0, topErr), behavior: 'smooth' });
-      }
-      return;
-    }
-    syncAssignmentsToTargets();
     var runId = ++state.validationRunId;
     clearTimeout(state.previewTimer);
     clearResult();
-    resetSummaryState();
-    showValidationPanel();
-    state.phase = 'validating';
-    setBusy(true);
-    updatePlan();
-    updateGenerateState();
-    updateStepper();
-    updateValidateState();
-
-    var sent;
     if (state.source === 'direct') {
+      if (!state.definitions.applied) {
+        showToast('Tekan Pakai Data terlebih dahulu untuk menampilkan Definisi Nama & Nomor Akun.');
+        if (dom.applyDataBtn) dom.applyDataBtn.focus();
+        return;
+      }
+      if (!definitionsComplete()) {
+        showToast('Lengkapi Nama Akun untuk seluruh transaksi sebelum verifikasi.');
+        if (dom.accountCard) {
+          var topErr = dom.accountCard.getBoundingClientRect().top + window.scrollY - sectionOffset();
+          window.scrollTo({ top: Math.max(0, topErr), behavior: 'smooth' });
+        }
+        return;
+      }
+      syncAssignmentsToTargets();
+      resetSummaryState();
+      showValidationPanel();
+      state.phase = 'validating';
+      state.validationQueue = [];
+      state.validationTotal = 1;
+      state.validationDone = 0;
+      state.validationCurrentId = '__direct__';
+      setBusy(true);
+      updatePlan();
+      updateGenerateState();
+      updateStepper();
+      updateValidateState();
       var rows = state.directRows.map(function (row) { return row.slice(); });
       var rowNumbers = [];
       for (var i = 0; i < rows.length; i++) rowNumbers.push(i + 1);
       addLog('VERIFIKASI', 'Memverifikasi ' + Core.formatInteger(countDirectRows()) + ' baris input langsung...', 'info');
-      sent = postToWorker({
+      var sent = postToWorker({
         type: 'validateDirect',
         runId: runId,
+        fileId: '__direct__',
         rows: rows,
         rowNumbers: rowNumbers,
         accounts: activeAccounts().map(function (acc) { return { no: acc.no, name: acc.name }; }),
         meta: { name: 'Input langsung', type: 'direct', size: 0, sheetName: '' }
       });
-    } else {
-      if (!state.stagedFile) {
-        showToast('Unggah file Excel template terlebih dahulu.');
-        return;
-      }
-      addLog('VERIFIKASI', 'Memverifikasi file template "' + (state.stagedFile.meta.name || '') + '"...', 'info');
-      sent = postToWorker({
-        type: 'validateFile',
-        runId: runId,
-        accounts: activeAccounts().map(function (acc) { return { no: acc.no, name: acc.name }; })
-      });
+      if (!sent) handleValidationError({ runId: runId, message: 'Worker tidak tersedia.' });
+      return;
     }
+    if (!state.files.length) {
+      showToast('Unggah file Excel template terlebih dahulu.');
+      return;
+    }
+    var parsing = state.files.some(function (r) { return r.parseState === 'queued' || r.parseState === 'parsing'; });
+    if (parsing) {
+      showToast('Selesaikan pembacaan seluruh file terlebih dahulu.');
+      return;
+    }
+    var failed = state.files.filter(function (r) { return r.parseState === 'error'; })[0];
+    if (failed) {
+      showToast('File "' + ((failed.meta && failed.meta.name) || '') + '" gagal diproses. Hapus file tersebut terlebih dahulu.');
+      return;
+    }
+    var notApplied = state.files.filter(function (r) { return !r.definitions || !r.definitions.applied; })[0];
+    if (notApplied) {
+      showToast('Tekan Pakai Data untuk file "' + ((notApplied.meta && notApplied.meta.name) || '') + '" terlebih dahulu.');
+      if (notApplied.id !== state.activeFileId) switchActiveFile(notApplied.id);
+      if (dom.applyDataBtn) dom.applyDataBtn.focus();
+      return;
+    }
+    var incomplete = state.files.filter(function (r) { return !definitionsComplete(r.definitions); })[0];
+    if (incomplete) {
+      showToast('Lengkapi Nama Akun untuk semua transaksi pada file "' + ((incomplete.meta && incomplete.meta.name) || '') + '" sebelum verifikasi.');
+      if (incomplete.id !== state.activeFileId) switchActiveFile(incomplete.id);
+      if (dom.accountCard) {
+        var topIncomplete = dom.accountCard.getBoundingClientRect().top + window.scrollY - sectionOffset();
+        window.scrollTo({ top: Math.max(0, topIncomplete), behavior: 'smooth' });
+      }
+      return;
+    }
+    persistActiveFileRecord();
+    state.files.forEach(function (r) {
+      syncAssignmentsToTargetsFor(r.definitions, r);
+      clearRecordValidation(r);
+    });
+    rebuildAggregateFromFiles();
+    state.previewRows = [];
+    state.previewTotal = 0;
+    state.previewLoaded = 0;
+    state.previewLoading = false;
+    state.previewRowsReqId++;
+    resetSummaryUI();
+    resetPreviewIdle();
+    hidePreviewCard();
+    showValidationPanel();
+    state.phase = 'validating';
+    state.validationQueue = state.files.map(function (r) { return r.id; });
+    state.validationTotal = state.files.length;
+    state.validationDone = 0;
+    state.validationCurrentId = null;
+    state.validationResults = {};
+    setBusy(true);
+    updatePlan();
+    updateGenerateState();
+    updateStepper();
+    updateValidateState();
+    addLog('VERIFIKASI', 'Memverifikasi ' + Core.formatInteger(state.files.length) + ' file (' +
+      Core.formatInteger(state.files.length) + ' sumber terpisah)...', 'info');
+    runNextFileValidation();
+  }
+
+  function runNextFileValidation() {
+    if (!state.validationQueue.length) {
+      finishMultiValidation();
+      return;
+    }
+    var nextId = state.validationQueue.shift();
+    var rec = findFileRecord(nextId);
+    if (!rec || rec.parseState !== 'ready') {
+      handleValidationError({ runId: state.validationRunId, message: 'File "' + ((rec && rec.meta && rec.meta.name) || '') + '" belum siap diverifikasi.' });
+      return;
+    }
+    state.validationCurrentId = rec.id;
+    syncAssignmentsToTargetsFor(rec.definitions, rec);
+    updateValidateState();
+    var sent = postToWorker({
+      type: 'validateFile',
+      runId: state.validationRunId,
+      fileId: rec.id,
+      accounts: activeAccounts().map(function (acc) { return { no: acc.no, name: acc.name }; })
+    });
     if (!sent) {
-      handleValidationError({ runId: runId, message: 'Worker tidak tersedia.' });
+      handleValidationError({ runId: state.validationRunId, fileId: rec.id, message: 'Worker tidak tersedia.' });
     }
   }
 
-  function handleValidated(msg) {
-    if (msg.runId !== state.validationRunId) return;
+  function finishMultiValidation() {
     clearTimeout(state.previewTimer);
-    state.summary = msg.summary;
-    state.meta = msg.summary.source || null;
-    state.errors = msg.errors || [];
-    state.previewRows = msg.previewRows || [];
-    state.previewTotal = msg.summary.previewTotal || msg.summary.totalRows || state.previewRows.length;
+    persistActiveFileRecord();
+    var active = activeFileRecord();
+    rebuildAggregateFromFiles();
+    state.phase = allFilesValidatedClean() ? 'ready' : 'staged';
+    state.previewRows = active && active.summary ? (active.previewRows || []).slice() : [];
+    state.previewTotal = active && active.summary ? (active.summary.previewTotal || active.summary.totalRows || state.previewRows.length) : 0;
     state.previewLoaded = state.previewRows.length;
     state.previewLoading = false;
     state.previewRowsReqId++;
-    state.phase = 'ready';
-    resetPreviewXml();
+    state.previewXmlReqId++;
+    state.previewXmlJvs = [];
+    state.previewXmlHeader = '';
+    state.previewXmlFooter = '';
+    state.previewXmlLoaded = 0;
+    state.previewXmlLoading = false;
+    state.previewXmlTotal = active && active.summary ? (active.summary.validJvs || 0) : 0;
     setBusy(false);
-    finishValidationPanel(msg.summary);
-    renderSummary(true);
-    renderPreviewData();
-    showPreviewCard();
-    renderXmlPreview();
+    if (state.summary) {
+      finishValidationPanel(state.summary);
+      renderSummary(true);
+    } else {
+      resetSummaryUI();
+    }
+    if (active && active.summary) {
+      renderPreviewData();
+      showPreviewCard();
+      renderXmlPreview();
+      requestPreviewXml(false);
+    } else {
+      hidePreviewCard();
+      resetPreviewIdle();
+    }
+    renderActiveFileCard();
+    renderFileList();
+    renderFileSelectors();
     updatePlan();
     updateGenerateState();
     updateMaxJvRecommendation();
     updateStepper();
     updateValidateState();
-    if (state.source === 'excel') showFileReady();
-    else markDirectErrors();
-    requestPreviewXml(false);
+    if (!state.summary) return;
     saveSessionMeta();
     scheduleHistorySnapshot('validation', 'Hasil verifikasi data disimpan');
-    if (msg.log) addLog(msg.log.tag, msg.log.message, msg.log.tone);
-    if (msg.summary.errorCount === 0) {
-      showToast('Verifikasi selesai: ' + Core.formatInteger(msg.summary.validJvs) + ' JV valid.');
-    } else {
-      showToast('Verifikasi selesai: ' + Core.formatInteger(msg.summary.errorCount) + ' error ditemukan.');
+    if (msgLogLastValidation) {
+      var lastLog = msgLogLastValidation;
+      msgLogLastValidation = null;
+      addLog(lastLog.tag, lastLog.message, lastLog.tone);
     }
-    announce('Verifikasi selesai. ' + msg.summary.validJvs + ' JV valid, ' + msg.summary.errorCount + ' error.');
+    var fileCount = state.summary.fileCount || state.files.length;
+    if (state.summary.errorCount === 0) {
+      showToast('Verifikasi selesai: ' + Core.formatInteger(state.summary.validJvs) + ' JV valid' +
+        (fileCount > 1 ? ' dari ' + Core.formatInteger(fileCount) + ' file.' : '.'));
+    } else {
+      showToast('Verifikasi selesai: ' + Core.formatInteger(state.summary.errorCount) + ' error ditemukan.');
+    }
+    announce('Verifikasi selesai. ' + state.summary.validJvs + ' JV valid, ' + state.summary.errorCount + ' error.');
+  }
+
+  var msgLogLastValidation = null;
+
+  function handleValidated(msg) {
+    if (msg.runId !== state.validationRunId) return;
+    if (state.source === 'direct') {
+      clearTimeout(state.previewTimer);
+      state.summary = msg.summary;
+      state.meta = msg.summary.source || null;
+      state.errors = (msg.errors || []).map(function (err) { return decorateErrorWithFile(err, null); });
+      state.previewRows = msg.previewRows || [];
+      state.previewTotal = msg.summary.previewTotal || msg.summary.totalRows || state.previewRows.length;
+      state.previewLoaded = state.previewRows.length;
+      state.previewLoading = false;
+      state.previewRowsReqId++;
+      state.validationDone = 1;
+      state.phase = 'ready';
+      resetPreviewXml();
+      setBusy(false);
+      finishValidationPanel(msg.summary);
+      renderSummary(true);
+      renderPreviewData();
+      showPreviewCard();
+      renderXmlPreview();
+      updatePlan();
+      updateGenerateState();
+      updateMaxJvRecommendation();
+      updateStepper();
+      updateValidateState();
+      markDirectErrors();
+      requestPreviewXml(false);
+      saveSessionMeta();
+      scheduleHistorySnapshot('validation', 'Hasil verifikasi data disimpan');
+      if (msg.log) addLog(msg.log.tag, msg.log.message, msg.log.tone);
+      if (msg.summary.errorCount === 0) {
+        showToast('Verifikasi selesai: ' + Core.formatInteger(msg.summary.validJvs) + ' JV valid.');
+      } else {
+        showToast('Verifikasi selesai: ' + Core.formatInteger(msg.summary.errorCount) + ' error ditemukan.');
+      }
+      announce('Verifikasi selesai. ' + msg.summary.validJvs + ' JV valid, ' + msg.summary.errorCount + ' error.');
+      return;
+    }
+    var rec = findFileRecord(msg.fileId) || (state.validationCurrentId ? findFileRecord(state.validationCurrentId) : null);
+    if (!rec) return;
+    clearTimeout(state.previewTimer);
+    rec.summary = msg.summary;
+    rec.errors = msg.errors || [];
+    rec.previewRows = msg.previewRows || [];
+    rec.meta = msg.summary.source || rec.meta;
+    state.validationResults[rec.id] = msg.summary;
+    state.validationDone = (state.validationDone || 0) + 1;
+    if (msg.log) {
+      addLog(msg.log.tag, msg.log.message, msg.log.tone);
+      msgLogLastValidation = msg.log;
+    }
+    renderFileList();
+    renderFileSelectors();
+    if (state.activeFileId === rec.id) renderActiveFileCard();
+    runNextFileValidation();
   }
 
   function handleValidationError(msg) {
     if (msg.runId && msg.runId !== state.validationRunId) return;
-    state.phase = (state.source === 'direct' ? hasDirectData() : !!state.stagedFile) ? 'staged' : 'idle';
+    state.validationQueue = [];
+    state.validationCurrentId = null;
+    state.phase = state.source === 'direct'
+      ? (hasDirectData() ? 'staged' : 'idle')
+      : (state.files.length ? 'staged' : 'idle');
     setBusy(false);
+    if (state.source === 'excel') {
+      var hadSummary = state.files.some(function (rec) { return !!rec.summary; });
+      if (hadSummary) {
+        state.files.forEach(clearRecordValidation);
+        clearResult();
+        rebuildAggregateFromFiles();
+        renderActivePreviewFromRecord();
+        if (state.summary) renderSummary(false);
+        else resetSummaryUI();
+        renderFileList();
+        renderFileSelectors();
+        renderActiveFileCard();
+      }
+    }
     failValidationPanel(msg.message || 'Verifikasi gagal.');
     if (state.source === 'excel') showFatalError('Verifikasi gagal', msg.message || 'Verifikasi gagal.', msg.debug || null);
     addLog('ERROR', msg.message || 'Verifikasi gagal.', 'error');
@@ -5324,12 +6689,19 @@
       return;
     }
     if (dom.generateBtn.disabled) return;
-    if (!state.definitions.applied || !definitionsComplete()) {
-      showToast('Lengkapi Definisi Nama & Nomor Akun sebelum memproses XML.');
+    if (!allSourceDefinitionsComplete()) {
+      showToast(state.source === 'excel' && state.files.length > 1
+        ? 'Lengkapi Definisi Nama & Nomor Akun untuk seluruh file sebelum memproses XML.'
+        : 'Lengkapi Definisi Nama & Nomor Akun sebelum memproses XML.');
       updateGenerateState();
       return;
     }
     if (!state.summary || state.summary.validJvs === 0) return;
+    if (state.source === 'excel' && state.files.some(function (r) { return !r.summary; })) {
+      showToast('Verifikasi seluruh file terlebih dahulu sebelum mengekspor XML.');
+      updateGenerateState();
+      return;
+    }
 
     clearResult();
     clearTimeout(state.history.debounceTimer);
@@ -5344,7 +6716,19 @@
     updatePlan();
     updateGenerateState();
     updateStepper();
-    var sent = postToWorker({ type: 'generate', config: readConfig() });
+    var exportRecords = state.source === 'excel'
+      ? state.files.filter(function (r) { return r.summary && r.summary.validJvs > 0; })
+      : [];
+    var exportFiles = state.source === 'excel'
+      ? exportRecords.map(function (r) { return { fileId: r.id, name: (r.meta && r.meta.name) || 'data.xlsx' }; })
+      : [{ fileId: '__direct__', name: 'Input langsung' }];
+    var sent = postToWorker({
+      type: 'generate',
+      fileId: currentFileKey(),
+      config: readConfig(),
+      mode: state.source === 'excel' && state.files.length > 1 ? effectiveExportMode() : 'combined',
+      files: exportFiles
+    });
     if (!sent) applyGenerateFailure('Worker tidak tersedia.');
   }
 
@@ -5360,8 +6744,9 @@
     state.generatedXmlExcerpt = msg.xmlExcerpt || '';
     state.generatedXmlTruncated = !!(msg.xmlExcerpt && msg.xmlExcerptLimit && msg.xmlExcerpt.length >= msg.xmlExcerptLimit);
     setBusy(false);
-    dom.resultMeta.textContent = Core.formatInteger(msg.jvCount) + ' JV · ' + Core.formatInteger(msg.batchCount) + ' file XML · ' +
-      formatBytes(msg.zipBytes) + ' · siap diunduh';
+    dom.resultMeta.textContent = Core.formatInteger(msg.jvCount) + ' JV · ' + Core.formatInteger(msg.batchCount) + ' file XML' +
+      (msg.fileCount > 1 ? ' · ' + Core.formatInteger(msg.fileCount) + ' file sumber (' + (msg.exportMode === 'separate' ? 'sub ZIP terpisah' : 'XML disatukan') + ')' : '') +
+      ' · ' + formatBytes(msg.zipBytes) + ' · siap diunduh';
     dom.resultBox.hidden = false;
     setProgress(100, 'Arsip ZIP selesai. Tekan Download untuk menyimpan.', 'done');
     updatePlan();
@@ -5370,7 +6755,8 @@
     saveResultMeta(msg);
     scheduleHistorySnapshot('after-xml', 'Sesudah proses pembuatan XML', { delay: 0 });
 
-    showToast('ZIP selesai dibuat: ' + Core.formatInteger(msg.batchCount) + ' file XML, ' + formatBytes(msg.zipBytes) + '. Tekan Download untuk menyimpan.');
+    showToast('ZIP selesai dibuat: ' + Core.formatInteger(msg.batchCount) + ' file XML' +
+      (msg.fileCount > 1 ? ' dari ' + Core.formatInteger(msg.fileCount) + ' file' : '') + ', ' + formatBytes(msg.zipBytes) + '. Tekan Download untuk menyimpan.');
     announce('Arsip ZIP selesai dibuat dan siap diunduh setelah menekan tombol Download.');
   }
 
@@ -5492,7 +6878,7 @@
     }
     if (state.phase === 'validating') {
       if (msg && msg.runId && msg.runId !== state.validationRunId) return;
-      state.phase = (state.source === 'direct' ? hasDirectData() : !!state.stagedFile) ? 'staged' : 'idle';
+      state.phase = (state.source === 'direct' ? hasDirectData() : state.files.length > 0) ? 'staged' : 'idle';
       setBusy(false);
       failValidationPanel('Verifikasi dibatalkan oleh pengguna.');
       addLog('BATAL', 'Verifikasi dibatalkan oleh pengguna.', 'warn');
@@ -5504,18 +6890,10 @@
       return;
     }
     if (state.phase === 'parsing') {
-      state.phase = 'idle';
-      state.stagedFile = null;
-      clearDefinitionState();
-      resetSummaryState();
-      resetValidationPanel();
-      showUploadIdle();
-      setBusy(false);
+      restartWorker();
+      resetSession({ message: 'Pembacaan file dibatalkan oleh pengguna. Tidak ada data yang disimpan.' });
       resetProgress(0, 'Dibatalkan', 'error');
       addLog('BATAL', 'Pembacaan file dibatalkan oleh pengguna.', 'warn');
-      updatePlan();
-      updateGenerateState();
-      updateStepper();
       updateValidateState();
       showToast('Pembacaan file dibatalkan.');
     }
@@ -5532,18 +6910,9 @@
     }
     if (state.phase === 'parsing') {
       restartWorker();
-      state.phase = 'idle';
-      state.stagedFile = null;
-      clearDefinitionState();
-      resetSummaryState();
-      resetValidationPanel();
-      showUploadIdle();
-      setBusy(false);
+      resetSession({ message: 'Pembacaan file dibatalkan oleh pengguna. Tidak ada data yang disimpan.' });
       resetProgress(0, 'Dibatalkan', 'error');
       addLog('BATAL', 'Pembacaan file dibatalkan oleh pengguna. Tidak ada data yang disimpan.', 'warn');
-      updatePlan();
-      updateGenerateState();
-      updateStepper();
       updateValidateState();
       showToast('Pembacaan file dibatalkan.');
     }
@@ -5648,8 +7017,13 @@
     for (var i = start; i < end; i++) {
       var err = errors[i];
       var tr = document.createElement('tr');
-      var affectedRows = (err.rows && err.rows.length > 1) ? err.rows.join(', ') : err.row;
-      var cells = [affectedRows, err.jv || '—', Core.fieldLabel(err.field) || '—', err.cell || '—', err.message];
+      var cells = [
+        err.fileName || '—',
+        err.location || '—',
+        err.jv || '—',
+        Core.fieldLabel(err.field) || '—',
+        (err.message || '') + (err.hint ? ' Saran: ' + err.hint : '')
+      ];
       for (var c = 0; c < cells.length; c++) {
         var td = document.createElement('td');
         td.textContent = cells[c];
@@ -5853,12 +7227,12 @@
     }
 
     var columns = [
-      { label: 'No', width: 28 },
-      { label: 'Baris', width: 62 },
-      { label: 'Voucher No.', width: 112 },
-      { label: 'Kolom', width: 92 },
-      { label: 'Sel', width: 60 },
-      { label: 'Pesan', width: 0 }
+      { label: 'No', width: 22 },
+      { label: 'File', width: 74 },
+      { label: 'Lokasi', width: 74 },
+      { label: 'Voucher No.', width: 82 },
+      { label: 'Kolom', width: 60 },
+      { label: 'Masalah & saran', width: 0 }
     ];
     var fixedWidth = 0;
     for (var ci = 0; ci < columns.length - 1; ci++) fixedWidth += columns[ci].width;
@@ -5891,6 +7265,7 @@
     var meta = state.meta || s.source || {};
     var sourceLabel = meta.name || (meta.type === 'direct' ? 'Input langsung' : 'Tidak diketahui');
     if (meta.type === 'excel' && meta.sheetName) sourceLabel += ' (sheet ' + meta.sheetName + ')';
+    if (s.fileCount > 1) sourceLabel = Core.formatInteger(s.fileCount) + ' file Excel (lihat kolom File pada tabel)';
     var summaryTexts = [
       'Sumber data: ' + sourceLabel,
       'Ringkasan: ' + Core.formatInteger(s.totalRows) + ' baris | ' + Core.formatInteger(s.totalJvs) + ' JV | ' +
@@ -5926,14 +7301,13 @@
 
     for (var ei = 0; ei < errors.length; ei++) {
       var err = errors[ei] || {};
-      var affectedRows = (err.rows && err.rows.length > 1) ? err.rows.join(', ') : String(err.row == null ? '' : err.row);
       var values = [
         String(ei + 1),
-        affectedRows || '-',
+        err.fileName || '-',
+        err.location || '-',
         err.jv || '-',
         Core.fieldLabel(err.field) || '-',
-        err.cell || '-',
-        err.message || ''
+        (err.message || '') + (err.hint ? ' Saran: ' + err.hint : '')
       ];
       var wrapped = [];
       for (var wk = 0; wk < columns.length; wk++) {
@@ -7324,7 +8698,7 @@
       state.pendingSnapshotRequests[reqId] = finish;
       setTimeout(function () { finish(null); }, 4000);
       try {
-        state.worker.postMessage({ type: 'getSnapshotSource', reqId: reqId });
+        state.worker.postMessage({ type: 'getSnapshotSource', reqId: reqId, fileId: currentFileKey() });
       } catch (error) {
         finish(null);
       }
@@ -9958,6 +11332,39 @@
     dom.removeFileBtn.addEventListener('click', removeFile);
     dom.loadDemoBtn.addEventListener('click', loadDemo);
     dom.downloadTemplateBtn.addEventListener('click', downloadTemplate);
+    if (dom.fileList) {
+      dom.fileList.addEventListener('click', function (event) {
+        var target = event.target && event.target.closest ? event.target.closest('[data-file-remove], [data-file-select]') : null;
+        if (!target || state.busy) return;
+        var removeId = target.getAttribute('data-file-remove');
+        if (removeId) {
+          event.preventDefault();
+          var rec = findFileRecord(removeId);
+          if (!rec) return;
+          var name = (rec.meta && rec.meta.name) || 'File';
+          var hadSummary = !!rec.summary;
+          removeFileRecord(rec, { quiet: false });
+          if (hadSummary) scheduleHistorySnapshot('source', 'Sumber data dihapus dari sesi');
+          if (state.files.length) {
+            showToast('File "' + name + '" dihapus. ' + state.files.length + ' file tersisa di sesi.');
+          } else {
+            showToast('File dihapus. Sesi siap untuk data baru.');
+          }
+          return;
+        }
+        var selectId = target.getAttribute('data-file-select');
+        if (selectId) {
+          event.preventDefault();
+          switchActiveFile(selectId);
+        }
+      });
+    }
+    [dom.definitionFileSelect, dom.definitionFileSelectCard].forEach(function (select) {
+      if (!select) return;
+      select.addEventListener('change', function () {
+        if (select.value) switchActiveFile(select.value);
+      });
+    });
 
     // Direct input toolbar + table.
     if (dom.directAddRowBtn) dom.directAddRowBtn.addEventListener('click', addDirectRow);
@@ -10095,6 +11502,35 @@
     document.addEventListener('scroll', function () {
       if (state.accountPicker && state.accountPicker.open) positionAccountPicker(state.accountPicker.input);
     }, true);
+    if (dom.bulkScopeModeRadios && dom.bulkScopeModeRadios.length) {
+      dom.bulkScopeModeRadios.forEach(function (radio) {
+        radio.addEventListener('change', function () {
+          if (!radio.checked) return;
+          state.bulkScopeMode = radio.value === 'all' ? 'all' : (radio.value === 'selected' ? 'selected' : 'specific');
+          if (state.bulkScopeMode === 'specific' && !findFileRecord(state.bulkScopeSpecificId)) {
+            state.bulkScopeSpecificId = state.activeFileId;
+          }
+          updateBulkScopeUI();
+          renderBulkSet();
+        });
+      });
+    }
+    if (dom.bulkScopeFileList) {
+      dom.bulkScopeFileList.addEventListener('change', function (event) {
+        var input = event.target;
+        if (!input || !input.getAttribute) return;
+        var id = input.getAttribute('data-bulk-scope-file');
+        if (!id) return;
+        if (input.type === 'radio' && input.checked) {
+          state.bulkScopeSpecificId = id;
+        } else if (input.type === 'checkbox') {
+          if (input.checked) state.bulkScopeSelected[id] = true;
+          else delete state.bulkScopeSelected[id];
+        }
+        updateBulkScopeUI();
+        renderBulkSet();
+      });
+    }
     if (dom.bulkApplyBtn) dom.bulkApplyBtn.addEventListener('click', openBulkConfirmDialog);
     if (dom.bulkConfirmCancel) {
       dom.bulkConfirmCancel.addEventListener('click', function () {
@@ -10173,6 +11609,22 @@
     });
 
     // Export controls.
+    if (dom.exportModeRadios && dom.exportModeRadios.length) {
+      dom.exportModeRadios.forEach(function (radio) {
+        radio.addEventListener('change', function () {
+          if (!radio.checked) return;
+          state.exportMode = radio.value === 'combined' ? 'combined' : 'separate';
+          if (state.phase === 'done') {
+            clearResult();
+            state.phase = 'ready';
+            setProgress(0, 'Siap diproses ulang', 'idle');
+          }
+          updatePlan();
+          updateGenerateState();
+          updateStepper();
+        });
+      });
+    }
     dom.generateBtn.addEventListener('click', startGenerate);
     dom.cancelBtn.addEventListener('click', cancelOperation);
     if (dom.downloadZipBtn) dom.downloadZipBtn.addEventListener('click', openZipDownloadDialog);
