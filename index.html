@@ -159,18 +159,20 @@
           <div class="card__body">
             <div class="config-layout config-layout--single">
               <div class="config-main">
-                <div class="xml-import" id="xmlImportPanel">
+                <div class="xml-import xml-import--hero" id="xmlImportPanel" role="button" tabindex="0" aria-label="Unggah XML transaksi terakhir Accurate 5. Tarik dan lepas file .xml ke area ini atau tekan Enter untuk memilih file.">
                   <div class="xml-import__main">
-                    <span class="xml-import__icon" aria-hidden="true"><svg class="icon"><use href="#i-code"/></svg></span>
+                    <span class="xml-import__icon" aria-hidden="true"><svg class="icon"><use href="#i-upload"/></svg></span>
                     <div class="xml-import__copy">
+                      <span class="xml-import__eyebrow"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-star"/></svg>Langkah utama · diprioritaskan</span>
                       <strong>Unggah XML transaksi terakhir Accurate 5</strong>
-                      <span>Isi otomatis <em>Identitas Tersimpan</em>, <em>EximID</em>, dan <em>Starting ID</em> dari file XML Exim terakhir.</span>
+                      <span>Tarik &amp; lepas file <em>.xml</em> ke area ini atau pilih file. <em>Identitas Accurate</em>, <em>EximID</em>, <em>Starting ID</em>, dan <em>Maks. JV/File</em> terisi otomatis.</span>
                     </div>
                     <input type="file" id="xmlFileInput" accept=".xml,text/xml,application/xml" hidden>
-                    <button class="btn btn--secondary btn--sm" id="xmlImportBtn" type="button">
-                      <svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg><span>Pilih XML</span>
+                    <button class="btn btn--primary btn--lg" id="xmlImportBtn" type="button">
+                      <svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg><span>Pilih File XML</span>
                     </button>
                   </div>
+                  <p class="xml-import__dropnote"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-lock"/></svg><span>Format .xml Exim Accurate 5 · diproses lokal di browser, tanpa unggah data.</span></p>
                   <div class="xml-import__feedback" id="xmlImportFeedback" role="status" aria-live="polite" hidden>
                     <div class="xml-import__feedback-head">
                       <strong id="xmlImportTitle">—</strong>
@@ -182,89 +184,72 @@
                   </div>
                 </div>
 
-                <fieldset class="config-section">
-                  <legend>Identitas Accurate</legend>
-                  <div class="field">
-                    <label for="branchCode">Identitas tersimpan</label>
-                    <select class="input mono" id="branchCode" name="branchCode" aria-describedby="branchCodeHint branchCodeError"></select>
-                    <p class="hint" id="branchCodeHint">Pilih identitas cabang atau daftarkan identitas baru.</p>
-                    <p class="field-error" id="branchCodeError" hidden></p>
+                <section class="config-summary" id="configSummary" aria-labelledby="configSummaryTitle">
+                  <div class="config-summary__head">
+                    <div>
+                      <p class="config-summary__kicker">Ringkasan aktif</p>
+                      <h3 id="configSummaryTitle">Summary Data</h3>
+                    </div>
+                    <span class="pill pill--teal pill--xs" id="summaryIdentityBadge">Identitas Accurate</span>
                   </div>
-                  <div class="identity-actions">
-                    <button class="btn btn--secondary btn--sm" id="newIdentityBtn" type="button">
-                      <svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span>Daftarkan identitas baru</span>
+                  <div class="config-summary__grid">
+                    <div class="summary-card summary-card--identity">
+                      <span class="summary-card__label">Identitas Accurate tersimpan</span>
+                      <strong class="summary-card__value" id="summaryIdentityName">—</strong>
+                      <span class="summary-card__code mono" id="summaryIdentityCode">—</span>
+                    </div>
+                    <div class="summary-card">
+                      <span class="summary-card__label">EximID</span>
+                      <strong class="summary-card__value mono" id="summaryEximId">—</strong>
+                    </div>
+                    <div class="summary-card">
+                      <span class="summary-card__label">Starting ID</span>
+                      <strong class="summary-card__value mono" id="summaryStartingId">—</strong>
+                    </div>
+                  </div>
+                  <div class="config-summary__foot">
+                    <button class="btn btn--secondary btn--sm" id="manualConfigOpenBtn" type="button" aria-haspopup="dialog" aria-controls="manualConfigDialog" aria-expanded="false">
+                      <svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg><span>Input Manual</span>
                     </button>
-                    <span class="identity-selected" id="identitySelectedMeta"></span>
+                    <span class="config-summary__hint">Gunakan hanya jika file XML transaksi terakhir tidak tersedia. Pengaturan manual mencakup Identitas Baru, EximID, dan Starting ID.</span>
                   </div>
-                  <form class="identity-form" id="identityForm" novalidate hidden>
-                    <div class="identity-form__grid">
-                      <div class="field">
-                        <label for="identityCode">BranchCode</label>
-                        <input class="input mono" id="identityCode" type="text" maxlength="40" autocomplete="off" spellcheck="false" placeholder="257511105">
-                      </div>
-                      <div class="field">
-                        <label for="identityName">Nama Perusahaan Cabang</label>
-                        <input class="input" id="identityName" type="text" maxlength="80" autocomplete="off" placeholder="PT Contoh Cabang Jakarta">
-                      </div>
-                      <button class="btn btn--primary btn--sm" id="identitySaveBtn" type="submit">
-                        <svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span>Simpan</span>
-                      </button>
-                      <button class="btn btn--ghost btn--sm" id="identityCancelBtn" type="button">Batal</button>
-                    </div>
-                    <p class="field-error" id="identityError" hidden></p>
-                  </form>
-                </fieldset>
+                </section>
 
-                <fieldset class="config-section">
-                  <legend>Penomoran &amp; Batch</legend>
-                  <div class="field-grid field-grid--numbering">
-                    <div class="field">
-                      <label for="eximId">EximID</label>
-                      <input class="input mono" id="eximId" name="eximId" type="text" value="3" inputmode="numeric" maxlength="6" autocomplete="off" spellcheck="false" aria-describedby="eximIdError">
-                      <p class="field-error" id="eximIdError" hidden></p>
-                    </div>
-                    <div class="field">
-                      <label for="startingId">Starting ID</label>
-                      <input class="input mono" id="startingId" name="startingId" type="number" value="1" min="1" max="900000000" step="1" inputmode="numeric" aria-describedby="startingIdHint startingIdError">
-                      <p class="hint" id="startingIdHint">TRANSACTIONID pertama.</p>
-                      <p class="field-error" id="startingIdError" hidden></p>
-                    </div>
-                    <div class="field">
-                      <label for="maxJv">Maks. JV / File</label>
-                      <select class="input mono" id="maxJv" name="maxJv" aria-describedby="maxJvHint">
-                        <option value="100">100</option>
-                        <option value="250">250</option>
-                        <option value="500">500</option>
-                        <option value="1000" selected>1.000</option>
-                        <option value="2500">2.500</option>
-                        <option value="5000">5.000</option>
-                        <option value="10000">10.000</option>
-                      </select>
-                      <p class="hint" id="maxJvHint">1 batch = 1 file XML.</p>
-                      <button class="recommend-tip" id="maxJvRecommendation" type="button" title="Klik untuk menerapkan rekomendasi">
-                        <svg class="icon icon--sm" aria-hidden="true"><use href="#i-info"/></svg>
-                        <span id="maxJvRecommendationText">Menghitung rekomendasi…</span>
-                      </button>
-                    </div>
+                <div class="config-compact">
+                  <div class="config-compact__item">
+                    <label for="maxJv">Maks. JV / File</label>
+                    <select class="input mono config-compact__select" id="maxJv" name="maxJv" aria-describedby="maxJvHint">
+                      <option value="100">100</option>
+                      <option value="250">250</option>
+                      <option value="500">500</option>
+                      <option value="1000" selected>1.000</option>
+                      <option value="2500">2.500</option>
+                      <option value="5000">5.000</option>
+                      <option value="10000">10.000</option>
+                    </select>
+                    <span class="sr-only" id="maxJvHint">1 batch = 1 file XML.</span>
+                    <button class="recommend-tip" id="maxJvRecommendation" type="button" title="Klik untuk menerapkan rekomendasi">
+                      <svg class="icon icon--sm" aria-hidden="true"><use href="#i-info"/></svg>
+                      <span id="maxJvRecommendationText">Menghitung rekomendasi…</span>
+                    </button>
                   </div>
-                </fieldset>
-
-                <details class="root-details">
-                  <summary>
-                    <span class="root-details__title"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-code"/></svg>Root tag XML</span>
-                    <span class="root-details__hint">Lihat struktur NMEXML</span>
-                  </summary>
-                  <div class="root-preview" aria-label="Pratinjau root tag XML">
-                    <div class="root-preview__head">
-                      <span>Root tag aktif · read-only</span>
-                      <span class="root-preview__actions">
-                        <span class="live-tag"><span class="live-dot" aria-hidden="true"></span>LIVE</span>
-                        <button class="root-preview__copy" id="copyRootBtn" type="button" title="Salin root tag XML" aria-label="Salin root tag XML">Salin</button>
-                      </span>
+                  <details class="root-details root-details--compact">
+                    <summary>
+                      <span class="root-details__title"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-code"/></svg>Root tag XML</span>
+                      <span class="root-details__hint">NMEXML · read-only</span>
+                    </summary>
+                    <div class="root-preview" aria-label="Pratinjau root tag XML">
+                      <div class="root-preview__head">
+                        <span>Root tag aktif · read-only</span>
+                        <span class="root-preview__actions">
+                          <span class="live-tag"><span class="live-dot" aria-hidden="true"></span>LIVE</span>
+                          <button class="root-preview__copy" id="copyRootBtn" type="button" title="Salin root tag XML" aria-label="Salin root tag XML">Salin</button>
+                        </span>
+                      </div>
+                      <code id="rootPreview">&lt;NMEXML EximID="3" BranchCode="257511105" ACCOUNTANTCOPYID=""&gt;</code>
                     </div>
-                    <code id="rootPreview">&lt;NMEXML EximID="3" BranchCode="257511105" ACCOUNTANTCOPYID=""&gt;</code>
-                  </div>
-                </details>
+                  </details>
+                </div>
 
                 <p class="privacy-line"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-lock"/></svg><span>File, konfigurasi, dan hasil tidak pernah meninggalkan browser ini.</span></p>
               </div>
@@ -1023,6 +1008,75 @@
         </div>
       </div>
     </div>
+  </dialog>
+
+  <!-- ============================ MANUAL CONFIG DIALOG ============================ -->
+  <dialog class="modal modal--manual-config" id="manualConfigDialog" aria-labelledby="manualConfigTitle">
+    <div class="modal__head">
+      <div>
+        <p class="modal__kicker">Parameter global · input manual</p>
+        <h2 id="manualConfigTitle">Input Manual Parameter Global</h2>
+      </div>
+      <button class="icon-btn" type="button" data-close-dialog aria-label="Tutup input manual" title="Tutup input manual"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
+    </div>
+    <form class="manual-config__form" id="manualConfigForm" novalidate>
+      <div class="modal__body manual-config__body">
+        <p class="manual-config__lead"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-info"/></svg><span>Gunakan form ini hanya jika file XML transaksi terakhir Accurate 5 tidak tersedia. Perubahan baru diterapkan setelah menekan <strong>Simpan Perubahan</strong>.</span></p>
+
+        <fieldset class="config-section">
+          <legend>Identitas Tersimpan</legend>
+          <div class="field">
+            <label for="branchCode">Identitas tersimpan</label>
+            <select class="input mono" id="branchCode" name="branchCode" aria-describedby="branchCodeHint branchCodeError"></select>
+            <p class="hint" id="branchCodeHint">Pilih identitas cabang yang sudah tersimpan, atau isi Identitas Baru di bawah.</p>
+            <p class="field-error" id="branchCodeError" hidden></p>
+          </div>
+        </fieldset>
+
+        <fieldset class="config-section">
+          <legend>Identitas Baru</legend>
+          <div class="manual-config__grid">
+            <div class="field">
+              <label for="identityCode">BranchCode</label>
+              <input class="input mono" id="identityCode" type="text" maxlength="40" autocomplete="off" spellcheck="false" placeholder="257511105" aria-describedby="identityError">
+            </div>
+            <div class="field">
+              <label for="identityName">Nama Perusahaan Cabang</label>
+              <input class="input" id="identityName" type="text" maxlength="80" autocomplete="off" placeholder="PT Contoh Cabang Jakarta" aria-describedby="identityError">
+            </div>
+          </div>
+          <p class="hint">Kosongkan jika tidak menambah identitas baru. Identitas baru akan disimpan ke IndexedDB dan langsung dipilih.</p>
+          <p class="field-error" id="identityError" role="alert" hidden></p>
+        </fieldset>
+
+        <fieldset class="config-section">
+          <legend>Penomoran &amp; Batch</legend>
+          <div class="manual-config__grid">
+            <div class="field">
+              <label for="eximId">EximID</label>
+              <input class="input mono" id="eximId" name="eximId" type="text" value="3" inputmode="numeric" maxlength="6" autocomplete="off" spellcheck="false" aria-describedby="eximIdError">
+              <p class="hint">Angka bulat, maks. 6 digit.</p>
+              <p class="field-error" id="eximIdError" hidden></p>
+            </div>
+            <div class="field">
+              <label for="startingId">Starting ID</label>
+              <input class="input mono" id="startingId" name="startingId" type="number" value="1" min="1" max="900000000" step="1" inputmode="numeric" aria-describedby="startingIdHint startingIdError">
+              <p class="hint" id="startingIdHint">TRANSACTIONID pertama.</p>
+              <p class="field-error" id="startingIdError" hidden></p>
+            </div>
+          </div>
+        </fieldset>
+      </div>
+      <div class="modal__foot">
+        <span class="modal__foot-note">Maks. JV/File tetap diatur dari halaman utama.</span>
+        <div class="modal__foot-actions">
+          <button class="btn btn--secondary" id="manualConfigCancelBtn" type="button" data-close-dialog>Batal</button>
+          <button class="btn btn--primary" id="manualConfigSaveBtn" type="submit">
+            <svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span>Simpan Perubahan</span>
+          </button>
+        </div>
+      </div>
+    </form>
   </dialog>
 
   <!-- ============================ GUIDE DIALOG ============================ -->
